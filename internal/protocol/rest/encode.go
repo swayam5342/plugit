@@ -329,6 +329,8 @@ func headerValue(v any) (string, error) {
 	return s, nil
 }
 
+// scalar formats a scalar argument as text for a path, query, header,
+// cookie or form value; ok is false for objects, arrays and null.
 func scalar(v any) (string, bool) {
 	switch x := v.(type) {
 	case string:
@@ -353,7 +355,7 @@ func cookieValue(name string, v any) (string, error) {
 	if !restutil.ValidCookieName(name) {
 		return "", fmt.Errorf("%q isn't a valid cookie name", name)
 	}
-	s, ok := formScalar(v)
+	s, ok := scalar(v)
 	if !ok {
 		return "", errors.New("a cookie value must be a string, number or boolean")
 	}
