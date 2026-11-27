@@ -32,7 +32,7 @@ var ErrSecretInResponse = errors.New("the result contains the API credential or 
 // Fetch knows) and every secret d.Redactor holds (the caller passes the
 // resolved secret fixed values there). The caller turns the body into spec
 // text, which reaches disk, the TUI and the model, so it is refused rather
-// than masked (SPEC T11). d.Proto and d.Timeout are not used.
+// than masked (SPEC T11). d.Proto is not used.
 func Fetch(ctx context.Context, d Deps, req *http.Request) (body []byte, truncated bool, status int, err error) {
 	cred := d.Cred
 	if cred.Token != nil {

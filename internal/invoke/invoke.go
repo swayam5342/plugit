@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/jsonpick"
@@ -32,7 +31,6 @@ type Deps struct {
 	Cred     Credential // attached only to requests for Endpoint's origin
 	Endpoint *url.URL   // pinned
 	Redactor *redact.Redactor
-	Timeout  time.Duration
 }
 
 // Result is the shaped, redacted outcome of one call.
@@ -62,7 +60,7 @@ func Perform(ctx context.Context, d Deps, t model.Tool, args map[string]any, pic
 		red = red.With(tok)
 	}
 
-	req, err := d.Proto.Encode(ctx, protocol.Call{Tool: t, Args: args, Endpoint: d.Endpoint, Timeout: d.Timeout})
+	req, err := d.Proto.Encode(ctx, protocol.Call{Tool: t, Args: args, Endpoint: d.Endpoint})
 	if err != nil {
 		return failure(t, red, "", "invalid arguments: "+err.Error())
 	}

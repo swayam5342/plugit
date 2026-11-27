@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/swayam5342/plugit/internal/model"
 )
@@ -22,13 +21,12 @@ type Protocol interface {
 	Describe(t model.Tool) (badge, target string) // for the TUI and `try`
 }
 
-// Call is one validated invocation. Hidden/fixed values are already injected
-// by the pipeline before Encode runs.
+// Call is one validated invocation. Args holds the validated model arguments
+// only: Encode injects fixed values.
 type Call struct {
 	Tool     model.Tool
 	Args     map[string]any
 	Endpoint *url.URL
-	Timeout  time.Duration
 }
 
 // Result is a protocol-neutral decoded response.
