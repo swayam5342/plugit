@@ -215,7 +215,18 @@ func ReadConfig(path string) (data []byte, existed bool, err error) {
 // WriteWithBackup copies the current file (if any) to a timestamped backup
 // next to it, then writes data atomically. It returns the backup path, or
 // "" when there was nothing to back up. Both files are owner-only.
+//
+// A symlinked config (dotfile managers do this) is written through the
+// link: the read, backup and atomic write all happen on the target, so the
+// link survives. A dangling link is refused without touching anything.
 func WriteWithBackup(path string, data []byte, now time.Time) (string, error) {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", fmt.Errorf("%s is a symlink to a missing file; fix or remove the link, then retry", path)
+		}
+		path = target
+	}
 	dir := filepath.Dir(path)
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("%w: %s", ErrClientNotFound, dir)
