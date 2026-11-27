@@ -223,18 +223,22 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 }
 
 // limited takes one call from the tool's and the API's budgets (SPEC §3.7
-// step 3). It returns why the call is refused, or "".
+// step 3). It returns why the call is refused, or "". A call the API budget
+// refuses is not made, so the tool's token goes back.
 func (h *handler) limited() string {
-	for _, l := range []struct {
-		lim   *policy.Limiter
-		scope string
-	}{{h.tool.Limit, "this tool"}, {h.cfg.Limit, "this API"}} {
-		if ok, wait := l.lim.Allow(); !ok {
-			return fmt.Sprintf("rate limit reached (%s for %s); retry in %s, and the call was not made",
-				l.lim.Rate(), l.scope, max(wait.Round(time.Second), time.Second))
-		}
+	if ok, wait := h.tool.Limit.Allow(); !ok {
+		return rateLimited(h.tool.Limit, "this tool", wait)
+	}
+	if ok, wait := h.cfg.Limit.Allow(); !ok {
+		h.tool.Limit.Refund()
+		return rateLimited(h.cfg.Limit, "this API", wait)
 	}
 	return ""
+}
+
+func rateLimited(l *policy.Limiter, scope string, wait time.Duration) string {
+	return fmt.Sprintf("rate limit reached (%s for %s); retry in %s, and the call was not made",
+		l.Rate(), scope, max(wait.Round(time.Second), time.Second))
 }
 
 var confirmSchema = json.RawMessage(`{"type":"object","properties":{"confirm":{"type":"boolean","title":"Make this call","default":true}}}`)

@@ -83,3 +83,14 @@ func (l *Limiter) Allow() (ok bool, retryAfter time.Duration) {
 	wait := time.Duration((1 - l.tokens) * float64(perToken))
 	return false, wait.Round(time.Millisecond)
 }
+
+// Refund gives back the call an earlier Allow took, for a call that was then
+// not made. The bucket never grows past its capacity.
+func (l *Limiter) Refund() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tokens = math.Min(float64(l.rate.N), l.tokens+1)
+}
