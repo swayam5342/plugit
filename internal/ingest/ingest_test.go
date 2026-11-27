@@ -161,8 +161,8 @@ func TestDispatchNotValidJSON(t *testing.T) {
 			msg := err.Error()
 			if !errors.As(err, &syn) ||
 				!strings.HasPrefix(msg, "unsupported spec format: no format recognized the source (it starts like JSON but is not valid JSON: ") ||
-				!strings.HasSuffix(msg, "; use --format NAME to skip detection)") {
-				t.Errorf("err = %q, want the not-valid-JSON explanation, a *json.SyntaxError and the --format hint", msg)
+				!strings.HasSuffix(msg, "; set source.format in plugit.yaml, or pass --format NAME to plugit add or run)") {
+				t.Errorf("err = %q, want the not-valid-JSON explanation, a *json.SyntaxError and the source.format / --format hint", msg)
 			}
 		})
 	}

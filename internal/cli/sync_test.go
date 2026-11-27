@@ -475,3 +475,18 @@ func TestSyncForcedFormatFailureWording(t *testing.T) {
 		t.Fatalf("err = %v, want it to start %q and end %q", err, want, hint)
 	}
 }
+
+// sync has no --format flag, so when detection fails on a source that starts
+// like JSON but isn't valid JSON, the hint names source.format, the way to
+// skip detection that sync honours.
+func TestSyncNotValidJSONHintNamesSourceFormat(t *testing.T) {
+	up := newUpstream(t)
+	p := setupSyncAPI(t, up.URL)
+	s := syncDeps(&bytes.Buffer{})
+	s.spec, s.yes = writeSpec(t, `{"info":{,"openapi":"3.0.0"}`), true
+	err := syncAPI(t.Context(), p, "pets", s)
+	if err == nil || !errors.Is(err, ingest.ErrUnsupportedFormat) ||
+		!strings.Contains(err.Error(), "set source.format in plugit.yaml") {
+		t.Fatalf("err = %v, want ErrUnsupportedFormat with the source.format hint", err)
+	}
+}
