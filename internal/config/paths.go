@@ -68,9 +68,6 @@ func NewPaths(root string) Paths {
 // Root is the config root directory.
 func (p Paths) Root() string { return p.root }
 
-// GlobalConfig is the path of the global defaults file.
-func (p Paths) GlobalConfig() string { return filepath.Join(p.root, "config.yaml") }
-
 // DB is the path of the sqlite call log.
 func (p Paths) DB() string { return filepath.Join(p.root, "data", "plugit.db") }
 

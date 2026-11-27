@@ -30,14 +30,6 @@ const (
 	maxDegradedReasons = 4
 )
 
-// ArgSchema maps the GraphQL type t of one field argument to the JSON Schema
-// the model sees for that tool parameter, with a node budget of its own. A
-// tool builder mapping several arguments must use one newArgMapper per tool
-// instead, so the budget is shared.
-func ArgSchema(s *ast.Schema, def *ast.Value, t *ast.Type) (schema json.RawMessage, required, degraded bool) {
-	return newArgMapper(s).arg(def, t)
-}
-
 // argMapper maps the arguments of one tool. Its node budget is shared by
 // every arg call on it; the degraded reasons and the hidden-text findings
 // are per call.

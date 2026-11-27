@@ -50,9 +50,6 @@ func TestPathsLayout(t *testing.T) {
 	root := filepath.Join("x", "plugit")
 	p := NewPaths(root)
 
-	if got, want := p.GlobalConfig(), filepath.Join(root, "config.yaml"); got != want {
-		t.Errorf("GlobalConfig = %q, want %q", got, want)
-	}
 	if got, want := p.DB(), filepath.Join(root, "data", "plugit.db"); got != want {
 		t.Errorf("DB = %q, want %q", got, want)
 	}

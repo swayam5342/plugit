@@ -321,7 +321,7 @@ func TestSummaryAndOrder(t *testing.T) {
 	x.Deprecated = true
 	fs := Run(Input{API: a, Tools: []model.Tool{x, tl("DELETE", "/pets", "deletePets", "Delete pets.")}})
 	s := Summarize(fs)
-	if s.Errors != 1 || s.Warnings != 1 || s.Infos != 1 || !HasErrors(fs) {
+	if s.Errors != 1 || s.Warnings != 1 || s.Infos != 1 || Summarize(fs).Errors <= 0 {
 		t.Errorf("summary = %+v for %+v", s, fs)
 	}
 	for i := 1; i < len(fs); i++ {

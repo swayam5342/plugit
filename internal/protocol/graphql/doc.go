@@ -18,7 +18,6 @@
 // JSON Schema of a tool parameter, capped at maxSchemaDepth levels per
 // argument and a maxSchemaNodes node budget shared by all of the tool's
 // arguments, and degrading unmappable parts (custom scalars included) to {}.
-// ArgSchema is the single-argument shorthand.
 //
 // DefaultSelection builds the fixed selection set of a tool's document from
 // its return type (P7): depth- and field-capped, spending the field budget
