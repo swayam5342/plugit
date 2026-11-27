@@ -227,8 +227,9 @@ func (fx resolvedFixed) secretValues() []string {
 }
 
 // buildCredential resolves the configured credential. It returns the names to
-// hide from the model and to redact by name.
-func buildCredential(cfg *config.API, res *secrets.Resolver, d runDeps) (invoke.Credential, []string, error) {
+// hide from the model and to redact by name. p locates the OAuth lock file;
+// logger gets OAuth warnings.
+func buildCredential(cfg *config.API, res *secrets.Resolver, d runDeps, p config.Paths, logger *slog.Logger) (invoke.Credential, []string, error) {
 	var cred invoke.Credential
 	var hidden []string
 	a := cfg.Auth
@@ -239,8 +240,11 @@ func buildCredential(cfg *config.API, res *secrets.Resolver, d runDeps) (invoke.
 		if err != nil {
 			return cred, nil, err
 		}
-		store := keyringStore{get: res.Keyring, set: d.keyring, api: cfg.Name}
-		src := oauth.NewSource(oc, oauthDoer(cfg), store, nil)
+		store, err := refreshStore(p, cfg.Name, res.Keyring, d.keyring)
+		if err != nil {
+			return cred, nil, err
+		}
+		src := oauth.NewSource(oc, oauthDoer(cfg), store, nil, logger)
 		cred = invoke.Credential{Type: "bearer", Token: src.Token, Unauthorized: src.Invalidate, Extra: []string{oc.ClientSecret}}
 	default:
 		ref, err := secrets.ParseSecretRef(a.Secret)

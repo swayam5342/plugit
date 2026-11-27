@@ -82,6 +82,16 @@ func (p Paths) HTTPToken(name string) (string, error) {
 	return filepath.Join(p.root, "data", "http", name+".token"), nil
 }
 
+// OAuthLock is the lock file that serializes OAuth refresh-token rotation
+// for an API across plugit processes. Its directory is owner-only (0700);
+// whoever takes the lock creates it.
+func (p Paths) OAuthLock(name string) (string, error) {
+	if err := ValidateAPIName(name); err != nil {
+		return "", err
+	}
+	return filepath.Join(p.root, "data", "oauth", name+".lock"), nil
+}
+
 // APIDir is the directory holding one API's config and spec snapshot.
 func (p Paths) APIDir(name string) (string, error) {
 	if err := ValidateAPIName(name); err != nil {

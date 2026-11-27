@@ -25,14 +25,16 @@ linters:
       # step. Rules are written against the internal/protocol/... prefix so the
       # P12 package move (Task 10) needs no change here.
       rules:
-        # Credential handling stays in invoke, cli and config. config parses and
-        # validates secret *references* (keyring:/env:) at load; it never resolves
-        # them. A protocol or pure package must not import secrets at all.
+        # Credential handling stays in invoke, cli, config and oauthstore. config
+        # parses and validates secret *references* (keyring:/env:) at load; it
+        # never resolves them. oauthstore keeps the OAuth refresh token in the
+        # keyring. A protocol or pure package must not import secrets at all.
         secrets:
           files:
             - "!**/internal/invoke/**"
             - "!**/internal/cli/**"
             - "!**/internal/config/**"
+            - "!**/internal/oauthstore/**"
             - "!$test"
           deny:
             - pkg: github.com/swayam5342/plugit/internal/secrets

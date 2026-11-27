@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,25 +21,46 @@ const (
 	refresh2     = "test-refresh-token-2"
 )
 
+// memStore is a RefreshStore held in memory. saveErr makes every save
+// fail; saves records each token it tried to store.
 type memStore struct {
-	mu sync.Mutex
-	v  string
+	mu      sync.Mutex
+	v       string
+	saveErr error
+	saves   []string
 }
 
-func (m *memStore) Load() (string, error) {
+func (m *memStore) Refresh(_ context.Context, fn func(string) (string, error)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.v == "" {
-		return "", ErrNoRefreshToken
+		return ErrNoRefreshToken
 	}
-	return m.v, nil
+	next, err := fn(m.v)
+	if err != nil {
+		return err
+	}
+	if next == m.v {
+		return nil
+	}
+	m.saves = append(m.saves, next)
+	if m.saveErr != nil {
+		return fmt.Errorf("%w: %w", ErrRefreshSave, m.saveErr)
+	}
+	m.v = next
+	return nil
 }
 
-func (m *memStore) Save(v string) error {
+func (m *memStore) set(v string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.v = v
-	return nil
+}
+
+func (m *memStore) snapshot() (string, []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.v, slices.Clone(m.saves)
 }
 
 type clock struct{ t time.Time }
@@ -86,7 +108,7 @@ func TestClientCredentials(t *testing.T) {
 		reply(w, 200, map[string]any{"access_token": "access-" + time.Now().Format("150405.000000000"), "token_type": "Bearer", "expires_in": 3600})
 	})
 	c := &clock{t: time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC)}
-	s := NewSource(ccConfig(a), http.DefaultClient, nil, c.now)
+	s := NewSource(ccConfig(a), http.DefaultClient, nil, c.now, nil)
 
 	tok, err := s.Token(t.Context())
 	if err != nil || !strings.HasPrefix(tok, "access-") {
@@ -114,7 +136,7 @@ func TestTokenSingleFetch(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		reply(w, 200, map[string]any{"access_token": "shared", "expires_in": 3600})
 	})
-	s := NewSource(ccConfig(a), http.DefaultClient, nil, nil)
+	s := NewSource(ccConfig(a), http.DefaultClient, nil, nil, nil)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -150,7 +172,7 @@ func TestTokenErrors(t *testing.T) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			})
-			_, err := NewSource(ccConfig(a), http.DefaultClient, nil, nil).Token(t.Context())
+			_, err := NewSource(ccConfig(a), http.DefaultClient, nil, nil, nil).Token(t.Context())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -174,7 +196,7 @@ func TestRefreshToken(t *testing.T) {
 	})
 	cfg := Config{Flow: DeviceCode, TokenURL: a.URL + "/token", DeviceURL: a.URL + "/device", ClientID: "public-client"}
 	store := &memStore{v: refresh1}
-	s := NewSource(cfg, http.DefaultClient, store, nil)
+	s := NewSource(cfg, http.DefaultClient, store, nil, nil)
 	if tok, err := s.Token(t.Context()); err != nil || tok != "from-refresh" {
 		t.Fatalf("Token = %q, %v", tok, err)
 	}
@@ -185,7 +207,7 @@ func TestRefreshToken(t *testing.T) {
 		t.Error("refresh token not in Secrets")
 	}
 
-	_, err := NewSource(cfg, http.DefaultClient, &memStore{}, nil).Token(t.Context())
+	_, err := NewSource(cfg, http.DefaultClient, &memStore{}, nil, nil).Token(t.Context())
 	if !errors.Is(err, ErrNoRefreshToken) || !strings.Contains(err.Error(), "plugit auth") {
 		t.Errorf("no refresh token: %v", err)
 	}

@@ -386,7 +386,7 @@ func TestBuildCredential(t *testing.T) {
 	}}}
 	cfg := &config.API{Name: "pets", Protocol: "rest",
 		Auth: config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: "env:PETS_KEY"}}
-	cred, hidden, err := buildCredential(cfg, d.resolver, d)
+	cred, hidden, err := buildCredential(cfg, d.resolver, d, config.NewPaths(t.TempDir()), nil)
 	if err != nil {
 		t.Fatalf("buildCredential: %v", err)
 	}

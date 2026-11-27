@@ -1,7 +1,8 @@
 // Package oauth gets OAuth 2.0 access tokens for an API (SPEC M6 design
 // note: OAuth2): the client credentials grant, and the device
-// authorization grant (RFC 8628) whose refresh token is kept by a Store
-// (the OS keyring). Access tokens are only ever held in memory.
+// authorization grant (RFC 8628) whose refresh token is kept by a
+// RefreshStore (the OS keyring, behind a cross-process lock). Access tokens
+// are only ever held in memory.
 //
 // Token endpoints are reached through the Doer the caller passes (plugit's
 // hardened httpx client), so the SSRF guard and redirect policy apply.
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,6 +45,10 @@ const (
 
 // ErrNoRefreshToken means the device flow hasn't been run for this API.
 var ErrNoRefreshToken = errors.New("no OAuth refresh token stored: run `plugit auth` for this API to sign in")
+
+// ErrRefreshSave is wrapped by a RefreshStore's Refresh when the grant
+// succeeded and only saving the rotated refresh token failed.
+var ErrRefreshSave = errors.New("saving the rotated OAuth refresh token failed")
 
 // Error is an error response from the authorization server.
 type Error struct {
@@ -74,10 +80,14 @@ type Config struct {
 	Scopes       []string
 }
 
-// Store keeps the device flow's refresh token.
-type Store interface {
-	Load() (string, error)
-	Save(token string) error
+// RefreshStore holds a single-use refresh token. Refresh runs load → fn →
+// save atomically under a cross-process lock; fn gets the stored token and
+// returns the one to store next. Several plugit processes may serve the same
+// API, and an authorization server that sees a refresh token reused can
+// revoke the whole token family, so the load, the grant and the save must
+// not interleave with another process's.
+type RefreshStore interface {
+	Refresh(ctx context.Context, fn func(current string) (next string, err error)) error
 }
 
 // Token is an authorization server's answer.
@@ -90,24 +100,33 @@ type Token struct {
 // Source hands out a valid access token, fetching a new one when the
 // cached one is about to expire. It is safe for concurrent use.
 type Source struct {
-	cfg   Config
-	doer  httpx.Doer
-	store Store
-	now   func() time.Time
+	cfg    Config
+	doer   httpx.Doer
+	store  RefreshStore
+	now    func() time.Time
+	logger *slog.Logger
 
 	mu      sync.Mutex
 	access  string
 	expiry  time.Time
-	refresh string
+	refresh string // the last refresh token this Source used or got
+	// pending is a rotated refresh token whose save failed; it replaced
+	// pendingOver, which the store still holds. Refreshes present pending
+	// (and retry the save) while the store holds pendingOver.
+	pending     string
+	pendingOver string
 }
 
 // NewSource builds a Source. store is used by the device flow; now is the
-// clock (time.Now if nil).
-func NewSource(cfg Config, doer httpx.Doer, store Store, now func() time.Time) *Source {
+// clock (time.Now if nil); logger gets warnings (discarded if nil).
+func NewSource(cfg Config, doer httpx.Doer, store RefreshStore, now func() time.Time, logger *slog.Logger) *Source {
 	if now == nil {
 		now = time.Now
 	}
-	return &Source{cfg: cfg, doer: doer, store: store, now: now}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Source{cfg: cfg, doer: doer, store: store, now: now, logger: logger}
 }
 
 // Token returns an access token, from cache when it has more than a minute
@@ -118,42 +137,76 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	if s.access != "" && (s.expiry.IsZero() || s.now().Before(s.expiry.Add(-refreshEarly))) {
 		return s.access, nil
 	}
-	form := url.Values{}
+	var tok *Token
+	var err error
 	switch s.cfg.Flow {
 	case ClientCredentials:
-		form.Set("grant_type", "client_credentials")
+		form := url.Values{"grant_type": {"client_credentials"}}
 		if len(s.cfg.Scopes) > 0 {
 			form.Set("scope", strings.Join(s.cfg.Scopes, " "))
 		}
+		tok, err = request(ctx, s.cfg, s.doer, s.cfg.TokenURL, form, s.secrets())
 	case DeviceCode:
-		if s.store == nil {
-			return "", ErrNoRefreshToken
-		}
-		rt, err := s.store.Load()
-		if err != nil {
-			return "", err
-		}
-		s.refresh = rt
-		form.Set("grant_type", "refresh_token")
-		form.Set("refresh_token", rt)
+		tok, err = s.refreshGrant(ctx)
 	default:
 		return "", fmt.Errorf("unknown OAuth flow %q", s.cfg.Flow)
 	}
-	tok, err := request(ctx, s.cfg, s.doer, s.cfg.TokenURL, form, s.secrets())
 	if err != nil {
 		return "", err
-	}
-	if tok.Refresh != "" && s.cfg.Flow == DeviceCode && tok.Refresh != s.refresh {
-		if err := s.store.Save(tok.Refresh); err != nil {
-			return "", fmt.Errorf("saving the rotated OAuth refresh token: %w", err)
-		}
-		s.refresh = tok.Refresh
 	}
 	s.access, s.expiry = tok.Access, time.Time{}
 	if !tok.Expiry.IsZero() {
 		s.expiry = s.now().Add(tok.Expiry.Sub(time.Time{}))
 	}
 	return s.access, nil
+}
+
+// refreshGrant exchanges the stored refresh token for an access token inside
+// the store's lock, so the token it presents is the latest one any process
+// stored, and the rotated one is saved before another process can load.
+// s.mu is held.
+func (s *Source) refreshGrant(ctx context.Context) (*Token, error) {
+	if s.store == nil {
+		return nil, ErrNoRefreshToken
+	}
+	var tok *Token
+	var stored, used, next string
+	err := s.store.Refresh(ctx, func(current string) (string, error) {
+		stored = current
+		// The stored token is the latest unless an earlier save of ours
+		// failed and the store still holds the token ours replaced. If
+		// current differs from s.refresh, another process (or a fresh
+		// plugit auth) has rotated it since: use current, never the stale
+		// value this Source last saw.
+		used = current
+		if s.pending != "" && current == s.pendingOver {
+			used = s.pending
+		}
+		s.refresh = used
+		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {used}}
+		t, err := request(ctx, s.cfg, s.doer, s.cfg.TokenURL, form, s.secrets())
+		if err != nil {
+			return "", err
+		}
+		tok, next = t, used
+		if t.Refresh != "" {
+			next = t.Refresh
+		}
+		return next, nil
+	})
+	switch {
+	case err == nil:
+		s.refresh, s.pending, s.pendingOver = next, "", ""
+	case errors.Is(err, ErrRefreshSave) && tok != nil:
+		// The grant worked, so the token we presented is spent: keep the
+		// rotated one in memory, present it while the store still holds
+		// what it replaced, and retry the save then.
+		s.pending, s.pendingOver, s.refresh = next, stored, next
+		s.logger.Warn("could not save the rotated OAuth refresh token; keeping it in memory and retrying on the next refresh", "err", err)
+	default:
+		return nil, err
+	}
+	return tok, nil
 }
 
 // Invalidate drops the cached access token (after the API answered 401).

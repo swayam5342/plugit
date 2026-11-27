@@ -105,7 +105,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	if s.spec == "" && reintrospects(cfg) {
 		// Added with --introspect: source.url is the pinned endpoint, so ask
 		// it again instead of downloading it as a spec file.
-		data, sum, err = introspectAPI(ctx, cfg, runDeps{resolver: s.resolver, keyring: s.keyring, info: s.info})
+		data, sum, err = introspectAPI(ctx, p, cfg, runDeps{resolver: s.resolver, keyring: s.keyring, info: s.info}, logger)
 	} else {
 		var sp *spec.Spec
 		if sp, err = spec.New(spec.Options{AllowPrivate: cfg.Network.AllowPrivate}).Load(ctx, cmp.Or(s.spec, cfg.Source.URL)); err == nil {
