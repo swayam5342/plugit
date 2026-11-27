@@ -175,7 +175,7 @@ func toolsListPayload(t *testing.T, m *model.Manifest, sel config.Toolset) []byt
 	for i, st := range res.Tools {
 		tools[i] = Tool{Tool: schema.Prepare(st.Tool, schema.Options{}), Override: st.Override}
 	}
-	server := New(Config{
+	server, err := New(Config{
 		Name:     "plugit-golden",
 		Version:  "test",
 		Tools:    tools,
@@ -184,6 +184,9 @@ func toolsListPayload(t *testing.T, m *model.Manifest, sel config.Toolset) []byt
 		Proto:    proto,
 		Redactor: redact.New(redact.Options{}),
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), st, nil)
 	if err != nil {

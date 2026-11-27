@@ -57,7 +57,7 @@ func TestCookieFixedSecret(t *testing.T) {
 	if got := req.Header.Get("Cookie"); got != "session=test-session-secret-1; theme=dark" {
 		t.Errorf("Cookie = %q", got)
 	}
-	red := redact.New(redact.Options{Secrets: tg.SecretValues()})
+	red := redact.New(redact.Options{Secrets: []string{"test-session-secret-1"}})
 	shown := red.Header(req.Header).Get("Cookie")
 	if strings.Contains(shown, "test-session-secret-1") || strings.Contains(shown, "dark") || !strings.Contains(shown, "session=") {
 		t.Errorf("printed Cookie = %q", shown)

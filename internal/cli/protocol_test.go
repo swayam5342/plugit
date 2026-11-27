@@ -122,10 +122,6 @@ func TestResolvedFixedSecretValues(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("secretValues() = %q, want %q", got, want)
 	}
-	// It agrees with the REST target's own list, so REST redaction is unchanged.
-	if rv := restTargetFrom(fx, nil).SecretValues(); !slices.Equal(got, rv) {
-		t.Errorf("secretValues() = %q, but the REST target redacts %q", got, rv)
-	}
 }
 
 // A manifest naming a protocol this build has no impl for is refused at
