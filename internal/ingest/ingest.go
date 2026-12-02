@@ -56,8 +56,8 @@ func Dispatch(formats []Format, data []byte, forceName string, opts Options) (*m
 // JSON object (its first byte after a BOM and whitespace is '{') but does not
 // decode: a syntax error before a format's marker key hides the key from
 // detection, and a YAML flow-mapping root ({openapi: 3.0.0, ...}) is not
-// detected; the error says why and points at --format. It returns nil for
-// anything else.
+// detected; the error says why and points at source.format and --format.
+// It returns nil for anything else.
 func jsonSyntaxError(data []byte) error {
 	data = bytes.TrimLeft(utils.TrimBOM(data), " \t\r\n")
 	if len(data) == 0 || data[0] != '{' {

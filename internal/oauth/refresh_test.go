@@ -19,6 +19,7 @@ type rotator struct {
 	mu        sync.Mutex
 	presented []string
 	n         int
+	failNext  int // the next failNext grants answer 503 without rotating
 }
 
 func newRotator(t *testing.T) (*rotator, Config) {
@@ -31,9 +32,15 @@ func newRotator(t *testing.T) (*rotator, Config) {
 			return
 		}
 		r.mu.Lock()
+		r.presented = append(r.presented, req.PostForm.Get("refresh_token"))
+		if r.failNext > 0 {
+			r.failNext--
+			r.mu.Unlock()
+			reply(w, 503, map[string]string{"error": "temporarily_unavailable"})
+			return
+		}
 		r.n++
 		n := r.n
-		r.presented = append(r.presented, req.PostForm.Get("refresh_token"))
 		r.mu.Unlock()
 		reply(w, 200, map[string]any{"access_token": fmt.Sprintf("access-%d", n), "refresh_token": rotated(n), "expires_in": 3600})
 	})
@@ -116,6 +123,50 @@ func TestRefreshSaveFailureKeepsTokens(t *testing.T) {
 	}
 	if v != rotated(3) {
 		t.Errorf("stored = %q, want %q", v, rotated(3))
+	}
+}
+
+// A grant that fails after a failed save (a 5xx, not a save failure)
+// spends nothing: the pending token stays pending over the same stored
+// token, and the next refresh presents it, succeeds and saves.
+func TestRefreshPendingSurvivesGrantFailure(t *testing.T) {
+	r, cfg := newRotator(t)
+	store := &memStore{v: refresh1, saveErr: errors.New("keyring locked")}
+	s := NewSource(cfg, http.DefaultClient, store, nil, nil)
+	if _, err := s.Token(t.Context()); err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	if s.pending != rotated(1) || s.pendingOver != refresh1 {
+		t.Fatalf("after the failed save: pending over = %q, want %q", s.pendingOver, refresh1)
+	}
+
+	store.mu.Lock()
+	store.saveErr = nil
+	store.mu.Unlock()
+	r.mu.Lock()
+	r.failNext = 1
+	r.mu.Unlock()
+	s.Invalidate()
+	if _, err := s.Token(t.Context()); err == nil {
+		t.Fatal("second Token succeeded; want the 503 grant error")
+	}
+	if s.pending != rotated(1) || s.pendingOver != refresh1 {
+		t.Errorf("after the failed grant: pending kept = %v, pending over = %q, want the pending token kept over %q",
+			s.pending == rotated(1), s.pendingOver, refresh1)
+	}
+
+	s.Invalidate()
+	if tok, err := s.Token(t.Context()); err != nil || tok != "access-2" {
+		t.Fatalf("third Token = %q, %v", tok, err)
+	}
+	if got, want := r.sent(), []string{refresh1, rotated(1), rotated(1)}; !slices.Equal(got, want) {
+		t.Errorf("refresh tokens sent = %v, want %v (the pending token, retried)", got, want)
+	}
+	if v, _ := store.snapshot(); v != rotated(2) {
+		t.Errorf("stored = %q, want %q", v, rotated(2))
+	}
+	if s.pending != "" || s.pendingOver != "" {
+		t.Error("pending not cleared after the successful save")
 	}
 }
 
