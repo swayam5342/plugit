@@ -66,6 +66,10 @@ linters:
           msg: T17 — only internal/httpx may dial; invoke owns the one call
         - pattern: ^http\.(Client|DefaultClient|DefaultTransport).*$
           msg: T17 — only internal/httpx may build an HTTP client; invoke owns the one call
+        - pattern: ^http\.(Transport|NewFileTransport).*$
+          msg: T17 — only internal/httpx may build an HTTP transport; invoke owns the one call
+        - pattern: ^tls\.Dial.*$
+          msg: T17 — only internal/httpx may dial; invoke owns the one call
     gosec:
       excludes:
         - G104 # duplicate of errcheck

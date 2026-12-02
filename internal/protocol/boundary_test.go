@@ -36,6 +36,16 @@ func TestProtocolBoundaryCoversEveryDir(t *testing.T) {
 		{"net import", "package x\nimport \"net\"\nvar _ = net.Dial\n", true},
 		{"httpx import", "package x\nimport _ \"github.com/swayam5342/plugit/internal/httpx\"\n", true},
 		{"secrets import", "package x\nimport _ \"github.com/swayam5342/plugit/internal/secrets\"\n", true},
+		// The second import's real package name may differ; http still names net/http.
+		{"colliding import name", "package x\nimport (\n\t\"net/http\"\n\t\"example.com/foo/http\"\n)\nvar _ = http.DefaultClient\n", true},
+		{"transport", "package x\nimport \"net/http\"\nvar _ = (&http.Transport{}).RoundTrip\n", true},
+		{"file transport", "package x\nimport \"net/http\"\nvar _ = http.NewFileTransport\n", true},
+		{"tls dial", "package x\nimport \"crypto/tls\"\nvar _ = tls.Dial\n", true},
+		{"tls dial with dialer", "package x\nimport \"crypto/tls\"\nvar _ = tls.DialWithDialer\n", true},
+		{"net/rpc import", "package x\nimport _ \"net/rpc\"\n", true},
+		{"net/smtp import", "package x\nimport _ \"net/smtp\"\n", true},
+		{"invoke import", "package x\nimport _ \"github.com/swayam5342/plugit/internal/invoke\"\n", true},
+		{"tls config only", "package x\nimport \"crypto/tls\"\nvar _ tls.Config\n", false},
 		{"request only", "package x\nimport \"net/http\"\nvar _ = http.NewRequest\nvar _ http.Header\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,12 +122,16 @@ var (
 		"net": "a protocol must not dial; invoke owns the dialer in internal/httpx",
 		"github.com/swayam5342/plugit/internal/httpx":   "a protocol must not call httpx; invoke makes the one call",
 		"github.com/swayam5342/plugit/internal/secrets": "a protocol must not resolve a secret; invoke attaches credentials",
+		"github.com/swayam5342/plugit/internal/invoke":  "a protocol must not call invoke; invoke calls the protocol",
+		"net/rpc":  "a protocol must not open its own connection; invoke makes the one call",
+		"net/smtp": "a protocol must not open its own connection; invoke makes the one call",
 	}
 	// bannedSelectors maps an import path to its banned names; a name ending
 	// in "*" bans every name with that prefix.
 	bannedSelectors = map[string][]string{
-		"net":      {"Dial*"},
-		"net/http": {"Client", "DefaultTransport", "DefaultClient", "Get", "Post", "PostForm", "Head"},
+		"net":        {"Dial*"},
+		"crypto/tls": {"Dial*"},
+		"net/http":   {"Client", "Transport", "NewFileTransport", "DefaultTransport", "DefaultClient", "Get", "Post", "PostForm", "Head"},
 	}
 )
 
@@ -130,7 +144,9 @@ func checkProtocolFile(fset *token.FileSet, path string) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	local := map[string]string{} // import name in this file -> import path
+	// import name in this file -> every import path bound to it, so a later
+	// import with the same name cannot hide an earlier banned one.
+	local := map[string][]string{}
 	for _, imp := range file.Imports {
 		p := strings.Trim(imp.Path.Value, `"`)
 		if why, bad := bannedImports[p]; bad {
@@ -144,7 +160,7 @@ func checkProtocolFile(fset *token.FileSet, path string) ([]string, error) {
 			// A dot import would let the banned names appear unqualified.
 			out = append(out, path+": dot-imports "+p+" (T17)")
 		}
-		local[name] = p
+		local[name] = append(local[name], p)
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
@@ -155,10 +171,12 @@ func checkProtocolFile(fset *token.FileSet, path string) ([]string, error) {
 		if !ok {
 			return true
 		}
-		for _, banned := range bannedSelectors[local[id.Name]] {
-			prefix, wild := strings.CutSuffix(banned, "*")
-			if sel.Sel.Name == banned || (wild && strings.HasPrefix(sel.Sel.Name, prefix)) {
-				out = append(out, fset.Position(sel.Pos()).String()+": uses "+local[id.Name]+"."+sel.Sel.Name+": a protocol must not make or configure the call; invoke does (T17)")
+		for _, p := range local[id.Name] {
+			for _, banned := range bannedSelectors[p] {
+				prefix, wild := strings.CutSuffix(banned, "*")
+				if sel.Sel.Name == banned || (wild && strings.HasPrefix(sel.Sel.Name, prefix)) {
+					out = append(out, fset.Position(sel.Pos()).String()+": uses "+p+"."+sel.Sel.Name+": a protocol must not make or configure the call; invoke does (T17)")
+				}
 			}
 		}
 		return true
