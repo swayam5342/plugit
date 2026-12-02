@@ -50,9 +50,6 @@ func TestPathsLayout(t *testing.T) {
 	root := filepath.Join("x", "plugit")
 	p := NewPaths(root)
 
-	if got, want := p.GlobalConfig(), filepath.Join(root, "config.yaml"); got != want {
-		t.Errorf("GlobalConfig = %q, want %q", got, want)
-	}
 	if got, want := p.DB(), filepath.Join(root, "data", "plugit.db"); got != want {
 		t.Errorf("DB = %q, want %q", got, want)
 	}
@@ -108,5 +105,24 @@ func TestAPIPathsRejectInvalidNames(t *testing.T) {
 	}
 	if _, err := p.SpecSnapshot("../escape"); !errors.Is(err, ErrInvalidAPIName) {
 		t.Errorf("SpecSnapshot(../escape) = %v, want ErrInvalidAPIName", err)
+	}
+}
+
+// The OAuth lock file sits under data/oauth, one per API, and its name is
+// validated like every other per-API path.
+func TestOAuthLockPath(t *testing.T) {
+	root := filepath.Join("x", "plugit")
+	p := NewPaths(root)
+	got, err := p.OAuthLock("github")
+	if err != nil {
+		t.Fatalf("OAuthLock: %v", err)
+	}
+	if want := filepath.Join(root, "data", "oauth", "github.lock"); got != want {
+		t.Errorf("OAuthLock = %q, want %q", got, want)
+	}
+	for _, bad := range []string{"../escape", "", "con", "a/b"} {
+		if _, err := p.OAuthLock(bad); !errors.Is(err, ErrInvalidAPIName) {
+			t.Errorf("OAuthLock(%q) = %v, want ErrInvalidAPIName", bad, err)
+		}
 	}
 }

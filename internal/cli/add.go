@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -317,7 +318,8 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 	}
 	draft := &config.API{Name: s.name, Endpoint: endpoint.String(), Auth: auth, Fixed: fixed,
 		Network: config.Network{AllowPrivate: s.allowPrivate, AllowInsecure: s.allowInsecure}}
-	raw, sum, err := introspectAPI(ctx, draft, runDeps{resolver: d.resolver, info: d.info})
+	raw, sum, err := introspectAPI(ctx, d.paths, draft, runDeps{resolver: d.resolver, info: d.info},
+		slog.New(slog.NewTextHandler(d.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	if err != nil {
 		return addSource{}, err
 	}

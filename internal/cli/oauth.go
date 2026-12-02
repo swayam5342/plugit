@@ -10,46 +10,21 @@ import (
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/oauth"
+	"github.com/swayam5342/plugit/internal/oauthstore"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
-const oauthKeyringService = "plugit"
-
-func refreshTokenKey(api string) string { return "oauth-refresh-" + api }
-
-// refreshTokenRef is the refresh token's keyring item, for messages.
-func refreshTokenRef(api string) string {
-	return "keyring:" + oauthKeyringService + "/" + refreshTokenKey(api)
-}
-
-type keyringStore struct {
-	get secrets.KeyringGetter
-	set keyringSetter
-	api string
-}
-
-func (k keyringStore) Load() (string, error) {
-	if k.get == nil {
-		return "", oauth.ErrNoRefreshToken
+// refreshStore is the keyring store for cfg's refresh token, serialized
+// across processes by the API's lock file. A refresh waits for another
+// process's refresh as long as its token request can take (the network
+// timeout) plus 10s for the keyring save, and at least the store's default.
+func refreshStore(p config.Paths, cfg *config.API, get secrets.KeyringGetter, set keyringSetter) (oauthstore.KeyringStore, error) {
+	lock, err := p.OAuthLock(cfg.Name)
+	if err != nil {
+		return oauthstore.KeyringStore{}, err
 	}
-	v, err := k.get.Get(oauthKeyringService, refreshTokenKey(k.api))
-	switch {
-	case errors.Is(err, secrets.ErrKeyringItemNotFound), err == nil && v == "":
-		return "", fmt.Errorf("%w (plugit auth %s)", oauth.ErrNoRefreshToken, k.api)
-	case err != nil:
-		return "", fmt.Errorf("%w: reading %s", secrets.ErrKeyring, refreshTokenRef(k.api))
-	}
-	return v, nil
-}
-
-func (k keyringStore) Save(v string) error {
-	if k.set == nil {
-		return errors.New("no keyring to store the refresh token in")
-	}
-	if err := k.set.Set(oauthKeyringService, refreshTokenKey(k.api), v); err != nil {
-		return fmt.Errorf("%w: could not store %s", secrets.ErrKeyring, refreshTokenRef(k.api))
-	}
-	return nil
+	wait := max(oauthstore.DefaultLockTimeout, cfg.Network.Timeout+10*time.Second)
+	return oauthstore.KeyringStore{Get: get, Set: set, API: cfg.Name, LockPath: lock, LockTimeout: wait}, nil
 }
 
 // oauthConfig resolves an API's OAuth settings, including the client
@@ -103,7 +78,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // authOAuth is plugit auth for type oauth2: store the client secret if it
 // lives in the keyring, then verify it (client credentials), or sign in
 // with the device flow and keep the refresh token in the keyring.
-func authOAuth(ctx context.Context, cfg *config.API, d authDeps) error {
+func authOAuth(ctx context.Context, p config.Paths, cfg *config.API, d authDeps) error {
 	res := d.resolver
 	if res == nil {
 		res = secrets.NewResolver()
@@ -125,7 +100,7 @@ func authOAuth(ctx context.Context, cfg *config.API, d authDeps) error {
 	}
 
 	if oc.Flow == oauth.ClientCredentials {
-		if _, err := oauth.NewSource(oc, doer, nil, nil).Token(ctx); err != nil {
+		if _, err := oauth.NewSource(oc, doer, nil, nil, nil).Token(ctx); err != nil {
 			return fmt.Errorf("checking the client credentials with %s: %w", hostOf(oc.TokenURL), err)
 		}
 		_, err := fmt.Fprintf(d.out, "Got an access token from %s: the client credentials work.\n", hostOf(oc.TokenURL))
@@ -155,9 +130,13 @@ func authOAuth(ctx context.Context, cfg *config.API, d authDeps) error {
 	if tok.Refresh == "" {
 		return errors.New("signed in, but the server issued no refresh token, so plugit couldn't keep access; check the client allows refresh tokens (some servers need an offline_access scope)")
 	}
-	if err := (keyringStore{set: d.keyring, api: cfg.Name}).Save(tok.Refresh); err != nil {
+	store, err := refreshStore(p, cfg, nil, d.keyring)
+	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(d.out, "Signed in. The refresh token is in %s; plugit serve uses it to get access tokens.\n", refreshTokenRef(cfg.Name))
+	if err := store.Save(ctx, tok.Refresh); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(d.out, "Signed in. The refresh token is in %s; plugit serve uses it to get access tokens.\n", oauthstore.RefreshTokenRef(cfg.Name))
 	return err
 }

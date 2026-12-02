@@ -68,7 +68,6 @@ func perform(t *testing.T, srvURL string, tl model.Tool, rawArgs string, cred Cr
 		Cred:     cred,
 		Endpoint: u,
 		Redactor: red,
-		Timeout:  opts.Timeout,
 	}
 	return Perform(t.Context(), d, tl, decodeArgs(t, rawArgs), pick)
 }

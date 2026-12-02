@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -117,6 +118,117 @@ func TestWriteWithBackup(t *testing.T) {
 	}
 	if _, err := WriteWithBackup(filepath.Join(dir, "absent", "x.json"), []byte("{}"), now); !errors.Is(err, ErrClientNotFound) {
 		t.Errorf("missing dir: err = %v", err)
+	}
+}
+
+// symlinkOrSkip creates link -> target, skipping the test where the OS
+// refuses (Windows without Developer Mode or admin rights).
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks here (needs Developer Mode or admin rights): %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func TestWriteThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "dotfiles")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(realDir, "claude_desktop_config.json")
+	if err := os.WriteFile(target, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "claude_desktop_config.json")
+	symlinkOrSkip(t, target, link)
+
+	now := time.Date(2026, 11, 12, 17, 55, 0, 0, time.UTC)
+	backup, err := WriteWithBackup(link, []byte("new\n"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("link replaced by a regular file (mode %v)", fi.Mode())
+	}
+	if b, _ := os.ReadFile(target); string(b) != "new\n" {
+		t.Errorf("target = %q", b)
+	}
+	resolvedDir, err := filepath.EvalSymlinks(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filepath.Dir(backup); got != resolvedDir {
+		t.Errorf("backup dir = %s, want next to the target in %s", got, resolvedDir)
+	}
+	if b, _ := os.ReadFile(backup); string(b) != "old\n" {
+		t.Errorf("backup = %q", b)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, "*.plugit-backup-*")); len(matches) != 0 {
+		t.Errorf("backup written next to the link: %v", matches)
+	}
+}
+
+func TestDanglingSymlinkRefused(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "gone", "claude_desktop_config.json")
+	link := filepath.Join(dir, "claude_desktop_config.json")
+	symlinkOrSkip(t, missing, link)
+
+	now := time.Date(2026, 11, 12, 17, 55, 0, 0, time.UTC)
+	_, err := WriteWithBackup(link, []byte("new\n"), now)
+	want := link + " is a symlink to a missing file; fix or remove the link, then retry"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if strings.Contains(err.Error(), missing) {
+		t.Errorf("error leaks the link's contents: %v", err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link changed: %v %v", fi, err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != missing {
+		t.Errorf("link now points to %q (%v)", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("dir holds %d entries, want only the link", len(entries))
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("target was created: %v", err)
+	}
+}
+
+// A link that resolves to neither a file nor a missing one (here a loop,
+// a -> b -> a) is refused as unresolvable, not as dangling, and left alone.
+func TestSymlinkLoopRefused(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "claude_desktop_config.json")
+	b := filepath.Join(dir, "other.json")
+	symlinkOrSkip(t, b, a)
+	symlinkOrSkip(t, a, b)
+
+	_, err := WriteWithBackup(a, []byte("new"), time.Date(2026, 11, 12, 17, 55, 0, 0, time.UTC))
+	want := a + " is a symlink that can't be resolved: "
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("err = %v, want it to start with %q", err, want)
+	}
+	if got, err := os.Readlink(a); err != nil || got != b {
+		t.Errorf("link now points to %q (%v)", got, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Errorf("dir holds %d entries (%v), want only the two links", len(entries), err)
 	}
 }
 

@@ -102,9 +102,6 @@ func Summarize(fs []Finding) Summary {
 	return s
 }
 
-// HasErrors reports whether any finding is an error.
-func HasErrors(fs []Finding) bool { return Summarize(fs).Errors > 0 }
-
 // Run lints the API and every toolset, most severe findings first. Ignored
 // findings are left out (see RunCounting).
 func Run(in Input) []Finding {

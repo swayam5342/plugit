@@ -8,7 +8,6 @@ import (
 	"mime/multipart"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/swayam5342/plugit/internal/model"
@@ -67,33 +66,13 @@ func encodeBody(b *model.Body, fields map[string]any, root any, hasRoot bool, de
 	return []byte(vals.Encode()), ctForm, nil
 }
 
-// formScalar formats a scalar for a form; ok is false for objects, arrays
-// and null.
-func formScalar(v any) (string, bool) {
-	switch x := v.(type) {
-	case string:
-		return x, true
-	case bool:
-		return strconv.FormatBool(x), true
-	case json.Number:
-		return x.String(), true
-	case float64:
-		return strconv.FormatFloat(x, 'f', -1, 64), true
-	case int:
-		return strconv.Itoa(x), true
-	case int64:
-		return strconv.FormatInt(x, 10), true
-	}
-	return "", false
-}
-
 // formField adds one top-level field. Without an explicit encoding the
 // OpenAPI default applies: style form, explode true.
 func formField(vals url.Values, key string, v any, enc model.Encoding, explicit bool, declared map[string]bool) error {
 	if v == nil {
 		return nil
 	}
-	if s, ok := formScalar(v); ok {
+	if s, ok := scalar(v); ok {
 		vals.Add(key, s)
 		return nil
 	}
@@ -123,7 +102,7 @@ func formField(vals url.Values, key string, v any, enc model.Encoding, explicit 
 		if !explode {
 			var parts []string
 			for _, k := range slices.Sorted(maps.Keys(x)) {
-				s, ok := formScalar(x[k])
+				s, ok := scalar(x[k])
 				if !ok {
 					return deepField(vals, key, v)
 				}
@@ -136,7 +115,7 @@ func formField(vals url.Values, key string, v any, enc model.Encoding, explicit 
 			if k != key && declared[k] {
 				return fmt.Errorf("%w: field %q can't set %q: that is another field of this form", ErrBadArgument, key, k)
 			}
-			if s, ok := formScalar(x[k]); ok {
+			if s, ok := scalar(x[k]); ok {
 				vals.Add(k, s)
 			} else if err := deepField(vals, k, x[k]); err != nil {
 				return err
@@ -150,7 +129,7 @@ func formField(vals url.Values, key string, v any, enc model.Encoding, explicit 
 func scalarList(xs []any) ([]string, bool) {
 	out := make([]string, 0, len(xs))
 	for _, e := range xs {
-		s, ok := formScalar(e)
+		s, ok := scalar(e)
 		if !ok {
 			return nil, false
 		}
@@ -180,7 +159,7 @@ func deepField(vals url.Values, prefix string, v any) error {
 		}
 		return nil
 	}
-	s, ok := formScalar(v)
+	s, ok := scalar(v)
 	if !ok {
 		return fmt.Errorf("%w: field %q has a value a form can't carry", ErrBadArgument, prefix)
 	}
@@ -194,7 +173,7 @@ func multipartBody(obj map[string]any) ([]byte, string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	write := func(k string, v any) error {
-		if s, ok := formScalar(v); ok {
+		if s, ok := scalar(v); ok {
 			return w.WriteField(k, s)
 		}
 		data, err := json.Marshal(v)

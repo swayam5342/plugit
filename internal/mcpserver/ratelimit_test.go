@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,6 +51,43 @@ func TestAPIRateLimit(t *testing.T) {
 	res, _ := r.call(t, "listPets", map[string]any{})
 	if !res.IsError || !strings.Contains(text(res), "for this API") {
 		t.Errorf("isError=%v text=%s", res.IsError, text(res))
+	}
+}
+
+// A call the API budget refuses was not made, so it doesn't spend the tool's
+// budget either.
+func TestRefusedCallsKeepToolBudget(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC).UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()) }
+
+	api := policy.NewLimiter(policy.Rate{N: 5, Per: time.Second}, now)
+	for range 5 {
+		if ok, _ := api.Allow(); !ok {
+			t.Fatal("draining the API budget")
+		}
+	}
+	tools := []Tool{{Tool: listPets, Limit: policy.NewLimiter(policy.Rate{N: 5, Per: time.Minute}, now)}}
+	r := setup(t, Config{Tools: tools, Mode: policy.ReadOnly, Limit: api}, nil)
+
+	for i := range 5 {
+		res, _ := r.call(t, "listPets", map[string]any{})
+		if !res.IsError || !strings.Contains(text(res), "for this API") {
+			t.Fatalf("call %d with the API budget spent: isError=%v text=%s", i+1, res.IsError, text(res))
+		}
+	}
+	// One second refills the API budget but only 1/12 of a tool token.
+	clock.Add(int64(time.Second))
+	for i := range 5 {
+		if res, _ := r.call(t, "listPets", map[string]any{}); res.IsError {
+			t.Fatalf("call %d after the API refilled: %s", i+1, text(res))
+		}
+	}
+	if res, _ := r.call(t, "listPets", map[string]any{}); !res.IsError || !strings.Contains(text(res), "for this tool") {
+		t.Errorf("6th call should hit the tool limit: isError=%v text=%s", res.IsError, text(res))
+	}
+	if r.hits.Load() != 5 {
+		t.Errorf("upstream hits = %d, want 5", r.hits.Load())
 	}
 }
 

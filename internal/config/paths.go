@@ -68,9 +68,6 @@ func NewPaths(root string) Paths {
 // Root is the config root directory.
 func (p Paths) Root() string { return p.root }
 
-// GlobalConfig is the path of the global defaults file.
-func (p Paths) GlobalConfig() string { return filepath.Join(p.root, "config.yaml") }
-
 // DB is the path of the sqlite call log.
 func (p Paths) DB() string { return filepath.Join(p.root, "data", "plugit.db") }
 
@@ -80,6 +77,16 @@ func (p Paths) HTTPToken(name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(p.root, "data", "http", name+".token"), nil
+}
+
+// OAuthLock is the lock file that serializes OAuth refresh-token rotation
+// for an API across plugit processes. Its directory is owner-only (0700);
+// whoever takes the lock creates it.
+func (p Paths) OAuthLock(name string) (string, error) {
+	if err := ValidateAPIName(name); err != nil {
+		return "", err
+	}
+	return filepath.Join(p.root, "data", "oauth", name+".lock"), nil
 }
 
 // APIDir is the directory holding one API's config and spec snapshot.

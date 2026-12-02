@@ -61,12 +61,16 @@ func ListenAddr(s string) (string, error) {
 // SPEC T15 requires: every request needs "Authorization: Bearer <token>"
 // (compared in constant time), a browser Origin must be a loopback origin,
 // cross-site browser requests are refused, and the Host must be loopback
-// (DNS rebinding; the SDK checks this too).
-func HTTPHandler(cfg Config, token string, logger *slog.Logger) http.Handler {
+// (DNS rebinding; the SDK checks this too). It returns New's error when cfg
+// is incomplete.
+func HTTPHandler(cfg Config, token string, logger *slog.Logger) (http.Handler, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	srv := New(cfg)
+	srv, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Logger:              logger,
 		SessionTimeout:      httpSessionIdle,
@@ -93,7 +97,7 @@ func HTTPHandler(cfg Config, token string, logger *slog.Logger) http.Handler {
 		}
 		mcpHandler.ServeHTTP(w, r)
 	}))
-	return mux
+	return mux, nil
 }
 
 func loopbackHost(hostport string) bool {
@@ -127,13 +131,17 @@ func ServeHTTP(ctx context.Context, cfg Config, addr, token string, ready func(e
 	if err != nil {
 		return err
 	}
+	logger := cfg.Logger
+	handler, err := HTTPHandler(cfg, token, logger)
+	if err != nil {
+		return err
+	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", addr, err)
 	}
-	logger := cfg.Logger
 	server := &http.Server{
-		Handler:           HTTPHandler(cfg, token, logger),
+		Handler:           handler,
 		ReadHeaderTimeout: httpHeaderTimeout,
 		IdleTimeout:       httpIdleTimeout,
 		ErrorLog:          slog.NewLogLogger(cmpLogger(logger).Handler(), slog.LevelWarn),

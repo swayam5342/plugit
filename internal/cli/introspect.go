@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -142,8 +143,9 @@ func reintrospects(cfg *config.API) bool {
 // fixed headers (the only fixed params an introspection request carries),
 // refusing credentials over plain http as serve would (T8), and returns the
 // raw result and its sha256. add --introspect and sync share it. d.resolver
-// and d.keyring default to the real environment and keyring.
-func introspectAPI(ctx context.Context, cfg *config.API, d runDeps) (raw []byte, sha256Hex string, err error) {
+// and d.keyring default to the real environment and keyring; p locates the
+// OAuth lock file and logger gets OAuth warnings.
+func introspectAPI(ctx context.Context, p config.Paths, cfg *config.API, d runDeps, logger *slog.Logger) (raw []byte, sha256Hex string, err error) {
 	endpoint, err := validateBaseURL(cfg.Endpoint, "the endpoint")
 	if err != nil {
 		return nil, "", err
@@ -166,7 +168,7 @@ func introspectAPI(ctx context.Context, cfg *config.API, d runDeps) (raw []byte,
 	if d.keyring == nil {
 		d.keyring = secrets.OSKeyring{}
 	}
-	cred, _, err := buildCredential(&draft, d.resolver, d)
+	cred, _, err := buildCredential(&draft, d.resolver, d, p, logger)
 	if err != nil {
 		return nil, "", err
 	}

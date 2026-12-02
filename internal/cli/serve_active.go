@@ -77,7 +77,7 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 	if err != nil {
 		return nil, fmt.Errorf("endpoint: %w", err)
 	}
-	cred, credHidden, err := buildCredential(cfg, d.resolver, d)
+	cred, credHidden, err := buildCredential(cfg, d.resolver, d, s.paths, logger)
 	if err != nil {
 		return nil, err
 	}

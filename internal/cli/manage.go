@@ -16,6 +16,7 @@ import (
 
 	"github.com/swayam5342/plugit/internal/clients"
 	"github.com/swayam5342/plugit/internal/config"
+	"github.com/swayam5342/plugit/internal/oauthstore"
 	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
@@ -332,11 +333,11 @@ func doctorAPI(d doctorDeps, r *report, name string) {
 		r.info("OAuth2 %s via %s", cfg.Auth.Flow, hostOf(cfg.Auth.TokenURL))
 		if cfg.Auth.Flow == config.FlowDeviceCode {
 			if d.keyring == nil {
-				r.info("%s: keyring not checked", refreshTokenRef(name))
-			} else if _, err := (keyringStore{get: d.keyring, api: name}).Load(); err != nil {
+				r.info("%s: keyring not checked", oauthstore.RefreshTokenRef(name))
+			} else if _, err := (oauthstore.KeyringStore{Get: d.keyring, API: name}).Load(); err != nil {
 				r.fail("no OAuth refresh token stored: sign in with `plugit auth %s`", name)
 			} else {
-				r.ok("OAuth refresh token stored in %s", refreshTokenRef(name))
+				r.ok("OAuth refresh token stored in %s", oauthstore.RefreshTokenRef(name))
 			}
 		}
 	}

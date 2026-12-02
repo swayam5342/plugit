@@ -3,12 +3,14 @@ package mcpserver
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/internal/protocol/rest"
 )
 
 const httpToken = "test-token-123-http-not-real"
@@ -26,8 +28,15 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func httpRig(t *testing.T) *httptest.Server {
 	t.Helper()
-	cfg := Config{Name: "plugit-test", Tools: served(listPets), Mode: policy.ReadOnly}
-	srv := httptest.NewServer(HTTPHandler(cfg, httpToken, nil))
+	u, _ := url.Parse("https://api.example.test")
+	proto, endpoint, red := testDeps(t, rest.Target{BaseURL: u})
+	cfg := Config{Name: "plugit-test", Tools: served(listPets), Mode: policy.ReadOnly,
+		Proto: proto, Endpoint: endpoint, Redactor: red}
+	h, err := HTTPHandler(cfg, httpToken, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv
 }

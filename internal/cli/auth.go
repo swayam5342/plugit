@@ -74,7 +74,7 @@ func authAPI(ctx context.Context, p config.Paths, name string, d authDeps) error
 	case config.AuthNone:
 		return fmt.Errorf("API %s has no credential (auth.type is none); set auth in its plugit.yaml first", name)
 	case config.AuthOAuth2:
-		return authOAuth(ctx, cfg, d)
+		return authOAuth(ctx, p, cfg, d)
 	}
 	ref, err := secrets.ParseSecretRef(cfg.Auth.Secret)
 	if err != nil {

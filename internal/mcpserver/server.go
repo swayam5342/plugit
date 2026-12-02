@@ -34,7 +34,6 @@ import (
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/protocol"
-	"github.com/swayam5342/plugit/internal/protocol/rest"
 	"github.com/swayam5342/plugit/internal/redact"
 	"github.com/swayam5342/plugit/internal/schema"
 	"github.com/swayam5342/plugit/internal/store"
@@ -55,12 +54,11 @@ type Config struct {
 	Version  string
 	Tools    []Tool
 	Mode     policy.Mode
-	Target   rest.Target       // fixed params for the default REST protocol
 	Cred     invoke.Credential // attached only to requests for Endpoint's origin
-	Endpoint *url.URL          // pinned; defaults to Target.BaseURL
-	Proto    protocol.Protocol // the protocol that serves these tools; defaults to REST
+	Endpoint *url.URL          // pinned upstream origin; required
+	Proto    protocol.Protocol // the protocol that serves these tools; required
 	Doer     httpx.Doer
-	Redactor *redact.Redactor
+	Redactor *redact.Redactor // masks the credential's and the secret fixed params' values; required
 	Logger   *slog.Logger
 	Log      *CallLog
 	Limit    *policy.Limiter
@@ -78,18 +76,26 @@ type CallLog struct {
 
 // New builds the MCP server. Tools the mode can never run, and tools set to
 // deny, are not listed at all.
-func New(cfg Config) *mcp.Server {
-	if cfg.Logger == nil {
-		cfg.Logger = slog.New(slog.DiscardHandler)
-	}
-	if cfg.Redactor == nil {
-		cfg.Redactor = redact.New(redact.Options{Secrets: append(cfg.Cred.SecretValues(), cfg.Target.SecretValues()...)})
+//
+// Proto, Endpoint and Redactor are required: there is no default protocol,
+// and the redactor's secret list is built once, by the caller (the
+// credential's values plus the secret fixed params'), never re-derived here.
+func New(cfg Config) (*mcp.Server, error) {
+	var missing []string
+	if cfg.Proto == nil {
+		missing = append(missing, "Proto")
 	}
 	if cfg.Endpoint == nil {
-		cfg.Endpoint = cfg.Target.BaseURL
+		missing = append(missing, "Endpoint")
 	}
-	if cfg.Proto == nil {
-		cfg.Proto = rest.REST{Target: cfg.Target}
+	if cfg.Redactor == nil {
+		missing = append(missing, "Redactor")
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("mcpserver: Config needs %s", strings.Join(missing, ", "))
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 	srv := mcp.NewServer(
 		&mcp.Implementation{Name: cfg.Name, Version: cfg.Version},
@@ -109,12 +115,16 @@ func New(cfg Config) *mcp.Server {
 			Annotations: annotations(st.Tool),
 		}, h.handle)
 	}
-	return srv
+	return srv, nil
 }
 
 // Serve runs the server on t until ctx is done or the client disconnects.
 func Serve(ctx context.Context, cfg Config, t mcp.Transport) error {
-	return New(cfg).Run(ctx, t)
+	srv, err := New(cfg)
+	if err != nil {
+		return err
+	}
+	return srv.Run(ctx, t)
 }
 
 func annotations(t model.Tool) *mcp.ToolAnnotations {
@@ -223,18 +233,22 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 }
 
 // limited takes one call from the tool's and the API's budgets (SPEC §3.7
-// step 3). It returns why the call is refused, or "".
+// step 3). It returns why the call is refused, or "". A call the API budget
+// refuses is not made, so the tool's token goes back.
 func (h *handler) limited() string {
-	for _, l := range []struct {
-		lim   *policy.Limiter
-		scope string
-	}{{h.tool.Limit, "this tool"}, {h.cfg.Limit, "this API"}} {
-		if ok, wait := l.lim.Allow(); !ok {
-			return fmt.Sprintf("rate limit reached (%s for %s); retry in %s, and the call was not made",
-				l.lim.Rate(), l.scope, max(wait.Round(time.Second), time.Second))
-		}
+	if ok, wait := h.tool.Limit.Allow(); !ok {
+		return rateLimited(h.tool.Limit, "this tool", wait)
+	}
+	if ok, wait := h.cfg.Limit.Allow(); !ok {
+		h.tool.Limit.Refund()
+		return rateLimited(h.cfg.Limit, "this API", wait)
 	}
 	return ""
+}
+
+func rateLimited(l *policy.Limiter, scope string, wait time.Duration) string {
+	return fmt.Sprintf("rate limit reached (%s for %s); retry in %s, and the call was not made",
+		l.Rate(), scope, max(wait.Round(time.Second), time.Second))
 }
 
 var confirmSchema = json.RawMessage(`{"type":"object","properties":{"confirm":{"type":"boolean","title":"Make this call","default":true}}}`)

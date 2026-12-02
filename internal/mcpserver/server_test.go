@@ -21,6 +21,7 @@ import (
 	"github.com/swayam5342/plugit/internal/invoke"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/internal/protocol/rest"
 	"github.com/swayam5342/plugit/internal/redact"
 	"github.com/swayam5342/plugit/internal/schema"
 )
@@ -105,19 +106,23 @@ func setupFull(t *testing.T, cfg Config, upstream http.HandlerFunc, opts *mcp.Cl
 	t.Cleanup(srv.Close)
 
 	u, _ := url.Parse(srv.URL)
-	cfg.Target.BaseURL = u
+	proto, endpoint, red := testDeps(t, rest.Target{BaseURL: u})
+	cfg.Proto, cfg.Endpoint = proto, endpoint
 	if cfg.Doer == nil {
 		cfg.Doer = httpx.NewClient(httpx.Options{AllowPrivate: true})
 	}
 	if cfg.Redactor == nil {
-		cfg.Redactor = redact.New(redact.Options{Secrets: append(cfg.Cred.SecretValues(), cfg.Target.SecretValues()...)})
+		cfg.Redactor = red.With(cfg.Cred.SecretValues()...)
 	}
 	cfg.Logger = slog.New(slog.NewTextHandler(r.logs, nil))
 	if cfg.Name == "" {
 		cfg.Name = "plugit-test"
 	}
 
-	server := New(cfg)
+	server, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), st, nil)
 	if err != nil {
@@ -194,6 +199,39 @@ func TestListToolsRespectsMode(t *testing.T) {
 			r := setup(t, Config{Tools: all, Mode: mode}, nil)
 			if got := names(r.list(t)); !slices.Equal(got, want) {
 				t.Errorf("listed %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// New has no default protocol, endpoint or redactor: the caller builds all
+// three (serve and run do), so there is one redaction rule, not a second
+// fallback one. A missing field is an error naming it.
+func TestNewRequiresProtoEndpointRedactor(t *testing.T) {
+	u, _ := url.Parse("https://api.example.test")
+	proto, endpoint, red := testDeps(t, rest.Target{BaseURL: u})
+	full := Config{Name: "plugit-test", Tools: served(listPets), Mode: policy.ReadOnly,
+		Proto: proto, Endpoint: endpoint, Redactor: red}
+	if srv, err := New(full); err != nil || srv == nil {
+		t.Fatalf("New with every field = %v, %v", srv, err)
+	}
+	for field, unset := range map[string]func(*Config){
+		"Proto":    func(c *Config) { c.Proto = nil },
+		"Endpoint": func(c *Config) { c.Endpoint = nil },
+		"Redactor": func(c *Config) { c.Redactor = nil },
+	} {
+		t.Run(field, func(t *testing.T) {
+			cfg := full
+			unset(&cfg)
+			srv, err := New(cfg)
+			if err == nil || srv != nil {
+				t.Fatalf("New without %s = %v, %v; want an error", field, srv, err)
+			}
+			if !strings.Contains(err.Error(), field) {
+				t.Errorf("error %q doesn't name %s", err, field)
+			}
+			if err := Serve(t.Context(), cfg, nil); err == nil || !strings.Contains(err.Error(), field) {
+				t.Errorf("Serve without %s = %v; want the same error", field, err)
 			}
 		})
 	}
