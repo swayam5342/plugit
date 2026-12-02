@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -55,6 +56,11 @@ var protoTable = map[Protocol]protoRules{
 		section:       "grpc",
 	},
 }
+
+// ErrProtocolUnsupported is what a protocol-dependent path returns for a
+// protocol this build doesn't serve (an unbuilt one like gRPC, or one from a
+// newer plugit), instead of quietly taking another protocol's path.
+var ErrProtocolUnsupported = errors.New("unsupported protocol")
 
 // KnownProtocol reports whether p is a protocol the P3 table defines.
 func KnownProtocol(p Protocol) bool {
