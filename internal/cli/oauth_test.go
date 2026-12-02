@@ -212,3 +212,27 @@ func TestDoctorOAuth(t *testing.T) {
 		t.Errorf("problems=%d\n%s", n, out.String())
 	}
 }
+
+// A refresh waits for another process at least as long as that process's
+// token request can take (the API's network timeout) plus 10s, and never
+// less than the store's default.
+func TestRefreshStoreLockTimeout(t *testing.T) {
+	p := config.NewPaths(t.TempDir())
+	for _, tc := range []struct {
+		timeout, want time.Duration
+	}{
+		{5 * time.Second, 30 * time.Second},
+		{20 * time.Second, 30 * time.Second},
+		{30 * time.Second, 40 * time.Second},
+		{2 * time.Minute, 2*time.Minute + 10*time.Second},
+	} {
+		cfg := &config.API{Name: "pets", Network: config.Network{Timeout: tc.timeout}}
+		store, err := refreshStore(p, cfg, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if store.LockTimeout != tc.want {
+			t.Errorf("network timeout %s: LockTimeout = %s, want %s", tc.timeout, store.LockTimeout, tc.want)
+		}
+	}
+}

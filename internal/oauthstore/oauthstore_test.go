@@ -351,3 +351,41 @@ func TestLockFilePermissions(t *testing.T) {
 		}
 	}
 }
+
+// A lock file that can't be opened or created fails with the API's name
+// and the OS error but not the path: the error reaches the model through
+// invoke, and the path holds the user's home directory.
+func TestLockErrorHidesPath(t *testing.T) {
+	for name, setup := range map[string]func(dir string) string{
+		// A file where the lock's directory should be.
+		"dir blocked": func(dir string) string {
+			if err := os.WriteFile(filepath.Join(dir, "data"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "data", "oauth", api+".lock")
+		},
+		// A directory where the lock file should be.
+		"lock is a dir": func(dir string) string {
+			lock := filepath.Join(dir, "data", "oauth", api+".lock")
+			if err := os.MkdirAll(lock, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return lock
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			store := KeyringStore{Get: newKeyring(firstRT), API: api, LockPath: setup(dir)}
+			err := store.Refresh(t.Context(), func(cur string) (string, error) { return cur, nil })
+			if err == nil {
+				t.Fatal("Refresh succeeded; want a lock error")
+			}
+			if !strings.Contains(err.Error(), "locking the OAuth token store for pets: ") {
+				t.Errorf("err = %v, want it to name the API", err)
+			}
+			if strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), filepath.Base(dir)) {
+				t.Errorf("err leaks the lock path: %v", err)
+			}
+		})
+	}
+}

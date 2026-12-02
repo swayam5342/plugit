@@ -210,6 +210,28 @@ func TestDanglingSymlinkRefused(t *testing.T) {
 	}
 }
 
+// A link that resolves to neither a file nor a missing one (here a loop,
+// a -> b -> a) is refused as unresolvable, not as dangling, and left alone.
+func TestSymlinkLoopRefused(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "claude_desktop_config.json")
+	b := filepath.Join(dir, "other.json")
+	symlinkOrSkip(t, b, a)
+	symlinkOrSkip(t, a, b)
+
+	_, err := WriteWithBackup(a, []byte("new"), time.Date(2026, 11, 12, 17, 55, 0, 0, time.UTC))
+	want := a + " is a symlink that can't be resolved: "
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("err = %v, want it to start with %q", err, want)
+	}
+	if got, err := os.Readlink(a); err != nil || got != b {
+		t.Errorf("link now points to %q (%v)", got, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Errorf("dir holds %d entries (%v), want only the two links", len(entries), err)
+	}
+}
+
 func TestReadConfig(t *testing.T) {
 	dir := t.TempDir()
 	if b, existed, err := ReadConfig(filepath.Join(dir, "absent.json")); err != nil || existed || b != nil {

@@ -240,7 +240,7 @@ func buildCredential(cfg *config.API, res *secrets.Resolver, d runDeps, p config
 		if err != nil {
 			return cred, nil, err
 		}
-		store, err := refreshStore(p, cfg.Name, res.Keyring, d.keyring)
+		store, err := refreshStore(p, cfg, res.Keyring, d.keyring)
 		if err != nil {
 			return cred, nil, err
 		}

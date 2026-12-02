@@ -14,18 +14,17 @@ import (
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
-// oauthLockTimeout is how long a refresh waits for another plugit process
-// that is refreshing the same API's token.
-const oauthLockTimeout = 30 * time.Second
-
-// refreshStore is the keyring store for api's refresh token, serialized
-// across processes by the API's lock file.
-func refreshStore(p config.Paths, api string, get secrets.KeyringGetter, set keyringSetter) (oauthstore.KeyringStore, error) {
-	lock, err := p.OAuthLock(api)
+// refreshStore is the keyring store for cfg's refresh token, serialized
+// across processes by the API's lock file. A refresh waits for another
+// process's refresh as long as its token request can take (the network
+// timeout) plus 10s for the keyring save, and at least the store's default.
+func refreshStore(p config.Paths, cfg *config.API, get secrets.KeyringGetter, set keyringSetter) (oauthstore.KeyringStore, error) {
+	lock, err := p.OAuthLock(cfg.Name)
 	if err != nil {
 		return oauthstore.KeyringStore{}, err
 	}
-	return oauthstore.KeyringStore{Get: get, Set: set, API: api, LockPath: lock, LockTimeout: oauthLockTimeout}, nil
+	wait := max(oauthstore.DefaultLockTimeout, cfg.Network.Timeout+10*time.Second)
+	return oauthstore.KeyringStore{Get: get, Set: set, API: cfg.Name, LockPath: lock, LockTimeout: wait}, nil
 }
 
 // oauthConfig resolves an API's OAuth settings, including the client
@@ -131,7 +130,7 @@ func authOAuth(ctx context.Context, p config.Paths, cfg *config.API, d authDeps)
 	if tok.Refresh == "" {
 		return errors.New("signed in, but the server issued no refresh token, so plugit couldn't keep access; check the client allows refresh tokens (some servers need an offline_access scope)")
 	}
-	store, err := refreshStore(p, cfg.Name, nil, d.keyring)
+	store, err := refreshStore(p, cfg, nil, d.keyring)
 	if err != nil {
 		return err
 	}

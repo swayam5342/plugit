@@ -218,12 +218,16 @@ func ReadConfig(path string) (data []byte, existed bool, err error) {
 //
 // A symlinked config (dotfile managers do this) is written through the
 // link: the read, backup and atomic write all happen on the target, so the
-// link survives. A dangling link is refused without touching anything.
+// link survives. A dangling or unresolvable link (a loop) is refused
+// without touching anything.
 func WriteWithBackup(path string, data []byte, now time.Time) (string, error) {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return "", fmt.Errorf("%s is a symlink to a missing file; fix or remove the link, then retry", path)
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s is a symlink that can't be resolved: %w", path, err)
 		}
 		path = target
 	}

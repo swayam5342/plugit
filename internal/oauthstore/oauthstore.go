@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/swayam5342/plugit/internal/config"
@@ -128,11 +129,11 @@ func (k KeyringStore) lock(ctx context.Context) (func(), error) {
 		return nil, errors.New("no OAuth lock file path to serialize the refresh with")
 	}
 	if err := config.EnsureDir(filepath.Dir(k.LockPath)); err != nil {
-		return nil, fmt.Errorf("OAuth lock: %w", err)
+		return nil, k.lockErr(err)
 	}
 	f, err := os.OpenFile(k.LockPath, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("opening the OAuth lock file: %w", err)
+		return nil, k.lockErr(err)
 	}
 	timeout := k.LockTimeout
 	if timeout <= 0 {
@@ -143,7 +144,7 @@ func (k KeyringStore) lock(ctx context.Context) (func(), error) {
 		ok, err := tryLock(f)
 		if err != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("locking the OAuth lock file: %w", err)
+			return nil, k.lockErr(err)
 		}
 		if ok {
 			return func() {
@@ -164,4 +165,15 @@ func (k KeyringStore) lock(ctx context.Context) (func(), error) {
 		case <-t.C:
 		}
 	}
+}
+
+// lockErr names the API and the OS error but never the lock file's path:
+// the error reaches the model through invoke, and the path holds the
+// user's home directory. Only a bare errno is path-free for sure.
+func (k KeyringStore) lockErr(err error) error {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Errorf("locking the OAuth token store for %s: %w", k.API, errno)
+	}
+	return fmt.Errorf("locking the OAuth token store for %s: its directory can't be created or secured", k.API)
 }
