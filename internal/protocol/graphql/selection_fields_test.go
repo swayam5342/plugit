@@ -38,7 +38,7 @@ func TestResponseFieldsCompiles(t *testing.T) {
 }
 
 func TestResponseFieldsUnionPath(t *testing.T) {
-	s := loadSDL(t, string(readFixture(t, "user.graphql")))
+	s := loadSDL(t, string(readFixture(t, "graphql-sdl/user.graphql")))
 	tests := []struct {
 		name  string
 		field string
@@ -88,7 +88,7 @@ type Query { u: U }
 }
 
 func TestResponseFieldsUnknownPathErrors(t *testing.T) {
-	s := loadSDL(t, string(readFixture(t, "user.graphql")))
+	s := loadSDL(t, string(readFixture(t, "graphql-sdl/user.graphql")))
 	tests := []struct {
 		name, field, path string
 	}{

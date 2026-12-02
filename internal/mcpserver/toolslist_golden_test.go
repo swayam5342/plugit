@@ -33,6 +33,7 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 const (
 	specsDir         = "../../testdata/specs"
+	formatsDir       = "../../testdata/formats"
 	toolsListGolden  = "../../testdata/golden/toolslist"
 	restEndpoint     = "https://rest.example.test"
 	graphqlEndpoint  = "https://graphql.example.test/graphql"
@@ -51,7 +52,7 @@ func TestToolsListGolden(t *testing.T) {
 		load         func(t *testing.T) *model.Manifest
 	}{
 		{"petstore3", "petstore3.json", restSpec("petstore3.json")},
-		{"graphql-user", "graphql-user.json", graphqlSpec("graphql/user.graphql")},
+		{"graphql-user", "graphql-user.json", graphqlSpec("graphql-sdl/user.graphql")},
 		{"github", "github.sha256", restSpec("github.json.gz")},
 		{"stripe", "stripe.sha256", restSpec("stripe.json.gz")},
 	} {
@@ -104,12 +105,16 @@ func restSpec(file string) func(t *testing.T) *model.Manifest {
 	}
 }
 
-// graphqlSpec parses a GraphQL SDL fixture in-process with the default
-// graphql: settings.
+// graphqlSpec parses a GraphQL SDL detection fixture from testdata/formats
+// in-process with the default graphql: settings.
 func graphqlSpec(file string) func(t *testing.T) *model.Manifest {
 	return func(t *testing.T) *model.Manifest {
 		t.Helper()
-		m, err := graphql.SDLFormat{}.Parse(pinnedSpec(t, file), ingest.Options{
+		data, err := os.ReadFile(filepath.Join(formatsDir, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		m, err := graphql.SDLFormat{}.Parse(data, ingest.Options{
 			SelectionDepth: config.DefaultSelectionDepth,
 			MaxFields:      config.DefaultMaxFields,
 		})

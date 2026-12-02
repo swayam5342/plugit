@@ -362,7 +362,7 @@ func TestCacheHitAfterAdd(t *testing.T) {
 		{"petstore3", "../../testdata/specs/petstore3.json", func(s *addSettings, _ *addDeps) {
 			s.fromRun, s.prefix, s.baseURL = true, "pets", "https://petstore3.example.test/api/v3"
 		}},
-		{"user.graphql", "../../testdata/specs/graphql/user.graphql", func(s *addSettings, d *addDeps) {
+		{"user.graphql", "../../testdata/formats/graphql-sdl/user.graphql", func(s *addSettings, d *addDeps) {
 			s.baseURL = "https://api.example.test/graphql"
 			d.pick = pickFields(nil, "id", "name")
 		}},

@@ -28,7 +28,7 @@ func build(t *testing.T, sdl string, opts ingest.Options) *model.Manifest {
 
 func userFixture(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(fixtureDir + "/user.graphql")
+	b, err := os.ReadFile(fixtureDir + "/graphql-sdl/user.graphql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestBuildDescriptionsAndDeprecation(t *testing.T) {
 // (about 1.2 MB for GitHub) in every manifest.json serve reads at start.
 // GraphQL data stays non-nil for the override maps.
 func TestBuildManifestCarriesNoSchemaCopy(t *testing.T) {
-	for _, name := range []string{"user.graphql", "user.introspection.json"} {
+	for _, name := range []string{"graphql-sdl/user.graphql", "graphql-introspection/user.introspection.json"} {
 		t.Run(name, func(t *testing.T) {
 			data, err := os.ReadFile(fixtureDir + "/" + name)
 			if err != nil {

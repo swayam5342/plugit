@@ -40,7 +40,7 @@ linters:
             - pkg: github.com/swayam5342/plugit/internal/secrets
               desc: T17 — secrets belong to invoke, cli, config and oauthstore; a protocol or pure package must never touch them
         # A protocol never opens a connection or makes the call itself.
-        # (The raw "net" dialer is banned by forbidigo + the rest boundary test;
+        # (The raw "net" dialer is banned by forbidigo + internal/protocol/boundary_test.go;
         # it is not denied here because `net` would prefix-match net/http, which
         # the Protocol seam needs for *http.Request. A future grpc protocol goes
         # behind the `grpc` build tag with its own guarded, tested exception.)
