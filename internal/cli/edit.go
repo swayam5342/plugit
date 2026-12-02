@@ -124,7 +124,7 @@ func recompileManifest(ctx context.Context, p config.Paths, before, after *confi
 	if key == before.CacheKey(sum, parser) {
 		return nil
 	}
-	m, err = compileResponseFields(ctx, d.parse, after, data, m, []string{toolset}, d.stderr)
+	m, err = compileResponseFields(ctx, d.parse, after, data, m, before.ParseRequest(), []string{toolset}, d.stderr)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -252,7 +253,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	if _, err := config.MarshalAPI(cfg); err != nil {
 		return err
 	}
-	if m, err = compileResponseFields(ctx, d.parse, cfg, src.snapshot, m, nil, d.stderr); err != nil {
+	if m, err = compileResponseFields(ctx, d.parse, cfg, src.snapshot, m, src.req, nil, d.stderr); err != nil {
 		return err
 	}
 
@@ -287,6 +288,7 @@ type addSource struct {
 	sha256   string
 	m        *model.Manifest
 	endpoint string
+	req      ingest.Request // the request m was parsed with
 }
 
 // loadAddSource loads and parses (in the isolate child) the source add
@@ -296,17 +298,18 @@ type addSource struct {
 // configured credential, and the raw result is parsed as
 // graphql-introspection.
 func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Auth, fixed []config.Fixed) (addSource, error) {
-	opts := ingest.Options{Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure}
+	// No config exists yet: the parse request comes from the flags.
+	req := ingest.Request{Format: s.format, Options: ingest.Options{Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure, Endpoint: s.baseURL}}
 	if !s.introspect {
 		sp, err := spec.New(spec.Options{AllowPrivate: s.allowPrivate}).Load(ctx, s.spec)
 		if err != nil {
 			return addSource{}, err
 		}
-		m, err := d.parse(ctx, sp.Bytes, s.format, opts)
+		m, err := d.parse(ctx, sp.Bytes, req)
 		if err != nil {
 			return addSource{}, err
 		}
-		return addSource{snapshot: sp.Bytes, sha256: sp.SHA256, m: m}, nil
+		return addSource{snapshot: sp.Bytes, sha256: sp.SHA256, m: m, req: req}, nil
 	}
 
 	if s.format != "" && s.format != graphql.FormatIntrospection {
@@ -323,31 +326,29 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 	if err != nil {
 		return addSource{}, err
 	}
-	m, err := d.parse(ctx, raw, graphql.FormatIntrospection, opts)
+	req.Format, req.Options.Endpoint = graphql.FormatIntrospection, endpoint.String()
+	m, err := d.parse(ctx, raw, req)
 	if err != nil {
 		return addSource{}, fmt.Errorf("introspection result from %s: %w", endpoint, err)
 	}
-	return addSource{snapshot: raw, sha256: sum, m: m, endpoint: endpoint.String()}, nil
+	return addSource{snapshot: raw, sha256: sum, m: m, endpoint: endpoint.String(), req: req}, nil
 }
 
-// compileResponseFields re-parses a GraphQL snapshot in the isolate child
-// with cfg's toolset response_fields, so the saved manifest carries their
-// compiled documents (and matches cfg's cache key). Those that don't compile
-// in a toolset being written (only, or every toolset when only is nil) are
-// an error naming the toolset, tool and path; those in other toolsets are
-// warnings on stderr, since serve refuses only those toolsets. A manifest of any other
-// protocol, or one with nothing to compile and no compiled documents left
-// over, is returned as is.
+// compileResponseFields re-parses the snapshot in the isolate child with
+// cfg.ParseRequest() when m was parsed with another request (used), so the
+// saved manifest is the one cfg's cache key names; for GraphQL that compiles
+// the toolsets' response_fields. Those that don't compile in a toolset being
+// written (only, or every toolset when only is nil) are an error naming the
+// toolset, tool and path; those in other toolsets are warnings on stderr,
+// since serve refuses only those toolsets. When used is cfg's request, m is
+// returned as is.
 func compileResponseFields(ctx context.Context, parse parseFunc, cfg *config.API, snapshot []byte, m *model.Manifest,
-	only []string, stderr io.Writer) (*model.Manifest, error) {
-	if m.Protocol != model.GraphQL {
+	used ingest.Request, only []string, stderr io.Writer) (*model.Manifest, error) {
+	req := cfg.ParseRequest()
+	if bytes.Equal(req.Canonical(), used.Canonical()) {
 		return m, nil
 	}
-	stale := m.GraphQL != nil && (len(m.GraphQL.OverrideDocs) > 0 || len(m.GraphQL.OverrideErrors) > 0)
-	if cfg.GraphQLResponseFields() == nil && !stale {
-		return m, nil
-	}
-	m, err := parse(ctx, snapshot, cfg.Source.Format, parseOptions(cfg))
+	m, err := parse(ctx, snapshot, req)
 	if err != nil {
 		return nil, err
 	}

@@ -111,7 +111,7 @@ func TestDispatchDetectsGraphQL(t *testing.T) {
 	} {
 		t.Run(tc.format, func(t *testing.T) {
 			data := readFixture(t, graphqlTestdata+"/"+tc.fixture)
-			m, err := ingest.Dispatch(Ordered(), data, "", ingest.Options{})
+			m, err := ingest.Dispatch(Ordered(), data, ingest.Request{})
 			if err != nil {
 				t.Fatalf("Dispatch: %v", err)
 			}
@@ -140,7 +140,7 @@ func TestForceGraphQLFormat(t *testing.T) {
 		{"graphql-introspection", intro},
 	} {
 		t.Run(tc.force, func(t *testing.T) {
-			m, err := ingest.Dispatch(Ordered(), tc.data, tc.force, ingest.Options{})
+			m, err := ingest.Dispatch(Ordered(), tc.data, ingest.Request{Format: tc.force})
 			if err != nil {
 				t.Fatalf("forcing %s: %v", tc.force, err)
 			}
@@ -161,13 +161,13 @@ func TestForceGraphQLFormat(t *testing.T) {
 		{"introspection on sdl", "graphql-introspection", sdl},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ingest.Dispatch(Ordered(), tc.data, tc.force, ingest.Options{}); !errors.Is(err, graphql.ErrUnsupportedSpec) {
+			if _, err := ingest.Dispatch(Ordered(), tc.data, ingest.Request{Format: tc.force}); !errors.Is(err, graphql.ErrUnsupportedSpec) {
 				t.Errorf("forcing %s on the wrong input: err = %v, want graphql.ErrUnsupportedSpec", tc.force, err)
 			}
 		})
 	}
 	t.Run("openapi on sdl", func(t *testing.T) {
-		if _, err := ingest.Dispatch(Ordered(), sdl, "openapi", ingest.Options{}); err == nil {
+		if _, err := ingest.Dispatch(Ordered(), sdl, ingest.Request{Format: "openapi"}); err == nil {
 			t.Error("forcing openapi on an SDL document should error")
 		}
 	})
@@ -180,7 +180,7 @@ func TestDispatchUnclaimedInput(t *testing.T) {
 		"json object": `{"hello":"world"}`,
 		"empty":       "",
 	} {
-		if _, err := ingest.Dispatch(Ordered(), []byte(data), "", ingest.Options{}); !errors.Is(err, ingest.ErrUnsupportedFormat) {
+		if _, err := ingest.Dispatch(Ordered(), []byte(data), ingest.Request{}); !errors.Is(err, ingest.ErrUnsupportedFormat) {
 			t.Errorf("%s: err = %v, want ingest.ErrUnsupportedFormat", name, err)
 		}
 	}

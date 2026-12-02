@@ -116,7 +116,7 @@ func TestSyncKeepsEveryOverride(t *testing.T) {
 		t.Fatalf("snapshot not updated: %v", err)
 	}
 	cache, _ := p.Manifest("pets")
-	m, err := config.ReadManifest(cache, config.CacheKey{SpecSHA256: sum, Prefix: "pp", Parser: parserID(BuildInfo{})})
+	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(BuildInfo{})))
 	if err != nil || !slices.ContainsFunc(m.Tools, func(x model.Tool) bool { return x.Key == "GET /owners" }) {
 		t.Errorf("manifest cache stale: %v", err)
 	}
@@ -345,9 +345,9 @@ func TestSyncRecordsDetectedFormat(t *testing.T) {
 	}
 	var formats []string
 	s := syncDeps(&bytes.Buffer{})
-	s.parse = func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
-		formats = append(formats, format)
-		return isolate.Parse(ctx, data, format, opts)
+	s.parse = func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+		formats = append(formats, req.Format)
+		return isolate.Parse(ctx, data, req)
 	}
 	s.spec, s.yes = writeSpec(t, petSpecV2), true
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
@@ -393,8 +393,8 @@ func TestSyncKeepsSetFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := syncDeps(&bytes.Buffer{})
-	s.parse = func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
-		m, err := isolate.Parse(ctx, data, format, opts)
+	s.parse = func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+		m, err := isolate.Parse(ctx, data, req)
 		if m != nil {
 			m.Format = "postman"
 		}
