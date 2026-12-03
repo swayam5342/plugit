@@ -1,19 +1,18 @@
 package ingest
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 )
 
-// An unencodable request is a programming error: canonical panics rather
-// than give every such request the same (nil) cache key.
-func TestCanonicalPanicsOnUnencodable(t *testing.T) {
-	defer func() {
-		r := recover()
-		if r == nil || !strings.Contains(fmt.Sprint(r), "ingest.Request") {
-			t.Errorf("recovered %v, want a panic naming ingest.Request", r)
-		}
-	}()
-	canonical(make(chan int))
+// An unencodable request is a programming error: canonical returns an error
+// rather than give every such request the same (nil) cache key.
+func TestCanonicalErrorsOnUnencodable(t *testing.T) {
+	b, err := canonical(make(chan int))
+	if err == nil || !strings.Contains(err.Error(), "ingest.Request") {
+		t.Errorf("canonical(chan) = %q, %v; want an error naming ingest.Request", b, err)
+	}
+	if b != nil {
+		t.Errorf("canonical(chan) returned bytes %q alongside the error", b)
+	}
 }

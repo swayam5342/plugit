@@ -265,18 +265,18 @@ func TestResponseFieldsBustCacheKey(t *testing.T) {
 		return &config.API{Protocol: "graphql", Toolsets: map[string]config.Toolset{
 			"default": {Tools: map[string]config.ToolOverride{"query user": {ResponseFields: fields}}}}}
 	}
-	base := gql().CacheKey("sha", "parser")
-	a, b := gql("id").CacheKey("sha", "parser"), gql("id", "name").CacheKey("sha", "parser")
+	base := mustCacheKey(t, gql(), "sha", "parser")
+	a, b := mustCacheKey(t, gql("id"), "sha", "parser"), mustCacheKey(t, gql("id", "name"), "sha", "parser")
 	if a == b || a == base {
 		t.Errorf("response_fields must change the key: %+v %+v", a, b)
 	}
-	if x, y := gql("org[*].name").CacheKey("sha", "parser"), gql("org.name").CacheKey("sha", "parser"); x != y {
+	if x, y := mustCacheKey(t, gql("org[*].name"), "sha", "parser"), mustCacheKey(t, gql("org.name"), "sha", "parser"); x != y {
 		t.Errorf("[*] must be stripped before hashing: %+v vs %+v", x, y)
 	}
 	rest := &config.API{Protocol: "rest", Toolsets: map[string]config.Toolset{
 		"default": {Tools: map[string]config.ToolOverride{"GET /pets": {ResponseFields: []string{"id"}}}}}}
 	none := &config.API{Protocol: "rest", Toolsets: map[string]config.Toolset{"default": {Tools: map[string]config.ToolOverride{"GET /pets": {}}}}}
-	if k := rest.CacheKey("sha", "parser"); k != none.CacheKey("sha", "parser") {
+	if k := mustCacheKey(t, rest, "sha", "parser"); k != mustCacheKey(t, none, "sha", "parser") {
 		t.Errorf("a REST key must not depend on response_fields: %+v", k)
 	}
 
@@ -321,4 +321,13 @@ func TestServeRefusesBrokenResponseFields(t *testing.T) {
 			t.Errorf("error should mention %q: %v", want, err)
 		}
 	}
+}
+
+func mustCacheKey(t *testing.T, c *config.API, specSHA256, parser string) config.CacheKey {
+	t.Helper()
+	k, err := c.CacheKey(specSHA256, parser)
+	if err != nil {
+		t.Fatalf("CacheKey: %v", err)
+	}
+	return k
 }

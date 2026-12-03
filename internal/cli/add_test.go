@@ -384,7 +384,15 @@ func TestCacheHitAfterAdd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := last.Canonical(), cfg.ParseRequest().Canonical(); !bytes.Equal(got, want) {
+			got, err := last.Canonical()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := cfg.ParseRequest().Canonical()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
 				t.Errorf("add's last parse request = %s\nwant cfg.ParseRequest() = %s", got, want)
 			}
 			var parses atomic.Int32

@@ -131,7 +131,7 @@ func hasTool(t *testing.T, p config.Paths, info BuildInfo, key model.OpKey) bool
 	snap, _ := p.SpecSnapshot("gh")
 	_, sum, _ := config.ReadSnapshot(snap)
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(info)))
 	if err != nil {
 		t.Fatalf("manifest cache: %v", err)
 	}

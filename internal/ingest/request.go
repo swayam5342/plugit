@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 )
 
 // Request is everything a parse depends on besides the source bytes. It is
@@ -18,33 +19,37 @@ type Request struct {
 
 // Canonical is r's deterministic JSON encoding: map keys sorted, and empty
 // maps and slices dropped, so nil, {} and {"ts":{}} encode alike.
-func (r Request) Canonical() []byte { return canonical(r) }
+func (r Request) Canonical() ([]byte, error) { return canonical(r) }
 
-// canonical panics if v can't be encoded: every Request field must be
+// canonical errors if v can't be encoded: every Request field must be
 // (TestRequestEveryFieldChangesKey), and a nil fallback would give every
 // unencodable request the same cache key.
-func canonical(v any) []byte {
+func canonical(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		panic("ingest.Request must be JSON-encodable: " + err.Error())
+		return nil, fmt.Errorf("ingest.Request must be JSON-encodable: %w", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var x any
 	if err := dec.Decode(&x); err != nil {
-		panic("ingest.Request: decoding its own JSON: " + err.Error())
+		return nil, fmt.Errorf("ingest.Request: decoding its own JSON: %w", err)
 	}
 	out, err := json.Marshal(prune(x))
 	if err != nil {
-		panic("ingest.Request: re-encoding its JSON: " + err.Error())
+		return nil, fmt.Errorf("ingest.Request: re-encoding its JSON: %w", err)
 	}
-	return out
+	return out, nil
 }
 
 // SHA256 is the hex sha256 of r.Canonical().
-func (r Request) SHA256() string {
-	sum := sha256.Sum256(r.Canonical())
-	return hex.EncodeToString(sum[:])
+func (r Request) SHA256() (string, error) {
+	b, err := r.Canonical()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // prune drops, recursively, every object member whose value is an empty

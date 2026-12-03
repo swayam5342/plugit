@@ -95,7 +95,7 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 	snap, _ := p.SpecSnapshot("gh")
 	_, sum, _ := config.ReadSnapshot(snap)
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(d.info)))
 	if err != nil {
 		t.Fatalf("manifest cache: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestIntrospectBuildsManifest(t *testing.T) {
 		t.Errorf("snapshot is not the raw introspection result (err %v)", err)
 	}
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(d.info)))
 	if err != nil || !slices.ContainsFunc(m.Tools, func(x model.Tool) bool { return x.Key == "query user" }) {
 		t.Errorf("manifest: %v", err)
 	}

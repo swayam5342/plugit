@@ -116,7 +116,7 @@ func TestSyncKeepsEveryOverride(t *testing.T) {
 		t.Fatalf("snapshot not updated: %v", err)
 	}
 	cache, _ := p.Manifest("pets")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(BuildInfo{})))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(BuildInfo{})))
 	if err != nil || !slices.ContainsFunc(m.Tools, func(x model.Tool) bool { return x.Key == "GET /owners" }) {
 		t.Errorf("manifest cache stale: %v", err)
 	}

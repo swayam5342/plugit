@@ -204,7 +204,7 @@ func TestCacheKeyEveryConfigInput(t *testing.T) {
 			}
 			return c
 		}
-		base := parse().CacheKey(sum, "v1")
+		base := mustCacheKey(t, parse(), sum, "v1")
 		for _, tc := range changes {
 			if !slices.Contains(tc.protos, proto) {
 				continue
@@ -212,7 +212,7 @@ func TestCacheKeyEveryConfigInput(t *testing.T) {
 			t.Run(proto+"/"+tc.name, func(t *testing.T) {
 				c := parse()
 				tc.mut(c)
-				if c.CacheKey(sum, "v1") == base {
+				if mustCacheKey(t, c, sum, "v1") == base {
 					t.Errorf("%s did not change the cache key", tc.name)
 				}
 			})
@@ -221,7 +221,7 @@ func TestCacheKeyEveryConfigInput(t *testing.T) {
 			t.Run(proto+"/"+tc.name+" (no change)", func(t *testing.T) {
 				c := parse()
 				tc.mut(c)
-				if c.CacheKey(sum, "v1") != base {
+				if mustCacheKey(t, c, sum, "v1") != base {
 					t.Errorf("%s changed the cache key", tc.name)
 				}
 			})
@@ -255,7 +255,16 @@ func TestCacheKeyOldShapeMisses(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadManifest(path, c.CacheKey(sum, "v1.2.3")); !errors.Is(err, ErrCacheMiss) {
+	if _, err := ReadManifest(path, mustCacheKey(t, c, sum, "v1.2.3")); !errors.Is(err, ErrCacheMiss) {
 		t.Errorf("old-shape key: err = %v, want ErrCacheMiss", err)
 	}
+}
+
+func mustCacheKey(t *testing.T, c *API, specSHA256, parser string) CacheKey {
+	t.Helper()
+	k, err := c.CacheKey(specSHA256, parser)
+	if err != nil {
+		t.Fatalf("CacheKey: %v", err)
+	}
+	return k
 }

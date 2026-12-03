@@ -348,10 +348,18 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 func compileResponseFields(ctx context.Context, parse parseFunc, cfg *config.API, snapshot []byte, m *model.Manifest,
 	used ingest.Request, only []string, stderr io.Writer) (*model.Manifest, error) {
 	req := cfg.ParseRequest()
-	if bytes.Equal(req.Canonical(), used.Canonical()) {
+	want, err := req.Canonical()
+	if err != nil {
+		return nil, fmt.Errorf("encoding the parse request: %w", err)
+	}
+	got, err := used.Canonical()
+	if err != nil {
+		return nil, fmt.Errorf("encoding the previous parse request: %w", err)
+	}
+	if bytes.Equal(want, got) {
 		return m, nil
 	}
-	m, err := parse(ctx, snapshot, req)
+	m, err = parse(ctx, snapshot, req)
 	if err != nil {
 		return nil, err
 	}
@@ -405,8 +413,12 @@ func saveAPIFiles(p config.Paths, cfg *config.API, snapshot []byte, m *model.Man
 	if err != nil {
 		return err
 	}
+	key, err := cfg.CacheKey(sum, parser)
+	if err != nil {
+		return fmt.Errorf("computing the manifest cache key: %w", err)
+	}
 	cachePath, _ := p.Manifest(cfg.Name)
-	if err := config.WriteManifest(cachePath, cfg.CacheKey(sum, parser), m); err != nil {
+	if err := config.WriteManifest(cachePath, key, m); err != nil {
 		return err
 	}
 	return config.SaveAPI(p, cfg)

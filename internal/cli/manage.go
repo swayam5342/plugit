@@ -283,7 +283,9 @@ func doctorAPI(d doctorDeps, r *report, name string) {
 		r.fail("spec snapshot: %v", err)
 	} else {
 		cache, _ := d.paths.Manifest(name)
-		if _, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info))); err != nil {
+		if key, err := cfg.CacheKey(sum, parserID(d.info)); err != nil {
+			r.fail("computing the manifest cache key: %v", err)
+		} else if _, err := config.ReadManifest(cache, key); err != nil {
 			r.warn("manifest cache missing or stale: the next serve parses the spec once (slower start)")
 		} else {
 			r.ok("manifest cache fresh")

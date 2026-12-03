@@ -37,8 +37,12 @@ type CacheKey struct {
 
 // CacheKey is the manifest cache key for c's spec (sha256 specSHA256)
 // parsed by plugit build parser with c.ParseRequest().
-func (c *API) CacheKey(specSHA256, parser string) CacheKey {
-	return CacheKey{SpecSHA256: specSHA256, Parser: parser, RequestSHA256: c.ParseRequest().SHA256()}
+func (c *API) CacheKey(specSHA256, parser string) (CacheKey, error) {
+	req, err := c.ParseRequest().SHA256()
+	if err != nil {
+		return CacheKey{}, fmt.Errorf("hashing the parse request: %w", err)
+	}
+	return CacheKey{SpecSHA256: specSHA256, Parser: parser, RequestSHA256: req}, nil
 }
 
 // ParseRequest is the parse request c implies, the one place a config

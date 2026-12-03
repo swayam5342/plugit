@@ -145,12 +145,15 @@ func TestLeavesDescendsIntoElements(t *testing.T) {
 
 // Every field of Request (and, recursively, Options and any element struct)
 // changes the request's SHA256, so a new parse input busts the manifest
-// cache with no other edit. Canonical never returns nil.
+// cache with no other edit. Canonical never errors or returns nil.
 func TestRequestEveryFieldChangesKey(t *testing.T) {
-	if (ingest.Request{}).Canonical() == nil {
-		t.Fatal("the zero Request's Canonical is nil")
+	if b, err := (ingest.Request{}).Canonical(); err != nil || b == nil {
+		t.Fatalf("the zero Request's Canonical = %q, %v", b, err)
 	}
-	zero := ingest.Request{}.SHA256()
+	zero, err := ingest.Request{}.SHA256()
+	if err != nil {
+		t.Fatalf("the zero Request's SHA256: %v", err)
+	}
 	seen := map[string]string{zero: "the zero Request"}
 	leaves(reflect.TypeFor[ingest.Request](), "Request", func(v reflect.Value) reflect.Value { return v },
 		func(name string, leaf reflect.Type, build func(reflect.Value) reflect.Value) {
@@ -160,10 +163,14 @@ func TestRequestEveryFieldChangesKey(t *testing.T) {
 				return
 			}
 			r := build(v).Interface().(ingest.Request)
-			if r.Canonical() == nil {
-				t.Errorf("setting %s gives a nil Canonical", name)
+			if b, err := r.Canonical(); err != nil || b == nil {
+				t.Errorf("setting %s gives Canonical = %q, %v", name, b, err)
 			}
-			sum := r.SHA256()
+			sum, err := r.SHA256()
+			if err != nil {
+				t.Errorf("setting %s: SHA256: %v", name, err)
+				return
+			}
 			if prev, dup := seen[sum]; dup {
 				t.Errorf("setting %s gives the same SHA256 as %s", name, prev)
 			}
@@ -175,8 +182,8 @@ func TestRequestEveryFieldChangesKey(t *testing.T) {
 }
 
 func TestRequestCanonicalStable(t *testing.T) {
-	rf := func(m map[string]map[string][]string) ingest.Request {
-		return ingest.Request{Format: "graphql-sdl", Options: ingest.Options{Prefix: "gh", ResponseFields: m}}
+	rf := func(m map[string]map[string][]string) canon {
+		return canon{t, ingest.Request{Format: "graphql-sdl", Options: ingest.Options{Prefix: "gh", ResponseFields: m}}}
 	}
 
 	a := map[string]map[string][]string{}
@@ -209,4 +216,19 @@ func TestRequestCanonicalStable(t *testing.T) {
 			t.Fatalf("output changed between runs:\n%s\n%s", got, first)
 		}
 	}
+}
+
+// canon wraps a Request so a test can call Canonical inline, failing on error.
+type canon struct {
+	t *testing.T
+	r ingest.Request
+}
+
+func (c canon) Canonical() []byte {
+	c.t.Helper()
+	b, err := c.r.Canonical()
+	if err != nil {
+		c.t.Fatalf("Canonical: %v", err)
+	}
+	return b
 }

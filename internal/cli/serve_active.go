@@ -220,7 +220,10 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 	if err != nil {
 		return nil, err
 	}
-	key := cfg.CacheKey(sum, parserID(d.info))
+	key, err := cfg.CacheKey(sum, parserID(d.info))
+	if err != nil {
+		return nil, fmt.Errorf("computing the manifest cache key: %w", err)
+	}
 	m, err := config.ReadManifest(cachePath, key)
 	if err == nil {
 		return checkProtocol(cfg, m)
