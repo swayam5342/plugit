@@ -1,0 +1,6 @@
+"""
+swagger: "2.0" mirror of /v1
+"""
+type Query {
+  x: Int
+}

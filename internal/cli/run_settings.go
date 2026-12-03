@@ -305,7 +305,18 @@ func listServers(servers []string) string {
 
 // selectTools keeps the tools the mode could run, narrowed by tags, methods
 // and paths. A path filter with *, ? or [ is a glob, otherwise a prefix.
-func selectTools(all []model.Tool, mode policy.Mode, tags, methods, paths []string) []model.Tool {
+// Methods and paths are REST-only (as config's methods: is): another
+// protocol's keys have neither, so they'd silently select nothing.
+func selectTools(all []model.Tool, proto model.Protocol, mode policy.Mode, tags, methods, paths []string) ([]model.Tool, error) {
+	if proto = cmp.Or(proto, model.REST); !model.MethodsFilterAllowed(proto) {
+		const refusal = "%s is REST-only; a %s API's tools have no HTTP method or path (use --mode or --tags)"
+		if len(methods) > 0 {
+			return nil, fmt.Errorf(refusal, "--methods (or PLUGIT_METHODS)", proto)
+		}
+		if len(paths) > 0 {
+			return nil, fmt.Errorf(refusal, "--paths (or PLUGIT_PATHS)", proto)
+		}
+	}
 	var out []model.Tool
 	for _, t := range all {
 		if !policy.Lists(t.Safety, mode) {
@@ -324,7 +335,7 @@ func selectTools(all []model.Tool, mode policy.Mode, tags, methods, paths []stri
 		}
 		out = append(out, t)
 	}
-	return out
+	return out, nil
 }
 
 func pathMatches(pattern, p string) bool {

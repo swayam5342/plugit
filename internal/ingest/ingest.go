@@ -1,7 +1,7 @@
 // Package ingest turns source bytes into a model.Manifest by detecting the
 // source format and routing to the matching Format (SPEC §3.5 P4). Detection
 // runs in the isolate child, so every format gets child-process isolation
-// for free (T2). This package holds only the interface, the neutral Options
+// for free (T2). This package holds only the interface, the neutral Request
 // and Dispatch; the concrete format list lives in internal/formats.
 package ingest
 
@@ -27,12 +27,13 @@ type Format interface {
 	Parse(data []byte, opts Options) (*model.Manifest, error) // runs in the isolate child
 }
 
-// Dispatch parses data with the format named by forceName, or, when it is
-// empty, the first Format in formats whose Detect matches. Order matters: a
+// Dispatch parses data as req says: with the format named by req.Format,
+// or, when it is empty, the first Format in formats whose Detect matches. Order matters: a
 // more specific format comes before a fallback. The manifest's Format is
 // set to the name of the format that parsed it (SPEC 3.4: which ingester
 // produced it), so it is always a name --format and source.format accept.
-func Dispatch(formats []Format, data []byte, forceName string, opts Options) (*model.Manifest, error) {
+func Dispatch(formats []Format, data []byte, req Request) (*model.Manifest, error) {
+	forceName, opts := req.Format, req.Options
 	if forceName != "" {
 		for _, f := range formats {
 			if f.Name() == forceName {

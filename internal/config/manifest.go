@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/model"
 )
 
@@ -25,40 +26,41 @@ const manifestFormat = 1
 // ErrCacheMiss means manifest.json is missing, unreadable or out of date.
 var ErrCacheMiss = errors.New("manifest cache miss")
 
-// CacheKey is everything a parsed manifest depends on. A cache whose key
-// differs in any field is stale.
+// CacheKey is everything a parsed manifest depends on: the spec, the plugit
+// build that parsed it, and the parse request. A cache whose key differs in
+// any field is stale.
 type CacheKey struct {
-	SpecSHA256  string `json:"spec_sha256"`
-	Prefix      string `json:"prefix"`
-	Parser      string `json:"parser"`
-	UnsafePaths bool   `json:"unsafe_paths,omitempty"`
-
-	// GraphQL selection settings (zero for every other protocol, so a REST
-	// key is unchanged from before they existed).
-	SelectionDepth int `json:"selection_depth,omitempty"`
-	MaxFields      int `json:"max_fields,omitempty"`
-	// ResponseFieldsSHA256 hashes every toolset's GraphQL response_fields,
-	// which the parse child compiles into the manifest's override documents
-	// (empty when there are none, and always for REST).
-	ResponseFieldsSHA256 string `json:"response_fields_sha256,omitempty"`
+	SpecSHA256    string `json:"spec_sha256"`
+	Parser        string `json:"parser"`
+	RequestSHA256 string `json:"request_sha256"`
 }
 
 // CacheKey is the manifest cache key for c's spec (sha256 specSHA256)
-// parsed by plugit build parser. It holds every config value that changes
-// the generated tools; for GraphQL that includes the effective selection
-// settings, so an absent graphql: section and the explicit defaults match.
-func (c *API) CacheKey(specSHA256, parser string) CacheKey {
-	k := CacheKey{SpecSHA256: specSHA256, Prefix: c.Prefix, Parser: parser, UnsafePaths: c.Network.AllowInsecure}
+// parsed by plugit build parser with c.ParseRequest().
+func (c *API) CacheKey(specSHA256, parser string) (CacheKey, error) {
+	req, err := c.ParseRequest().SHA256()
+	if err != nil {
+		return CacheKey{}, fmt.Errorf("hashing the parse request: %w", err)
+	}
+	return CacheKey{SpecSHA256: specSHA256, Parser: parser, RequestSHA256: req}, nil
+}
+
+// ParseRequest is the parse request c implies, the one place a config
+// becomes parse input: the forced source.format, the prefix, the unsafe-path
+// switch and the endpoint, and for GraphQL the effective selection settings
+// (so an absent graphql: section and the explicit defaults match) and every
+// toolset's response_fields, which the child compiles into override
+// documents.
+func (c *API) ParseRequest() ingest.Request {
+	r := ingest.Request{Format: c.Source.Format, Options: ingest.Options{
+		Prefix: c.Prefix, AllowUnsafePaths: c.Network.AllowInsecure, Endpoint: c.Endpoint,
+	}}
 	if model.Protocol(c.Protocol) == model.GraphQL {
 		g := c.GraphQLSettings()
-		k.SelectionDepth, k.MaxFields = g.SelectionDepth, g.MaxFields
-		if rf := c.GraphQLResponseFields(); rf != nil {
-			b, _ := json.Marshal(rf) // a map of string slices always encodes; map keys come out sorted
-			sum := sha256.Sum256(b)
-			k.ResponseFieldsSHA256 = hex.EncodeToString(sum[:])
-		}
+		r.Options.SelectionDepth, r.Options.MaxFields = g.SelectionDepth, g.MaxFields
+		r.Options.ResponseFields = c.GraphQLResponseFields()
 	}
-	return k
+	return r
 }
 
 // GraphQLResponseFields is what the parse child compiles into a GraphQL

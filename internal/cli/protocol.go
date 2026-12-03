@@ -13,7 +13,8 @@ import (
 // This file is the one place protocols are switched on and built (SPEC §3.7
 // P5). There is no registry and no init()-time registration: resolveProto and
 // describeFor each name every protocol this build serves, and
-// TestProtocolSwitchesExhaustive keeps both in step with the P3 table.
+// TestProtocolSites (protocol_sites_test.go) keeps both in step with the P3
+// table.
 
 // resolveProto builds the serving protocol for a manifest's protocol name and
 // binds its per-serve target from the resolved fixed params. A protocol this
@@ -27,7 +28,7 @@ func resolveProto(name model.Protocol, fx resolvedFixed, baseURL *url.URL) (prot
 	case model.GraphQL:
 		return graphql.GraphQL{Target: graphqlTargetFrom(fx)}, nil
 	default:
-		return nil, fmt.Errorf("this plugit build can't serve the %q protocol; it may need a newer version of plugit", name)
+		return nil, fmt.Errorf("%w %q: this plugit build can't serve it; it may need a newer version of plugit", model.ErrProtocolUnsupported, name)
 	}
 }
 

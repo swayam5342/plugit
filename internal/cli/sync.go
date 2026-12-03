@@ -122,7 +122,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	// The child re-parses with the saved toolsets' response_fields, so every
 	// GraphQL document (default and override) is re-validated against the new
 	// schema; overrides that no longer compile come back as diff entries.
-	updated, err := s.parse(ctx, data, cfg.Source.Format, parseOptions(cfg))
+	updated, err := s.parse(ctx, data, cfg.ParseRequest())
 	if err != nil {
 		if cfg.Source.Format != "" {
 			// The saved format is forced (SPEC P4), --spec included.
@@ -154,7 +154,8 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	switch {
 	case diff.Empty():
 	case s.review != nil:
-		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote})
+		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
+			Describe: protoDescribe(model.Protocol(cfg.Protocol))})
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(s.out, "Cancelled; nothing changed.")
 			return err
@@ -180,7 +181,10 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	if cfg.Source.Format == "" {
 		// Record the detected format with the adopted result, so the next
 		// sync and serve's re-parse force it instead of detecting again
-		// (SPEC P4). A format that is already set is never changed.
+		// (SPEC P4). A format that is already set is never changed. The
+		// saved cache key then forces updated.Format, which runs the same
+		// format parser detection ran, so the manifest is the one that
+		// request gives.
 		cfg.Source.Format = updated.Format
 		if cfg.Protocol == "" {
 			cfg.Protocol = string(cmp.Or(updated.Protocol, model.REST))

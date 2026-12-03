@@ -313,8 +313,9 @@ func (h *handler) confirm(req *mcp.CallToolRequest, args map[string]any, reason 
 	if len(shown) > maxShownArgs {
 		shown = shown[:maxShownArgs] + "\n… (truncated)"
 	}
+	badge, target := h.cfg.Proto.Describe(t)
 	msg := fmt.Sprintf("%s wants to call %s (%s %s, a %s tool).\n\nArguments:\n%s\n\nAllow this call?",
-		h.cfg.Name, t.Name, t.Key.Method(), t.Key.Path(), t.Safety, shown)
+		h.cfg.Name, t.Name, badge, target, t.Safety, shown)
 	return &mcp.CallToolResult{
 		InputRequests: mcp.InputRequestMap{confirmID: &mcp.ElicitParams{Mode: "form", Message: msg, RequestedSchema: confirmSchema}},
 		RequestState:  h.state(now(), args),

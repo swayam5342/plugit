@@ -120,11 +120,18 @@ func recompileManifest(ctx context.Context, p config.Paths, before, after *confi
 		return err
 	}
 	parser := parserID(d.info)
-	key := after.CacheKey(sum, parser)
-	if key == before.CacheKey(sum, parser) {
+	key, err := after.CacheKey(sum, parser)
+	if err != nil {
+		return fmt.Errorf("computing the manifest cache key: %w", err)
+	}
+	old, err := before.CacheKey(sum, parser)
+	if err != nil {
+		return fmt.Errorf("computing the previous manifest cache key: %w", err)
+	}
+	if key == old {
 		return nil
 	}
-	m, err = compileResponseFields(ctx, d.parse, after, data, m, []string{toolset}, d.stderr)
+	m, err = compileResponseFields(ctx, d.parse, after, data, m, before.ParseRequest(), []string{toolset}, d.stderr)
 	if err != nil {
 		return err
 	}

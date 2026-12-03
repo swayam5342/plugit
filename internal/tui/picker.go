@@ -184,7 +184,7 @@ func (p *Picker) buildGroups() {
 	})
 	for _, n := range names {
 		idx := byName[n]
-		slices.SortFunc(idx, func(a, b int) int {
+		slices.SortStableFunc(idx, func(a, b int) int {
 			return cmp.Or(cmp.Compare(p.tools[a].Key.Path(), p.tools[b].Key.Path()), cmp.Compare(methodOrder(p.tools[a].Key.Method()), methodOrder(p.tools[b].Key.Method())))
 		})
 		p.groups = append(p.groups, group{name: n, tools: idx})

@@ -106,3 +106,33 @@ func TestSyncScreenSanitizesAndFits(t *testing.T) {
 		}
 	}
 }
+
+// Added GraphQL operations show the badge and target from the injected
+// Describe; OpKey's Method and Path are empty for them (blank columns).
+func TestSyncScreenUsesProtocolDescribe(t *testing.T) {
+	gql := model.Tool{Key: "mutation createIssue", Name: "gh_createIssue", Safety: model.Write,
+		GraphQL: &model.GraphQLOp{Operation: "mutation", Field: "createIssue"}}
+	s := NewSyncScreen(SyncInput{API: "gh", Toolset: "default",
+		Diff: curate.SyncDiff{Added: []curate.OpChange{{Key: gql.Key, New: &gql}}},
+		Describe: func(t model.Tool) (string, string) {
+			return t.GraphQL.Operation, t.GraphQL.Field
+		}})
+	s.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
+	if v := syncView(s); !strings.Contains(v, "mutation createIssue") {
+		t.Errorf("added GraphQL row should show the badge/target from Describe:\n%s", v)
+	}
+}
+
+// REST renders byte-identically (ANSI included) whether Describe is wired
+// to the REST method/path or left nil (the OpKey fallback).
+func TestSyncScreenRESTDescribeUnchanged(t *testing.T) {
+	render := func(describe func(model.Tool) (string, string)) string {
+		s := newSyncTest()
+		s.in.Describe = describe
+		return s.View().Content
+	}
+	rest := func(t model.Tool) (string, string) { return t.HTTP.Method, t.HTTP.Path }
+	if a, b := render(nil), render(rest); a != b {
+		t.Errorf("REST sync view changed with Describe wired:\n%q\n%q", a, b)
+	}
+}
