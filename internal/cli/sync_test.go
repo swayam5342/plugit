@@ -190,6 +190,11 @@ func TestSyncReview(t *testing.T) {
 	if !seen.Diff.ServersChanged || seen.BaseURL != up.URL || seen.Toolset != "default" || len(seen.Diff.Added) != 1 {
 		t.Errorf("review input = %+v", seen)
 	}
+	if seen.Describe == nil || len(seen.Diff.Added) != 1 || seen.Diff.Added[0].New == nil {
+		t.Errorf("review input has no Describe or no added tool: %+v", seen)
+	} else if b, tg := seen.Describe(*seen.Diff.Added[0].New); b != "GET" || tg != "/owners" {
+		t.Errorf("review Describe = (%q, %q), want (GET, /owners)", b, tg)
+	}
 	if _, ok := toolsetsOf(t, p)["default"].Tools["GET /owners"]; !ok {
 		t.Error("chosen operation not added")
 	}

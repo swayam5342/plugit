@@ -154,7 +154,8 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	switch {
 	case diff.Empty():
 	case s.review != nil:
-		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote})
+		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
+			Describe: protoDescribe(model.Protocol(cfg.Protocol))})
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(s.out, "Cancelled; nothing changed.")
 			return err

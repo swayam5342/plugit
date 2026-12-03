@@ -21,6 +21,9 @@ type SyncInput struct {
 	BaseURL  string
 	Toolset  string
 	LintNote string
+	// Describe returns a tool's per-protocol badge and target for the
+	// Added rows; nil falls back to the REST method and path from the OpKey.
+	Describe func(model.Tool) (badge, target string)
 }
 
 // SyncScreen shows what a new spec changes and lets the user pick which
@@ -141,13 +144,14 @@ func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 		if s.selected[i] {
 			box = th.Accent.Render("● ")
 		}
-		desc := ""
-		name := ""
+		desc, name := "", ""
+		badge, target := a.Key.Method(), a.Key.Path()
 		if a.New != nil {
 			desc, name = safe(a.New.Description), safe(a.New.Name)
+			badge, target = describe(s.in.Describe, *a.New)
 		}
-		add(bar + box + th.method(a.Key.Method()).Render(fmt.Sprintf("%-7s", safe(a.Key.Method()))) + " " +
-			fmt.Sprintf("%-32s", truncate(safe(a.Key.Path()), 32)) + " " + th.Bold.Render(name) + th.Dim.Render("  "+desc))
+		add(bar + box + th.method(badge).Render(fmt.Sprintf("%-7s", safe(badge))) + " " +
+			fmt.Sprintf("%-32s", truncate(safe(target), 32)) + " " + th.Bold.Render(name) + th.Dim.Render("  "+desc))
 		if len(a.AutoSelected) > 0 {
 			add("      " + th.Warn.Render("served at once by "+safe(strings.Join(a.AutoSelected, ", "))+" (selected by tags or methods)"))
 		}

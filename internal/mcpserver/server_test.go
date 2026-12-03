@@ -107,7 +107,10 @@ func setupFull(t *testing.T, cfg Config, upstream http.HandlerFunc, opts *mcp.Cl
 
 	u, _ := url.Parse(srv.URL)
 	proto, endpoint, red := testDeps(t, rest.Target{BaseURL: u})
-	cfg.Proto, cfg.Endpoint = proto, endpoint
+	if cfg.Proto == nil {
+		cfg.Proto = proto
+	}
+	cfg.Endpoint = endpoint
 	if cfg.Doer == nil {
 		cfg.Doer = httpx.NewClient(httpx.Options{AllowPrivate: true})
 	}
