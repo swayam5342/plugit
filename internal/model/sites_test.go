@@ -77,7 +77,12 @@ func goList(t *testing.T, dir string) (exports map[string]string, pkgs []listedP
 	// The test's own toolchain, not PATH's: export data must match the
 	// importer this binary was built with. (A test binary runs where its
 	// toolchain built it, so GOROOT is that toolchain; nothing here is input.)
-	cmd := exec.CommandContext(t.Context(), filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...") //nolint:gosec,staticcheck // G204, SA1019: see above
+	// GOROOT is "" under -trimpath; PATH's go is the only choice then.
+	goBin := "go"
+	if r := runtime.GOROOT(); r != "" { //nolint:staticcheck // SA1019: see above
+		goBin = filepath.Join(r, "bin", "go")
+	}
+	cmd := exec.CommandContext(t.Context(), goBin, "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...")
 	cmd.Dir = dir
 	raw, err := cmd.Output()
 	if err != nil {
@@ -262,9 +267,11 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 				}
 			}
 		case *ast.SelectorExpr:
-			if sel := info.Selections[x]; sel != nil && sel.Kind() != types.FieldVal && slices.Contains([]string{"Method", "Path"}, sel.Obj().Name()) {
-				if n, ok := types.Unalias(sel.Recv()).(*types.Named); ok && inModel(n.Obj()) && n.Obj().Name() == "OpKey" {
-					hits["uses OpKey."+sel.Obj().Name()] = true
+			// The method object itself, so a promoted (embedded) method or a
+			// pointer-receiver method expression is caught too.
+			if sel := info.Selections[x]; sel != nil {
+				if fn, ok := sel.Obj().(*types.Func); ok && slices.Contains([]string{"(" + modelPath + ".OpKey).Method", "(" + modelPath + ".OpKey).Path"}, fn.FullName()) {
+					hits["uses OpKey."+fn.Name()] = true
 				}
 			}
 		case *ast.IndexExpr:

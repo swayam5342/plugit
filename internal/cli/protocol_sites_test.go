@@ -57,7 +57,7 @@ var protocolSites = map[string]struct {
 	"curate/curate.go:matchesFilters":              {Neutral: "a toolset's methods: filter matches a REST key's method; config.API.validateToolset refuses methods: for every protocol without MethodsFilterAllowed, so no other protocol reaches it with one set"},
 	"naming/naming.go:AssignInOrder":               {Neutral: "falls back to method_path only when a candidate has no OperationID; GraphQL passes the root field as OperationID, and no format produces gRPC tools in this build (M11 must pass one)"},
 	"tui/picker.go:describe":                       {Neutral: "the REST fallback when no Describe is wired; the cli wires protoDescribe (describeFor, checked per protocol) into every Picker"},
-	"tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both"},
+	"tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both and the stable sort keeps their manifest order"},
 	"tui/sync.go:SyncScreen.body":                  {Neutral: "display only: Added rows show the badge and target from the injected Describe (the cli wires protoDescribe, checked per protocol); the OpKey method/path is only the fallback for an entry with no New tool, which DiffManifests never produces"},
 	"formats/formats.go:NamesFor":                  {Neutral: "table-driven over formats.Ordered(): a protocol with no format gets no names"},
 	"lint/lint.go:missingDescription":              {Check: checkLintMissingDescription},
@@ -361,7 +361,7 @@ func checkSelectTools(t *testing.T, p model.Protocol) {
 	if got, err := selectTools(all, p, policy.ReadOnly, nil, nil, nil); err != nil || len(got) != 1 {
 		t.Errorf("selectTools(%q) with no filter = %d tools, %v; want 1", p, len(got), err)
 	}
-	for flag, f := range map[string][2][]string{"--methods": {{"GET"}, nil}, "--paths": {nil, {"/pets"}}} {
+	for flag, f := range map[string][2][]string{"--methods (or PLUGIT_METHODS)": {{"GET"}, nil}, "--paths (or PLUGIT_PATHS)": {nil, {"/pets"}}} {
 		got, err := selectTools(all, p, policy.ReadOnly, nil, f[0], f[1])
 		if model.MethodsFilterAllowed(p) {
 			if err != nil || len(got) != 1 {

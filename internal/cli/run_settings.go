@@ -308,13 +308,13 @@ func listServers(servers []string) string {
 // Methods and paths are REST-only (as config's methods: is): another
 // protocol's keys have neither, so they'd silently select nothing.
 func selectTools(all []model.Tool, proto model.Protocol, mode policy.Mode, tags, methods, paths []string) ([]model.Tool, error) {
-	if !model.MethodsFilterAllowed(proto) {
+	if proto = cmp.Or(proto, model.REST); !model.MethodsFilterAllowed(proto) {
 		const refusal = "%s is REST-only; a %s API's tools have no HTTP method or path (use --mode or --tags)"
 		if len(methods) > 0 {
-			return nil, fmt.Errorf(refusal, "--methods", proto)
+			return nil, fmt.Errorf(refusal, "--methods (or PLUGIT_METHODS)", proto)
 		}
 		if len(paths) > 0 {
-			return nil, fmt.Errorf(refusal, "--paths", proto)
+			return nil, fmt.Errorf(refusal, "--paths (or PLUGIT_PATHS)", proto)
 		}
 	}
 	var out []model.Tool

@@ -210,6 +210,10 @@ func TestSelectTools(t *testing.T) {
 			if got := keys(sel); !slices.Equal(got, tc.want) {
 				t.Errorf("selected %v, want %v", got, tc.want)
 			}
+			// A pre-field manifest's empty protocol is REST, as in resolveProto.
+			if sel, err := selectTools(all, "", tc.mode, tc.tags, tc.methods, tc.paths); err != nil || !slices.Equal(keys(sel), tc.want) {
+				t.Errorf("protocol \"\": selected %v, %v; want %v", keys(sel), err, tc.want)
+			}
 		})
 	}
 }

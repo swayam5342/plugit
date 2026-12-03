@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -433,5 +434,25 @@ func TestPickerHeader(t *testing.T) {
 	moveTo(t, p, "pp_deletePet")
 	if !strings.Contains(p.currentRowText(), "DELETE") {
 		t.Errorf("row = %q", p.currentRowText())
+	}
+}
+
+// Non-REST keys tie on path and method, so a tag group keeps their manifest
+// order (the sort is stable).
+func TestPickerGroupsKeepOrderOnTies(t *testing.T) {
+	var tools []model.Tool
+	for i := range 64 {
+		f := fmt.Sprintf("field%02d", i)
+		tools = append(tools, model.Tool{Key: model.OpKey("query " + f), Name: f, Safety: model.ReadOnly,
+			GraphQL: &model.GraphQLOp{Operation: "query", Field: f}})
+	}
+	p := NewPicker(PickerInput{API: "gh", Tools: tools, Mode: policy.ReadOnly})
+	if len(p.groups) != 1 {
+		t.Fatalf("groups = %d, want 1", len(p.groups))
+	}
+	for i, idx := range p.groups[0].tools {
+		if idx != i {
+			t.Fatalf("group order = %v, want manifest order", p.groups[0].tools)
+		}
 	}
 }

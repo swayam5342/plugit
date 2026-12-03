@@ -29,6 +29,8 @@ func TestBranchDetection(t *testing.T) {
 		"OpKey.Path()":              {`_ = tl.Key.Path()`, true},
 		"OpKey.Path method value":   {`f := tl.Key.Path; _ = f`, true},
 		"OpKey.Method method expr":  {`_ = model.OpKey.Method`, true},
+		"embedded OpKey.Method()":   {`var e struct{ model.OpKey }; _ = e.Method()`, true},
+		"pointer OpKey.Path expr":   {`_ = (*model.OpKey).Path`, true},
 		"HTTPOp.Method field":       {`_ = tl.HTTP.Method`, false},
 		"config section nil test":   {`_ = cfg.GraphQL != nil`, false},
 		"aliased config section":    {`g := cfg.GraphQL; _ = g != nil`, false},
