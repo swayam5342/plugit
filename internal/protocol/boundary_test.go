@@ -45,6 +45,15 @@ func TestProtocolBoundaryCoversEveryDir(t *testing.T) {
 		{"net/rpc import", "package x\nimport _ \"net/rpc\"\n", true},
 		{"net/smtp import", "package x\nimport _ \"net/smtp\"\n", true},
 		{"invoke import", "package x\nimport _ \"github.com/swayam5342/plugit/internal/invoke\"\n", true},
+		{"os/exec import", "package x\nimport _ \"os/exec\"\n", true},
+		{"keyring import", "package x\nimport _ \"github.com/zalando/go-keyring\"\n", true},
+		{"getenv", "package x\nimport \"os\"\nvar _ = os.Getenv\n", true},
+		{"lookupenv", "package x\nimport \"os\"\nvar _ = os.LookupEnv\n", true},
+		{"environ", "package x\nimport \"os\"\nvar _ = os.Environ\n", true},
+		{"listen and serve tls", "package x\nimport \"net/http\"\nvar _ = http.ListenAndServeTLS\n", true},
+		{"serve", "package x\nimport \"net/http\"\nvar _ = http.Serve\n", true},
+		{"server type", "package x\nimport \"net/http\"\nvar _ http.Server\n", true},
+		{"os file read only", "package x\nimport \"os\"\nvar _ = os.ReadFile\n", false},
 		{"tls config only", "package x\nimport \"crypto/tls\"\nvar _ tls.Config\n", false},
 		{"request only", "package x\nimport \"net/http\"\nvar _ = http.NewRequest\nvar _ http.Header\n", false},
 	} {
@@ -123,15 +132,19 @@ var (
 		"github.com/swayam5342/plugit/internal/httpx":   "a protocol must not call httpx; invoke makes the one call",
 		"github.com/swayam5342/plugit/internal/secrets": "a protocol must not resolve a secret; invoke attaches credentials",
 		"github.com/swayam5342/plugit/internal/invoke":  "a protocol must not call invoke; invoke calls the protocol",
-		"net/rpc":  "a protocol must not open its own connection; invoke makes the one call",
-		"net/smtp": "a protocol must not open its own connection; invoke makes the one call",
+		"net/rpc":                       "a protocol must not open its own connection; invoke makes the one call",
+		"net/smtp":                      "a protocol must not open its own connection; invoke makes the one call",
+		"os/exec":                       "a protocol must not run a process (a credential helper or a dialer); invoke owns the call",
+		"github.com/zalando/go-keyring": "a protocol must not read the keyring; internal/secrets resolves credentials for invoke",
 	}
 	// bannedSelectors maps an import path to its banned names; a name ending
 	// in "*" bans every name with that prefix.
 	bannedSelectors = map[string][]string{
 		"net":        {"Dial*"},
 		"crypto/tls": {"Dial*"},
-		"net/http":   {"Client", "Transport", "NewFileTransport", "DefaultTransport", "DefaultClient", "Get", "Post", "PostForm", "Head"},
+		"os":         {"Getenv", "LookupEnv", "Environ"}, // env: secrets resolve in internal/secrets only
+		"net/http": {"Client", "Transport", "NewFileTransport", "DefaultTransport", "DefaultClient", "Get", "Post", "PostForm", "Head",
+			"ListenAndServe*", "Serve*", "Server"},
 	}
 )
 

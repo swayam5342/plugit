@@ -187,7 +187,10 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	var ts config.Toolset
 	mode := s.mode
 	if s.fromRun {
-		sel := selectTools(prepared, s.mode, s.tags, s.methods, s.paths)
+		sel, err := selectTools(prepared, m.Protocol, s.mode, s.tags, s.methods, s.paths)
+		if err != nil {
+			return err
+		}
 		if err := checkToolCount(sel, s.maxTools); err != nil {
 			return err
 		}

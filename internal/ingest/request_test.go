@@ -3,6 +3,8 @@ package ingest_test
 import (
 	"bytes"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/swayam5342/plugit/internal/ingest"
@@ -68,46 +70,105 @@ func nonZero(t reflect.Type) (v reflect.Value, ok bool) {
 	return v, true
 }
 
-// leaves calls fn with the index path of every non-struct field of t,
-// recursing into struct fields, and fails on a field that can't be part of
-// the cache key: unexported, or tagged json:"-".
-func leaves(t *testing.T, typ reflect.Type, prefix []int, fn func(name string, index []int, f reflect.StructField)) {
-	t.Helper()
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		index := append(append([]int(nil), prefix...), i)
-		switch {
-		case !f.IsExported():
-			t.Errorf("%s.%s is unexported: encoding/json skips it, so it can't change the cache key", typ.Name(), f.Name)
-		case f.Tag.Get("json") == "-":
-			t.Errorf(`%s.%s is tagged json:"-": it would never reach the child or the cache key`, typ.Name(), f.Name)
-		case f.Type.Kind() == reflect.Struct:
-			leaves(t, f.Type, index, fn)
-		default:
-			fn(typ.Name()+"."+f.Name, index, f)
+// leaves calls fn for every non-struct value reachable from typ through
+// struct fields and pointer, slice and map elements, with build, which wraps
+// a value for that spot into a typ value (one element in each container on
+// the way, other fields zero). It reports through bad a field that can't be
+// part of the cache key: unexported, or tagged json:"-".
+func leaves(typ reflect.Type, name string, build func(reflect.Value) reflect.Value, fn func(name string, leaf reflect.Type, build func(reflect.Value) reflect.Value), bad func(string)) {
+	switch typ.Kind() {
+	case reflect.Struct:
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			switch {
+			case !f.IsExported():
+				bad(name + "." + f.Name + " is unexported: encoding/json skips it, so it can't change the cache key")
+			case f.Tag.Get("json") == "-":
+				bad(name + "." + f.Name + ` is tagged json:"-": it would never reach the child or the cache key`)
+			default:
+				leaves(f.Type, name+"."+f.Name, func(v reflect.Value) reflect.Value {
+					s := reflect.New(typ).Elem()
+					s.Field(i).Set(v)
+					return build(s)
+				}, fn, bad)
+			}
 		}
+	case reflect.Pointer:
+		leaves(typ.Elem(), name, func(v reflect.Value) reflect.Value {
+			p := reflect.New(typ.Elem())
+			p.Elem().Set(v)
+			return build(p)
+		}, fn, bad)
+	case reflect.Slice:
+		leaves(typ.Elem(), name+"[]", func(v reflect.Value) reflect.Value {
+			return build(reflect.Append(reflect.MakeSlice(typ, 0, 1), v))
+		}, fn, bad)
+	case reflect.Map:
+		k, ok := nonZero(typ.Key())
+		if !ok {
+			bad(name + " has map key type " + typ.Key().String() + ", which encoding/json can't encode")
+			return
+		}
+		leaves(typ.Elem(), name+"[k]", func(v reflect.Value) reflect.Value {
+			m := reflect.MakeMap(typ)
+			m.SetMapIndex(k, v)
+			return build(m)
+		}, fn, bad)
+	default:
+		fn(name, typ, build)
 	}
 }
 
-// Every field of Request (and, recursively, Options) changes the request's
-// SHA256, so a new parse input busts the manifest cache with no other edit.
+// leaves reaches struct fields inside pointer, slice and map elements, and
+// flags a bad field there too.
+func TestLeavesDescendsIntoElements(t *testing.T) {
+	type inner struct {
+		C string
+		d string //nolint:unused // the unexported field leaves must flag
+		E string `json:"-"`
+	}
+	type outer struct {
+		A []struct{ B *inner }
+		M map[string]struct{ D int }
+	}
+	var names, problems []string
+	leaves(reflect.TypeFor[outer](), "outer", func(v reflect.Value) reflect.Value { return v },
+		func(name string, _ reflect.Type, _ func(reflect.Value) reflect.Value) { names = append(names, name) },
+		func(p string) { problems = append(problems, p) })
+	if want := []string{"outer.A[].B.C", "outer.M[k].D"}; !slices.Equal(names, want) {
+		t.Errorf("leaves = %q, want %q", names, want)
+	}
+	if len(problems) != 2 || !strings.Contains(problems[0], "outer.A[].B.d is unexported") || !strings.Contains(problems[1], "outer.A[].B.E is tagged") {
+		t.Errorf("problems = %q, want the unexported d and the json:\"-\" E", problems)
+	}
+}
+
+// Every field of Request (and, recursively, Options and any element struct)
+// changes the request's SHA256, so a new parse input busts the manifest
+// cache with no other edit. Canonical never returns nil.
 func TestRequestEveryFieldChangesKey(t *testing.T) {
+	if (ingest.Request{}).Canonical() == nil {
+		t.Fatal("the zero Request's Canonical is nil")
+	}
 	zero := ingest.Request{}.SHA256()
 	seen := map[string]string{zero: "the zero Request"}
-	leaves(t, reflect.TypeFor[ingest.Request](), nil, func(name string, index []int, f reflect.StructField) {
-		v, ok := nonZero(f.Type)
-		if !ok {
-			t.Errorf("%s has type %s, which encoding/json can't encode", name, f.Type)
-			return
-		}
-		var r ingest.Request
-		reflect.ValueOf(&r).Elem().FieldByIndex(index).Set(v)
-		sum := r.SHA256()
-		if prev, dup := seen[sum]; dup {
-			t.Errorf("setting %s gives the same SHA256 as %s", name, prev)
-		}
-		seen[sum] = name
-	})
+	leaves(reflect.TypeFor[ingest.Request](), "Request", func(v reflect.Value) reflect.Value { return v },
+		func(name string, leaf reflect.Type, build func(reflect.Value) reflect.Value) {
+			v, ok := nonZero(leaf)
+			if !ok {
+				t.Errorf("%s has type %s, which encoding/json can't encode", name, leaf)
+				return
+			}
+			r := build(v).Interface().(ingest.Request)
+			if r.Canonical() == nil {
+				t.Errorf("setting %s gives a nil Canonical", name)
+			}
+			sum := r.SHA256()
+			if prev, dup := seen[sum]; dup {
+				t.Errorf("setting %s gives the same SHA256 as %s", name, prev)
+			}
+			seen[sum] = name
+		}, func(p string) { t.Error(p) })
 	if len(seen) < 3 {
 		t.Fatalf("walked only %d fields", len(seen)-1)
 	}

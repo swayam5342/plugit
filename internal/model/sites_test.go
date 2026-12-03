@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
-	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -15,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,7 +40,8 @@ const registryFile = "cli/protocol_sites_test.go"
 //   - tests a model.Tool or model.Manifest's HTTP, GraphQL or GRPC field (or
 //     a local assigned from one) against nil (config.API.GraphQL, a config
 //     section, is not one);
-//   - compares model.OpKey.Method() (directly or via a local) with "".
+//   - uses model.OpKey's Method or Path in any way (a call, a method value
+//     or a method expression): both are "" for a non-REST key.
 //
 // The protocol packages are excluded: each one's Encode/Decode/Describe
 // branches on its own op shape by definition, and T17's boundary test covers
@@ -73,7 +74,10 @@ type listedPkg struct {
 // export data (for importing it) and the listed packages themselves.
 func goList(t *testing.T, dir string) (exports map[string]string, pkgs []listedPkg) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...")
+	// The test's own toolchain, not PATH's: export data must match the
+	// importer this binary was built with. (A test binary runs where its
+	// toolchain built it, so GOROOT is that toolchain; nothing here is input.)
+	cmd := exec.CommandContext(t.Context(), filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...") //nolint:gosec,staticcheck // G204, SA1019: see above
 	cmd.Dir = dir
 	raw, err := cmd.Output()
 	if err != nil {
@@ -201,8 +205,8 @@ func funcName(fn *ast.FuncDecl) string {
 const modelPath = "github.com/swayam5342/plugit/internal/model"
 
 // branchScan is one function's scan. vars holds the locals assigned (`:=`,
-// `=` or `var x =`) from a protocol value ("protocol"), OpKey.Method()
-// ("method") or an op-shape field ("Tool.GraphQL", ...), so
+// `=` or `var x =`) from a protocol value ("protocol") or an op-shape field
+// ("Tool.GraphQL", ...), so
 // `p := cfg.Protocol; p == "graphql"` and `op := t.GraphQL; op != nil` count.
 type branchScan struct {
 	info *types.Info
@@ -216,8 +220,6 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 		obj := info.ObjectOf(id)
 		switch {
 		case obj == nil:
-		case s.isOpKeyMethod(r):
-			s.vars[obj] = "method"
 		case s.isProtocolValue(r):
 			s.vars[obj] = "protocol"
 		case s.opShapeField(r) != "":
@@ -259,6 +261,12 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 					hits["uses model."+o.Name()] = true
 				}
 			}
+		case *ast.SelectorExpr:
+			if sel := info.Selections[x]; sel != nil && sel.Kind() != types.FieldVal && slices.Contains([]string{"Method", "Path"}, sel.Obj().Name()) {
+				if n, ok := types.Unalias(sel.Recv()).(*types.Named); ok && inModel(n.Obj()) && n.Obj().Name() == "OpKey" {
+					hits["uses OpKey."+sel.Obj().Name()] = true
+				}
+			}
 		case *ast.IndexExpr:
 			if s.isProtocolValue(x.Index) {
 				hits["indexes by a protocol"] = true
@@ -280,9 +288,6 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 					if f := s.opShapeField(a); f != "" {
 						hits["tests ."+f+" against nil"] = true
 					}
-				}
-				if tv := info.Types[b]; tv.Value != nil && tv.Value.Kind() == constant.String && constant.StringVal(tv.Value) == "" && s.isOpKeyMethod(a) {
-					hits[`compares OpKey.Method() with ""`] = true
 				}
 			}
 		}
@@ -355,28 +360,6 @@ func (s branchScan) opShapeField(e ast.Expr) string {
 		}
 	}
 	return ""
-}
-
-// isOpKeyMethod reports whether e is a call of model.OpKey.Method(), or a
-// local assigned from one.
-func (s branchScan) isOpKeyMethod(e ast.Expr) bool {
-	if s.alias(e) == "method" {
-		return true
-	}
-	c, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	x, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	sel := s.info.Selections[x]
-	if sel == nil || sel.Kind() != types.MethodVal || sel.Obj().Name() != "Method" {
-		return false
-	}
-	n, ok := types.Unalias(sel.Recv()).(*types.Named)
-	return ok && inModel(n.Obj()) && n.Obj().Name() == "OpKey"
 }
 
 // registeredSites reads protocolSites' keys from the registry file's source

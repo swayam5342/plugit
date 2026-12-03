@@ -18,20 +18,25 @@ type Request struct {
 
 // Canonical is r's deterministic JSON encoding: map keys sorted, and empty
 // maps and slices dropped, so nil, {} and {"ts":{}} encode alike.
-func (r Request) Canonical() []byte {
-	b, err := json.Marshal(r)
+func (r Request) Canonical() []byte { return canonical(r) }
+
+// canonical panics if v can't be encoded: every Request field must be
+// (TestRequestEveryFieldChangesKey), and a nil fallback would give every
+// unencodable request the same cache key.
+func canonical(v any) []byte {
+	b, err := json.Marshal(v)
 	if err != nil {
-		return nil // unreachable: TestRequestEveryFieldChangesKey keeps every field encodable
+		panic("ingest.Request must be JSON-encodable: " + err.Error())
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil
+	var x any
+	if err := dec.Decode(&x); err != nil {
+		panic("ingest.Request: decoding its own JSON: " + err.Error())
 	}
-	out, err := json.Marshal(prune(v))
+	out, err := json.Marshal(prune(x))
 	if err != nil {
-		return nil
+		panic("ingest.Request: re-encoding its JSON: " + err.Error())
 	}
 	return out
 }

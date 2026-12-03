@@ -190,7 +190,10 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 	if _, err := resolveProto(m.Protocol, resolvedFixed{}, baseURL); err != nil {
 		return err
 	}
-	selected := selectTools(m.Tools, s.mode, s.tags, s.methods, s.paths)
+	selected, err := selectTools(m.Tools, m.Protocol, s.mode, s.tags, s.methods, s.paths)
+	if err != nil {
+		return err
+	}
 	if err := checkToolCount(selected, s.maxTools); err != nil {
 		return err
 	}

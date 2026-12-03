@@ -17,6 +17,7 @@ import (
 	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/lint"
 	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -36,6 +37,7 @@ var protocolSites = map[string]struct {
 	"cli/protocol.go:resolveProto":                 {Check: checkResolveProto},
 	"cli/protocol.go:describeFor":                  {Check: checkDescribeFor},
 	"cli/run.go:runServe":                          {Check: checkRunServe},
+	"cli/run_settings.go:selectTools":              {Check: checkSelectTools},
 	"cli/serve_active.go:loadActive":               {Check: checkLoadActive},
 	"cli/add.go:addAPI":                            {Neutral: "stores the parsed manifest's protocol in the new config, mapping a pre-field manifest's empty protocol to REST; any other protocol is stored as is"},
 	"cli/add.go:compileResponseFields":             {Neutral: "only a GraphQL manifest has a GraphQL schema with response_fields compiled at ingest; any other manifest has nothing to check and is returned as parsed"},
@@ -52,6 +54,12 @@ var protocolSites = map[string]struct {
 	"curate/sync.go:DiffManifests":                 {Neutral: "field errors come only from a GraphQL manifest's compiled response_fields; other manifests have none"},
 	"curate/sync.go:differences":                   {Neutral: "diffs the REST request body and the GraphQL document, the op-shape parts that exist in this build; no format produces gRPC tools, so sync never diffs one (M11 must add the GRPCOp comparison with its ingest)"},
 	"curate/sync.go:httpBody":                      {Neutral: "only REST tools have a request body; the others report none"},
+	"curate/curate.go:matchesFilters":              {Neutral: "a toolset's methods: filter matches a REST key's method; config.API.validateToolset refuses methods: for every protocol without MethodsFilterAllowed, so no other protocol reaches it with one set"},
+	"mcpserver/server.go:handler.confirm":          {Neutral: "display only: the confirmation prompt names a REST call's method and path; a non-REST key shows them empty and the tool name and safety still identify the call"},
+	"naming/naming.go:AssignInOrder":               {Neutral: "falls back to method_path only when a candidate has no OperationID; GraphQL passes the root field as OperationID, and no format produces gRPC tools in this build (M11 must pass one)"},
+	"tui/picker.go:describe":                       {Neutral: "the REST fallback when no Describe is wired; the cli wires protoDescribe (describeFor, checked per protocol) into every Picker"},
+	"tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both"},
+	"tui/sync.go:SyncScreen.body":                  {Neutral: "display only: the sync review's method and path columns; a non-REST key shows them empty beside its name and description"},
 	"formats/formats.go:NamesFor":                  {Neutral: "table-driven over formats.Ordered(): a protocol with no format gets no names"},
 	"lint/lint.go:missingDescription":              {Check: checkLintMissingDescription},
 	"lint/lint.go:writeName":                       {Check: checkLintWriteName},
@@ -196,6 +204,10 @@ func checkRunServe(t *testing.T, p model.Protocol) {
 	if !strings.Contains(stderr.String(), "plugit run serving") {
 		t.Errorf("runServe with built protocol %q never started serving: %v (stderr %q)", p, err, stderr.String())
 	}
+	// Keeps the unbuilt protocol's zero-lookups check from passing vacuously.
+	if lookups == 0 {
+		t.Errorf("runServe with built protocol %q resolved no secret through the counting resolver: is it wired?", p)
+	}
 }
 
 func checkLoadActive(t *testing.T, p model.Protocol) {
@@ -226,6 +238,9 @@ func checkLoadActive(t *testing.T, p model.Protocol) {
 	}
 	if a.proto.Name() != p || len(a.tools) != 1 {
 		t.Errorf("loadActive(%q) serves %q with %d tools, want %q with 1", p, a.proto.Name(), len(a.tools), p)
+	}
+	if lookups == 0 {
+		t.Errorf("loadActive with built protocol %q resolved no secret through the counting resolver: is it wired?", p)
 	}
 }
 
@@ -336,5 +351,27 @@ func checkLintOperation(t *testing.T, p model.Protocol) {
 	}
 	if f := lintFixture(t, p)["L015"]; !strings.HasPrefix(f.Message, want+" is treated") {
 		t.Errorf("%s L015 message %q should name the operation as %q", p, f.Message, want)
+	}
+}
+
+// --methods and --paths match a REST key's method and path; any other
+// protocol's key has neither, so they're refused there rather than silently
+// selecting nothing (mirroring config's methods: refusal).
+func checkSelectTools(t *testing.T, p model.Protocol) {
+	all := []model.Tool{protoFixtures[p].tool}
+	if got, err := selectTools(all, p, policy.ReadOnly, nil, nil, nil); err != nil || len(got) != 1 {
+		t.Errorf("selectTools(%q) with no filter = %d tools, %v; want 1", p, len(got), err)
+	}
+	for flag, f := range map[string][2][]string{"--methods": {{"GET"}, nil}, "--paths": {nil, {"/pets"}}} {
+		got, err := selectTools(all, p, policy.ReadOnly, nil, f[0], f[1])
+		if model.MethodsFilterAllowed(p) {
+			if err != nil || len(got) != 1 {
+				t.Errorf("selectTools(%q) %s = %d tools, %v; want 1", p, flag, len(got), err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), flag) || !strings.Contains(err.Error(), string(p)) {
+			t.Errorf("selectTools(%q) %s: err = %v, want a refusal naming %s and the protocol", p, flag, err, flag)
+		}
 	}
 }
