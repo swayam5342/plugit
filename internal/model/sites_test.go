@@ -32,12 +32,15 @@ const registryFile = "cli/protocol_sites_test.go"
 //
 // A branch is a function that, type-checked (go/types, from source):
 //   - uses model.REST, model.GraphQL or model.GRPC;
-//   - calls model.ConfigSection, model.AuthTypeAllowed or model.KeyValid;
-//   - compares or switches on a model.Protocol value, a .Protocol field or a
-//     .Protocol() call;
-//   - tests a model.Tool or model.Manifest's HTTP, GraphQL or GRPC field
-//     against nil (config.API.GraphQL, a config section, is not one);
-//   - compares model.OpKey.Method() (directly or via a variable) with "".
+//   - calls or takes the value of model.ConfigSection, model.AuthTypeAllowed
+//     or model.KeyValid;
+//   - compares, switches on or indexes a map by a protocol: a model.Protocol
+//     value, a .Protocol field or .Protocol() call, a conversion of one
+//     (string(m.Protocol)), or a local assigned from one;
+//   - tests a model.Tool or model.Manifest's HTTP, GraphQL or GRPC field (or
+//     a local assigned from one) against nil (config.API.GraphQL, a config
+//     section, is not one);
+//   - compares model.OpKey.Method() (directly or via a local) with "".
 //
 // The protocol packages are excluded: each one's Encode/Decode/Describe
 // branches on its own op shape by definition, and T17's boundary test covers
@@ -66,6 +69,50 @@ type listedPkg struct {
 	Export     string   // compiled export data, for importing it
 }
 
+// goList runs `go list -export -deps ./...` in dir: every package's
+// export data (for importing it) and the listed packages themselves.
+func goList(t *testing.T, dir string) (exports map[string]string, pkgs []listedPkg) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...")
+	cmd.Dir = dir
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	exports = map[string]string{}
+	for dec := json.NewDecoder(bytes.NewReader(raw)); dec.More(); {
+		var p listedPkg
+		if err := dec.Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		exports[p.ImportPath] = p.Export
+		pkgs = append(pkgs, p)
+	}
+	return exports, pkgs
+}
+
+// typeCheck type-checks files as package path, importing from exports.
+func typeCheck(t *testing.T, fset *token.FileSet, exports map[string]string, path string, files []*ast.File) *types.Info {
+	t.Helper()
+	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		if exports[path] == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(exports[path])
+	})
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{Importer: imp}
+	if _, err := conf.Check(path, fset, files, info); err != nil {
+		t.Fatalf("type-checking %s: %v", path, err)
+	}
+	return info
+}
+
 // protocolBranches type-checks every non-test package under root (except
 // model and protocol/**) from source and returns "dir/file.go:Func" -> what
 // matched. Imports come from the build cache's export data (`go list
@@ -77,21 +124,10 @@ func protocolBranches(t *testing.T, root string) map[string][]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...")
-	cmd.Dir = abs
-	raw, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list: %v", err)
-	}
-	exports := map[string]string{}
-	var targets []listedPkg
+	exports, pkgs := goList(t, abs)
 	internal := modelPath[:strings.LastIndex(modelPath, "/")]
-	for dec := json.NewDecoder(bytes.NewReader(raw)); dec.More(); {
-		var p listedPkg
-		if err := dec.Decode(&p); err != nil {
-			t.Fatal(err)
-		}
-		exports[p.ImportPath] = p.Export
+	var targets []listedPkg
+	for _, p := range pkgs {
 		rel, ok := strings.CutPrefix(p.ImportPath, internal+"/")
 		if ok && rel != "model" && rel != "protocol" && !strings.HasPrefix(rel, "protocol/") {
 			targets = append(targets, p)
@@ -102,33 +138,26 @@ func protocolBranches(t *testing.T, root string) map[string][]string {
 	}
 
 	fset := token.NewFileSet()
-	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		if exports[path] == "" {
-			return nil, fmt.Errorf("no export data for %s", path)
-		}
-		return os.Open(exports[path])
-	})
 	out := map[string][]string{}
 	for _, p := range targets {
-		dir := p.Dir
+		// go list runs as a subprocess, which the test cache can't see: listing
+		// each directory here makes a new file in an existing package
+		// invalidate a cached PASS.
+		if _, err := os.ReadDir(p.Dir); err != nil {
+			t.Fatal(err)
+		}
 		var files []*ast.File
+		// shortcut: GoFiles holds only this GOOS/GOARCH's files, so a branch in
+		// a file for another OS goes unseen; take the union over GOOS values once
+		// a protocol site lands in an OS-specific file.
 		for _, name := range p.GoFiles {
-			f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
 			if err != nil {
 				t.Fatal(err)
 			}
 			files = append(files, f)
 		}
-		info := &types.Info{
-			Types:      map[ast.Expr]types.TypeAndValue{},
-			Uses:       map[*ast.Ident]types.Object{},
-			Defs:       map[*ast.Ident]types.Object{},
-			Selections: map[*ast.SelectorExpr]*types.Selection{},
-		}
-		conf := types.Config{Importer: imp}
-		if _, err := conf.Check(p.ImportPath, fset, files, info); err != nil {
-			t.Fatalf("type-checking %s: %v", p.ImportPath, err)
-		}
+		info := typeCheck(t, fset, exports, p.ImportPath, files)
 		for _, f := range files {
 			rel, err := filepath.Rel(abs, fset.Position(f.Pos()).Filename)
 			if err != nil {
@@ -171,36 +200,71 @@ func funcName(fn *ast.FuncDecl) string {
 
 const modelPath = "github.com/swayam5342/plugit/internal/model"
 
+// branchScan is one function's scan. vars holds the locals assigned (`:=`,
+// `=` or `var x =`) from a protocol value ("protocol"), OpKey.Method()
+// ("method") or an op-shape field ("Tool.GraphQL", ...), so
+// `p := cfg.Protocol; p == "graphql"` and `op := t.GraphQL; op != nil` count.
+type branchScan struct {
+	info *types.Info
+	vars map[types.Object]string
+}
+
 // branchesIn lists, de-duplicated and sorted, the protocol branches in n.
 func branchesIn(n ast.Node, info *types.Info) []string {
-	hits := map[string]bool{}
-	methodVars := map[types.Object]bool{} // vars assigned from OpKey.Method()
-	ast.Inspect(n, func(n ast.Node) bool {
-		as, ok := n.(*ast.AssignStmt)
-		if !ok || len(as.Lhs) != len(as.Rhs) {
-			return true
+	s := branchScan{info: info, vars: map[types.Object]string{}}
+	alias := func(id *ast.Ident, r ast.Expr) {
+		obj := info.ObjectOf(id)
+		switch {
+		case obj == nil:
+		case s.isOpKeyMethod(r):
+			s.vars[obj] = "method"
+		case s.isProtocolValue(r):
+			s.vars[obj] = "protocol"
+		case s.opShapeField(r) != "":
+			s.vars[obj] = s.opShapeField(r)
 		}
-		for i, r := range as.Rhs {
-			if id, ok := as.Lhs[i].(*ast.Ident); ok && isOpKeyMethod(r, info) {
-				if obj := info.ObjectOf(id); obj != nil {
-					methodVars[obj] = true
+	}
+	// In source order, so an alias of an alias is seen too.
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if len(x.Lhs) == len(x.Rhs) {
+				for i, r := range x.Rhs {
+					if id, ok := x.Lhs[i].(*ast.Ident); ok {
+						alias(id, r)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(x.Names) == len(x.Values) {
+				for i, r := range x.Values {
+					alias(x.Names[i], r)
 				}
 			}
 		}
 		return true
 	})
+
+	hits := map[string]bool{}
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.Ident:
-			if c, ok := info.Uses[x].(*types.Const); ok && inModel(c) && slices.Contains([]string{"REST", "GraphQL", "GRPC"}, c.Name()) {
-				hits["uses model."+c.Name()] = true
+			switch o := info.Uses[x].(type) {
+			case *types.Const:
+				if inModel(o) && slices.Contains([]string{"REST", "GraphQL", "GRPC"}, o.Name()) {
+					hits["uses model."+o.Name()] = true
+				}
+			case *types.Func: // a call or a method value
+				if inModel(o) && slices.Contains([]string{"ConfigSection", "AuthTypeAllowed", "KeyValid"}, o.Name()) {
+					hits["uses model."+o.Name()] = true
+				}
 			}
-		case *ast.CallExpr:
-			if f := calledFunc(x, info); f != nil && inModel(f) && slices.Contains([]string{"ConfigSection", "AuthTypeAllowed", "KeyValid"}, f.Name()) {
-				hits["calls model."+f.Name()] = true
+		case *ast.IndexExpr:
+			if s.isProtocolValue(x.Index) {
+				hits["indexes by a protocol"] = true
 			}
 		case *ast.SwitchStmt:
-			if x.Tag != nil && isProtocolValue(x.Tag, info) {
+			if x.Tag != nil && s.isProtocolValue(x.Tag) {
 				hits["switches on a protocol"] = true
 			}
 		case *ast.BinaryExpr:
@@ -209,18 +273,16 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 			}
 			for _, pair := range [2][2]ast.Expr{{x.X, x.Y}, {x.Y, x.X}} {
 				a, b := ast.Unparen(pair[0]), ast.Unparen(pair[1])
-				if isProtocolValue(a, info) {
+				if s.isProtocolValue(a) {
 					hits["compares a protocol"] = true
 				}
 				if info.Types[b].IsNil() {
-					if f := opShapeField(a, info); f != "" {
+					if f := s.opShapeField(a); f != "" {
 						hits["tests ."+f+" against nil"] = true
 					}
 				}
-				if tv := info.Types[b]; tv.Value != nil && tv.Value.Kind() == constant.String && constant.StringVal(tv.Value) == "" {
-					if isOpKeyMethod(a, info) || (isIdent(a) && methodVars[info.ObjectOf(a.(*ast.Ident))]) {
-						hits[`compares OpKey.Method() with ""`] = true
-					}
+				if tv := info.Types[b]; tv.Value != nil && tv.Value.Kind() == constant.String && constant.StringVal(tv.Value) == "" && s.isOpKeyMethod(a) {
+					hits[`compares OpKey.Method() with ""`] = true
 				}
 			}
 		}
@@ -231,42 +293,49 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 
 func inModel(o types.Object) bool { return o.Pkg() != nil && o.Pkg().Path() == modelPath }
 
-func isIdent(e ast.Expr) bool { _, ok := e.(*ast.Ident); return ok }
-
-func calledFunc(c *ast.CallExpr, info *types.Info) *types.Func {
-	switch f := ast.Unparen(c.Fun).(type) {
-	case *ast.Ident:
-		fn, _ := info.Uses[f].(*types.Func)
-		return fn
-	case *ast.SelectorExpr:
-		fn, _ := info.Uses[f.Sel].(*types.Func)
-		return fn
+// alias is what vars recorded for e when e is a local, else "".
+func (s branchScan) alias(e ast.Expr) string {
+	if id, ok := e.(*ast.Ident); ok {
+		if obj := s.info.ObjectOf(id); obj != nil {
+			return s.vars[obj]
+		}
 	}
-	return nil
+	return ""
 }
 
-// isProtocolValue: e has type model.Protocol, or is a .Protocol field or a
-// .Protocol() call of any receiver (config.API.Protocol is a plain string).
-func isProtocolValue(e ast.Expr, info *types.Info) bool {
+// isProtocolValue: e has type model.Protocol, is a .Protocol field or a
+// .Protocol() call of any receiver (config.API.Protocol is a plain string),
+// a conversion of one (string(m.Protocol)), or a local assigned from one.
+func (s branchScan) isProtocolValue(e ast.Expr) bool {
 	e = ast.Unparen(e)
-	if n, ok := types.Unalias(info.TypeOf(e)).(*types.Named); ok && inModel(n.Obj()) && n.Obj().Name() == "Protocol" {
+	if n, ok := types.Unalias(s.info.TypeOf(e)).(*types.Named); ok && inModel(n.Obj()) && n.Obj().Name() == "Protocol" {
+		return true
+	}
+	if s.alias(e) == "protocol" {
 		return true
 	}
 	if c, ok := e.(*ast.CallExpr); ok {
+		if len(c.Args) == 1 && s.info.Types[c.Fun].IsType() {
+			return s.isProtocolValue(c.Args[0])
+		}
 		e = ast.Unparen(c.Fun)
 	}
-	s, ok := e.(*ast.SelectorExpr)
-	return ok && s.Sel.Name == "Protocol"
+	sel, ok := e.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Protocol"
 }
 
-// opShapeField is "HTTP", "GraphQL" or "GRPC" when e selects that field of
-// a model.Tool or model.Manifest (directly or through a pointer).
-func opShapeField(e ast.Expr, info *types.Info) string {
-	s, ok := e.(*ast.SelectorExpr)
+// opShapeField is "Tool.HTTP", "Manifest.GraphQL" and so on when e selects
+// the HTTP, GraphQL or GRPC field of a model.Tool or model.Manifest
+// (directly or through a pointer), or is a local assigned from one.
+func (s branchScan) opShapeField(e ast.Expr) string {
+	if a := s.alias(e); strings.Contains(a, ".") {
+		return a
+	}
+	x, ok := e.(*ast.SelectorExpr)
 	if !ok {
 		return ""
 	}
-	sel := info.Selections[s]
+	sel := s.info.Selections[x]
 	if sel == nil || sel.Kind() != types.FieldVal || !inModel(sel.Obj()) {
 		return ""
 	}
@@ -288,17 +357,21 @@ func opShapeField(e ast.Expr, info *types.Info) string {
 	return ""
 }
 
-// isOpKeyMethod reports whether e is a call of model.OpKey.Method().
-func isOpKeyMethod(e ast.Expr, info *types.Info) bool {
+// isOpKeyMethod reports whether e is a call of model.OpKey.Method(), or a
+// local assigned from one.
+func (s branchScan) isOpKeyMethod(e ast.Expr) bool {
+	if s.alias(e) == "method" {
+		return true
+	}
 	c, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
 		return false
 	}
-	s, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	x, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
-	sel := info.Selections[s]
+	sel := s.info.Selections[x]
 	if sel == nil || sel.Kind() != types.MethodVal || sel.Obj().Name() != "Method" {
 		return false
 	}

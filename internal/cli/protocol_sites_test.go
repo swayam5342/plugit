@@ -17,6 +17,7 @@ import (
 	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/lint"
 	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/internal/secrets"
 )
 
 // protocolSites is every function outside internal/model and
@@ -156,19 +157,40 @@ func fixtureParse(p model.Protocol) parseFunc {
 	}
 }
 
+// countingKeyring and countingResolver resolve every secret to a fake token
+// and count each env or keyring lookup.
+type countingKeyring struct{ n *int }
+
+func (k countingKeyring) Get(string, string) (string, error) { *k.n++; return "test-token-123", nil }
+
+func countingResolver(n *int) *secrets.Resolver {
+	return &secrets.Resolver{
+		LookupEnv: func(string) (string, bool) { *n++; return "test-token-123", true },
+		Keyring:   countingKeyring{n},
+	}
+}
+
 // runServe credentials: GraphQL picks a credential header, REST sends the
-// headers as fixed ones; an unbuilt protocol is refused, so its credential
-// choice is never used.
+// headers as fixed ones. An unbuilt protocol is refused before any secret is
+// resolved (no keyring prompt, no missing-secret error first).
 func checkRunServe(t *testing.T, p model.Protocol) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // a built protocol gets as far as serving and stops at once
 	st, _ := mcp.NewInMemoryTransports()
 	stderr := &syncBuf{}
 	d := deps(st, stderr, nil)
+	lookups := 0
+	d.resolver = countingResolver(&lookups)
 	d.parse = fixtureParse(p)
-	err := runServe(ctx, settings(writeSpec(t, "{}"), func(s *runSettings) { s.baseURL = "https://api.example.test" }), d)
+	err := runServe(ctx, settings(writeSpec(t, "{}"), func(s *runSettings) {
+		s.baseURL = "https://api.example.test"
+		s.headers = []string{"X-Api-Key=env:PETS_KEY"}
+	}), d)
 	if !protoFixtures[p].built {
 		checkRefused(t, "runServe", p, err)
+		if lookups != 0 {
+			t.Errorf("runServe resolved %d secrets before refusing unbuilt protocol %q", lookups, p)
+		}
 		return
 	}
 	if !strings.Contains(stderr.String(), "plugit run serving") {
@@ -183,15 +205,20 @@ func checkLoadActive(t *testing.T, p model.Protocol) {
 		t.Fatal(err)
 	}
 	cfgPath, _ := paths.APIConfig("pets")
-	if err := config.WriteFileAtomic(cfgPath, siteYAML(p, "none", "", protoFixtures[p].tool.Key)); err != nil {
+	if err := config.WriteFileAtomic(cfgPath, siteYAML(p, "bearer, secret: env:PETS_KEY", "", protoFixtures[p].tool.Key)); err != nil {
 		t.Fatal(err)
 	}
 	writeSnapshot(t, paths, "{}")
 	d := deps(nil, io.Discard, nil)
+	lookups := 0
+	d.resolver = countingResolver(&lookups)
 	d.parse = fixtureParse(p)
 	a, err := loadActive(t.Context(), serveSettings{paths: paths, name: "pets"}, d, slog.New(slog.DiscardHandler))
 	if !protoFixtures[p].built {
 		checkRefused(t, "loadActive", p, err)
+		if lookups != 0 {
+			t.Errorf("loadActive resolved %d secrets before refusing unbuilt protocol %q", lookups, p)
+		}
 		return
 	}
 	if err != nil {

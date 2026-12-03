@@ -185,6 +185,11 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 			return err
 		}
 	}
+	// Refuse an unbuilt protocol before any secret is resolved: no keyring
+	// prompt and no missing-secret error ahead of "needs a newer plugit".
+	if _, err := resolveProto(m.Protocol, resolvedFixed{}, baseURL); err != nil {
+		return err
+	}
 	selected := selectTools(m.Tools, s.mode, s.tags, s.methods, s.paths)
 	if err := checkToolCount(selected, s.maxTools); err != nil {
 		return err

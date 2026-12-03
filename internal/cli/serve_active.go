@@ -76,6 +76,11 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 	if err != nil {
 		return nil, fmt.Errorf("endpoint: %w", err)
 	}
+	// Refuse an unbuilt protocol before any secret is resolved: no keyring
+	// prompt and no missing-secret error ahead of "needs a newer plugit".
+	if _, err := resolveProto(m.Protocol, resolvedFixed{}, baseURL); err != nil {
+		return nil, err
+	}
 	cred, credHidden, err := buildCredential(cfg, d.resolver, d, s.paths, logger)
 	if err != nil {
 		return nil, err
