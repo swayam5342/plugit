@@ -2,8 +2,10 @@ package isolate
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -16,9 +18,12 @@ import (
 	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
 )
 
-// The test binary doubles as the child process: PLUGIT_TEST_CHILD selects
-// what it does.
+// The test binary doubles as the child process: the hook comes first, as in
+// any host's main, then PLUGIT_TEST_CHILD selects what it does.
 func TestMain(m *testing.M) {
+	if IsParseChild() {
+		os.Exit(RunParseChild())
+	}
 	switch os.Getenv("PLUGIT_TEST_CHILD") {
 	case "":
 		os.Exit(m.Run())
@@ -38,9 +43,27 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	case "crash":
+		// A real child has written the response's opening bytes before it
+		// parses, so a crash mid-parse is a crash, not a missing hook.
+		_, _ = os.Stdout.WriteString(childMark)
 		done := make(chan struct{})
 		go func() { panic("boom from a library goroutine") }()
 		<-done
+	case "nohook-usage":
+		// A host that skipped the hook and treats ChildArg as an unknown
+		// command: usage on stdout, an error on stderr.
+		_, _ = fmt.Fprintln(os.Stdout, "Usage: host [command]")
+		_, _ = fmt.Fprintf(os.Stderr, "unknown command %q\n", ChildArg)
+		os.Exit(1)
+	case "nohook-silent":
+		os.Exit(0)
+	case "nohook-parse":
+		// A host that skipped the hook and runs its normal program, which
+		// parses a spec itself. The recursion guard must stop it.
+		_, err := Parse(context.Background(), []byte(spec), ingest.Request{})
+		_, _ = fmt.Fprintln(os.Stderr, "host:", err)
+		_, _ = fmt.Fprintln(os.Stdout, "host output")
+		os.Exit(0)
 	case "dumpenv":
 		b, _ := json.Marshal(response{Err: strings.Join(os.Environ(), "\n")})
 		_, _ = os.Stdout.Write(b)
@@ -192,7 +215,7 @@ func TestParseExternalRefMapEntriesNeverCrash(t *testing.T) {
 func TestParseChildFailures(t *testing.T) {
 	for mode, want := range map[string]error{
 		"crash":   ErrParserCrashed,
-		"garbage": ErrParserCrashed,
+		"garbage": ErrNoChildHook,
 		"flood":   ErrParserCrashed,
 	} {
 		t.Run(mode, func(t *testing.T) {

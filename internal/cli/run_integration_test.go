@@ -27,8 +27,8 @@ import (
 // The test binary doubles as the spec-parse child, so these tests use the
 // real isolate.Parse path (re-executing os.Executable()).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == isolate.ChildArg {
-		os.Exit(isolate.ChildMain(os.Stdin, os.Stdout))
+	if isolate.IsParseChild() {
+		os.Exit(isolate.RunParseChild())
 	}
 	os.Exit(m.Run())
 }

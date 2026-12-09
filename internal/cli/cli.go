@@ -14,18 +14,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/isolate"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
 // Main runs plugit with args (without the program name) and returns the
-// process exit code. The hidden isolate.ChildArg first argument turns the
-// process into a spec-parse child (see package isolate); it is not a cobra
-// command, so it never appears in help.
+// process exit code. The spec-parse child is not a cobra command: main runs
+// the isolate hook before Main.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, info BuildInfo) int {
-	if len(args) > 0 && args[0] == isolate.ChildArg {
-		return isolate.ChildMain(stdin, stdout)
-	}
 	root := NewRootCmd(info)
 	root.SetArgs(args)
 	root.SetIn(stdin)
