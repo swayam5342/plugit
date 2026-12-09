@@ -1,8 +1,11 @@
-package model
+// Package archtest holds guards over the module's architecture. It has only
+// tests: it reads packages from source and imports none of them.
+package archtest
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/importer"
@@ -16,19 +19,24 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
 
-// registryFile holds protocolSites, the registry this guard checks against.
-const registryFile = "cli/protocol_sites_test.go"
+// scanRoots are the trees the guard checks, relative to the module root:
+// internal (the app, and the library until Task 2.10) and core (the public
+// facade, core/model and core/internal). They don't overlap, so no package
+// or registry is read twice. A root that doesn't exist yet is skipped.
+var scanRoots = []string{"internal", "core"}
 
-// Every function outside internal/model and internal/protocol that branches
-// on a protocol or on a tool's op shape must be in protocolSites (in
-// registryFile), where each entry is checked for every protocol or says why
-// its branch is neutral. So adding a protocol (gRPC in M11) can't silently
-// fall through an unregistered `if m.Protocol == model.GraphQL`.
+// Every function under a scan root, outside the model and protocol packages,
+// that branches on a protocol or on a tool's op shape must be in a
+// protocolSites registry (a registryName file: the library package's own, or
+// internal/cli's for an app package), where each entry is checked for every
+// protocol or says why its branch is neutral. So adding a protocol (gRPC in
+// M11) can't silently fall through an unregistered
+// `if m.Protocol == model.GraphQL`. Keys are "<path from the module
+// root>:<Func>", so a package move changes only their path prefix.
 //
 // A branch is a function that, type-checked (go/types, from source):
 //   - uses model.REST, model.GraphQL or model.GRPC;
@@ -45,20 +53,43 @@ const registryFile = "cli/protocol_sites_test.go"
 //
 // The protocol packages are excluded: each one's Encode/Decode/Describe
 // branches on its own op shape by definition, and T17's boundary test covers
-// them. internal/model defines the table.
+// them. The model package defines the table.
 func TestNoUnregisteredProtocolBranch(t *testing.T) {
-	found := protocolBranches(t, "..")
-	registered := registeredSites(t, filepath.Join("..", filepath.FromSlash(registryFile)))
+	root := moduleRoot(t, ".")
+	found := protocolBranches(t, root)
+	registered, problems := registeredSites(t, root)
+	for _, p := range problems {
+		t.Error(p)
+	}
 	for _, site := range slices.Sorted(maps.Keys(found)) {
-		if !registered[site] {
-			t.Errorf("%s branches on protocol or op shape (%s) but isn't in protocolSites in internal/%s: add an entry with a Check run for every protocol, or a Neutral reason",
-				site, strings.Join(found[site], "; "), registryFile)
+		if _, ok := registered[site]; !ok {
+			t.Errorf("%s branches on protocol or op shape (%s) but isn't in any protocolSites registry: add an entry with a Check run for every protocol, or a Neutral reason, to the %s of its package (internal/cli's for an app package)",
+				site, strings.Join(found[site], "; "), registryName)
 		}
 	}
 	for _, site := range slices.Sorted(maps.Keys(registered)) {
 		if _, ok := found[site]; !ok {
-			t.Errorf("protocolSites lists %s, but that function no longer branches on protocol or op shape: remove the entry", site)
+			t.Errorf("%s lists %s, but that function no longer branches on protocol or op shape: remove the entry", registered[site], site)
 		}
+	}
+}
+
+// moduleRoot is the nearest directory at or above dir holding a go.mod.
+func moduleRoot(t *testing.T, dir string) string {
+	t.Helper()
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("no go.mod above the test's directory")
+		}
+		dir = parent
 	}
 }
 
@@ -68,10 +99,11 @@ type listedPkg struct {
 	Dir        string
 	GoFiles    []string // non-test files after build constraints
 	Export     string   // compiled export data, for importing it
+	DepOnly    bool     // a dependency, not one of the module's packages
 }
 
-// goList runs `go list -export -deps ./...` in dir: every package's
-// export data (for importing it) and the listed packages themselves.
+// goList runs `go list -export -deps ./...` in the module root dir: every
+// package's export data (for importing it) and the listed packages.
 func goList(t *testing.T, dir string) (exports map[string]string, pkgs []listedPkg) {
 	t.Helper()
 	// The test's own toolchain, not PATH's: export data must match the
@@ -82,11 +114,15 @@ func goList(t *testing.T, dir string) (exports map[string]string, pkgs []listedP
 	if r := runtime.GOROOT(); r != "" { //nolint:staticcheck // SA1019: see above
 		goBin = filepath.Join(r, "bin", "go")
 	}
-	cmd := exec.CommandContext(t.Context(), goBin, "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export", "./...")
+	cmd := exec.CommandContext(t.Context(), goBin, "list", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export,DepOnly", "./...")
 	cmd.Dir = dir
 	raw, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list: %v", err)
+		var stderr []byte
+		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+			stderr = ee.Stderr
+		}
+		t.Fatalf("go list: %v: %s", err, stderr)
 	}
 	exports = map[string]string{}
 	for dec := json.NewDecoder(bytes.NewReader(raw)); dec.More(); {
@@ -122,23 +158,26 @@ func typeCheck(t *testing.T, fset *token.FileSet, exports map[string]string, pat
 	return info
 }
 
-// protocolBranches type-checks every non-test package under root (except
-// model and protocol/**) from source and returns "dir/file.go:Func" -> what
-// matched. Imports come from the build cache's export data (`go list
-// -export`), which is far faster than type-checking every dependency from
-// source and needs nothing outside the standard library.
+// protocolBranches type-checks every non-test package in a scan root of the
+// module at root (except the model package and **/internal/protocol/**)
+// from source and returns "dir/file.go:Func" (from root) -> what matched.
+// Imports come from the build cache's export data (`go list -export`), which
+// is far faster than type-checking every dependency from source and needs
+// nothing outside the standard library.
 func protocolBranches(t *testing.T, root string) map[string][]string {
 	t.Helper()
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exports, pkgs := goList(t, abs)
-	internal := modelPath[:strings.LastIndex(modelPath, "/")]
+	exports, pkgs := goList(t, root)
+	modelPath := modulePkg(t, pkgs, "/model")
 	var targets []listedPkg
 	for _, p := range pkgs {
-		rel, ok := strings.CutPrefix(p.ImportPath, internal+"/")
-		if ok && rel != "model" && rel != "protocol" && !strings.HasPrefix(rel, "protocol/") {
+		rel, err := filepath.Rel(root, p.Dir)
+		if err != nil || p.DepOnly {
+			continue
+		}
+		r := filepath.ToSlash(rel)
+		inRoot := slices.ContainsFunc(scanRoots, func(sr string) bool { return r == sr || strings.HasPrefix(r, sr+"/") })
+		isProto := strings.Contains("/"+r+"/", "/internal/protocol/") // internal/protocol/** and core/internal/protocol/**
+		if inRoot && !isProto && p.ImportPath != modelPath {
 			targets = append(targets, p)
 		}
 	}
@@ -168,25 +207,40 @@ func protocolBranches(t *testing.T, root string) map[string][]string {
 		}
 		info := typeCheck(t, fset, exports, p.ImportPath, files)
 		for _, f := range files {
-			rel, err := filepath.Rel(abs, fset.Position(f.Pos()).Filename)
+			rel, err := filepath.Rel(root, fset.Position(f.Pos()).Filename)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, decl := range f.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok {
-					if m := branchesIn(decl, info); len(m) > 0 {
+					if m := branchesIn(decl, info, modelPath); len(m) > 0 {
 						t.Errorf("%s: a package-level declaration branches on protocol (%s); move it into a function so it can be registered", fset.Position(decl.Pos()), strings.Join(m, "; "))
 					}
 					continue
 				}
-				if m := branchesIn(fn, info); len(m) > 0 {
+				if m := branchesIn(fn, info, modelPath); len(m) > 0 {
 					out[filepath.ToSlash(rel)+":"+funcName(fn)] = m
 				}
 			}
 		}
 	}
 	return out
+}
+
+// modulePkg is the import path of the one module package ending in suffix.
+func modulePkg(t *testing.T, pkgs []listedPkg, suffix string) string {
+	t.Helper()
+	var paths []string
+	for _, p := range pkgs {
+		if !p.DepOnly && strings.HasSuffix(p.ImportPath, suffix) {
+			paths = append(paths, p.ImportPath)
+		}
+	}
+	if len(paths) != 1 {
+		t.Fatalf("want one module package ending in %s, found %q", suffix, paths)
+	}
+	return paths[0]
 }
 
 // funcName is "Func" or "Recv.Method" (pointer or not).
@@ -207,20 +261,20 @@ func funcName(fn *ast.FuncDecl) string {
 	return fn.Name.Name
 }
 
-const modelPath = "github.com/swayam5342/plugit/internal/model"
-
 // branchScan is one function's scan. vars holds the locals assigned (`:=`,
 // `=` or `var x =`) from a protocol value ("protocol") or an op-shape field
 // ("Tool.GraphQL", ...), so
 // `p := cfg.Protocol; p == "graphql"` and `op := t.GraphQL; op != nil` count.
 type branchScan struct {
-	info *types.Info
-	vars map[types.Object]string
+	info      *types.Info
+	modelPath string
+	vars      map[types.Object]string
 }
 
-// branchesIn lists, de-duplicated and sorted, the protocol branches in n.
-func branchesIn(n ast.Node, info *types.Info) []string {
-	s := branchScan{info: info, vars: map[types.Object]string{}}
+// branchesIn lists, de-duplicated and sorted, the protocol branches in n;
+// modelPath is the model package's import path.
+func branchesIn(n ast.Node, info *types.Info, modelPath string) []string {
+	s := branchScan{info: info, modelPath: modelPath, vars: map[types.Object]string{}}
 	alias := func(id *ast.Ident, r ast.Expr) {
 		obj := info.ObjectOf(id)
 		switch {
@@ -258,11 +312,11 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 		case *ast.Ident:
 			switch o := info.Uses[x].(type) {
 			case *types.Const:
-				if inModel(o) && slices.Contains([]string{"REST", "GraphQL", "GRPC"}, o.Name()) {
+				if s.inModel(o) && slices.Contains([]string{"REST", "GraphQL", "GRPC"}, o.Name()) {
 					hits["uses model."+o.Name()] = true
 				}
 			case *types.Func: // a call or a method value
-				if inModel(o) && slices.Contains([]string{"ConfigSection", "AuthTypeAllowed", "KeyValid"}, o.Name()) {
+				if s.inModel(o) && slices.Contains([]string{"ConfigSection", "AuthTypeAllowed", "KeyValid"}, o.Name()) {
 					hits["uses model."+o.Name()] = true
 				}
 			}
@@ -270,7 +324,7 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 			// The method object itself, so a promoted (embedded) method or a
 			// pointer-receiver method expression is caught too.
 			if sel := info.Selections[x]; sel != nil {
-				if fn, ok := sel.Obj().(*types.Func); ok && slices.Contains([]string{"(" + modelPath + ".OpKey).Method", "(" + modelPath + ".OpKey).Path"}, fn.FullName()) {
+				if fn, ok := sel.Obj().(*types.Func); ok && slices.Contains([]string{"(" + s.modelPath + ".OpKey).Method", "(" + s.modelPath + ".OpKey).Path"}, fn.FullName()) {
 					hits["uses OpKey."+fn.Name()] = true
 				}
 			}
@@ -303,7 +357,9 @@ func branchesIn(n ast.Node, info *types.Info) []string {
 	return slices.Sorted(maps.Keys(hits))
 }
 
-func inModel(o types.Object) bool { return o.Pkg() != nil && o.Pkg().Path() == modelPath }
+func (s branchScan) inModel(o types.Object) bool {
+	return o.Pkg() != nil && o.Pkg().Path() == s.modelPath
+}
 
 // alias is what vars recorded for e when e is a local, else "".
 func (s branchScan) alias(e ast.Expr) string {
@@ -320,7 +376,7 @@ func (s branchScan) alias(e ast.Expr) string {
 // a conversion of one (string(m.Protocol)), or a local assigned from one.
 func (s branchScan) isProtocolValue(e ast.Expr) bool {
 	e = ast.Unparen(e)
-	if n, ok := types.Unalias(s.info.TypeOf(e)).(*types.Named); ok && inModel(n.Obj()) && n.Obj().Name() == "Protocol" {
+	if n, ok := types.Unalias(s.info.TypeOf(e)).(*types.Named); ok && s.inModel(n.Obj()) && n.Obj().Name() == "Protocol" {
 		return true
 	}
 	if s.alias(e) == "protocol" {
@@ -348,7 +404,7 @@ func (s branchScan) opShapeField(e ast.Expr) string {
 		return ""
 	}
 	sel := s.info.Selections[x]
-	if sel == nil || sel.Kind() != types.FieldVal || !inModel(sel.Obj()) {
+	if sel == nil || sel.Kind() != types.FieldVal || !s.inModel(sel.Obj()) {
 		return ""
 	}
 	field := sel.Obj()
@@ -367,44 +423,4 @@ func (s branchScan) opShapeField(e ast.Expr) string {
 		}
 	}
 	return ""
-}
-
-// registeredSites reads protocolSites' keys from the registry file's source
-// (it lives in package cli's tests, which this package can't import).
-func registeredSites(t *testing.T, path string) map[string]bool {
-	t.Helper()
-	src, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading the registry: %v", err)
-	}
-	f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]bool{}
-	var lit *ast.CompositeLit
-	ast.Inspect(f, func(n ast.Node) bool {
-		if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Names) == 1 && vs.Names[0].Name == "protocolSites" && len(vs.Values) == 1 {
-			lit, _ = vs.Values[0].(*ast.CompositeLit)
-		}
-		return lit == nil
-	})
-	if lit == nil {
-		t.Fatalf("%s: no `var protocolSites = map[string]...{...}` literal", path)
-	}
-	for _, el := range lit.Elts {
-		var bl *ast.BasicLit
-		if kv, ok := el.(*ast.KeyValueExpr); ok {
-			bl, _ = kv.Key.(*ast.BasicLit)
-		}
-		if bl == nil || bl.Kind != token.STRING {
-			t.Fatalf("%s: every protocolSites key must be a string literal", path)
-		}
-		k, err := strconv.Unquote(bl.Value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[k] = true
-	}
-	return out
 }

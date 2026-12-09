@@ -26,6 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/swayam5342/plugit/internal/config"
+	"github.com/swayam5342/plugit/internal/mcpserver"
 )
 
 // SchemaVersion is the call log's schema version (PRAGMA user_version). It
@@ -382,8 +383,14 @@ func (r *Recorder) loop() {
 	}
 }
 
-// Record queues c without blocking. After Close it does nothing.
-func (r *Recorder) Record(c Call) {
+// Record queues one call without blocking; it makes *Recorder the
+// mcpserver.Recorder serve hands its server. After Close it does nothing.
+func (r *Recorder) Record(rec mcpserver.CallRecord) {
+	c := Call{
+		Time: rec.Time, API: rec.API, Toolset: rec.Toolset, Tool: rec.Tool, Op: rec.Op,
+		Outcome: Outcome(rec.Outcome), Code: rec.Code, Duration: rec.Duration, Bytes: rec.Bytes,
+		Args: rec.Args, Preview: rec.Preview, Error: rec.Error,
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed {

@@ -27,7 +27,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/invoke"
 	"github.com/swayam5342/plugit/internal/jsonpick"
@@ -36,7 +35,6 @@ import (
 	"github.com/swayam5342/plugit/internal/protocol"
 	"github.com/swayam5342/plugit/internal/redact"
 	"github.com/swayam5342/plugit/internal/schema"
-	"github.com/swayam5342/plugit/internal/store"
 )
 
 // Tool is one tool to serve: a prepared model.Tool (see schema.Prepare) and
@@ -62,16 +60,7 @@ type Config struct {
 	Logger   *slog.Logger
 	Log      *CallLog
 	Limit    *policy.Limiter
-}
-
-// CallLog sends one redacted record per call to the call log (SPEC §3.7
-// step 9).
-type CallLog struct {
-	Record  func(store.Call)
-	API     string
-	Toolset string
-	Args    config.LogArgs
-	Preview bool
+	Now      func() time.Time // the confirmation clock; nil is time.Now
 }
 
 // New builds the MCP server. Tools the mode can never run, and tools set to
@@ -96,6 +85,9 @@ func New(cfg Config) (*mcp.Server, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
 	srv := mcp.NewServer(
 		&mcp.Implementation{Name: cfg.Name, Version: cfg.Version},
@@ -160,7 +152,7 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 	if req != nil && req.Params != nil {
 		raw = req.Params.Arguments
 	}
-	rec := store.Call{Outcome: store.OK}
+	rec := CallRecord{Outcome: OutcomeOK}
 	defer func() { h.record(start, raw, &rec, res) }()
 	defer func() {
 		if r := recover(); r != nil {
@@ -168,20 +160,20 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 				"tool", name, "panic", h.cfg.Redactor.String(fmt.Sprint(r)),
 				"stack", h.cfg.Redactor.String(string(debug.Stack())))
 			res = errorResult(name + ": internal error (see the plugit log)")
-			rec.Outcome = store.Failed
+			rec.Outcome = OutcomeFailed
 		}
 	}()
 
 	decision := policy.Check(h.tool.Tool.Safety, h.cfg.Mode, h.tool.Override)
 	if decision.Decision == policy.Deny {
 		h.log(name, start, 0, true, "denied")
-		rec.Outcome = store.Denied
+		rec.Outcome = OutcomeDenied
 		return errorResult(name + ": denied by policy: " + decision.Reason), nil
 	}
 	if retry := decision.Decision == policy.Confirm && req != nil && req.Params != nil && req.Params.InputResponses != nil; !retry {
 		if why := h.limited(); why != "" {
 			h.log(name, start, 0, true, "rate limited")
-			rec.Outcome = store.RateLimited
+			rec.Outcome = OutcomeRateLimited
 			return errorResult(name + ": " + why), nil
 		}
 	}
@@ -194,13 +186,13 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 	})
 	if err := h.validator.Validate(raw); err != nil {
 		h.log(name, start, 0, true, "invalid arguments")
-		rec.Outcome = store.Invalid
+		rec.Outcome = OutcomeInvalid
 		return errorResult(h.cfg.Redactor.String(name + ": " + err.Error())), nil
 	}
 	args, err := schema.DecodeArgs(raw)
 	if err != nil {
 		h.log(name, start, 0, true, "invalid arguments")
-		rec.Outcome = store.Invalid
+		rec.Outcome = OutcomeInvalid
 		return errorResult(name + ": " + err.Error()), nil
 	}
 
@@ -212,7 +204,7 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 		}
 		if !ok {
 			h.log(name, start, 0, true, "not confirmed")
-			rec.Outcome = store.Denied
+			rec.Outcome = OutcomeDenied
 			return errorResult(h.cfg.Redactor.String(name + ": " + why)), nil
 		}
 	}
@@ -225,9 +217,9 @@ func (h *handler) handle(ctx context.Context, req *mcp.CallToolRequest) (res *mc
 	rec.Code, rec.Bytes = r.Code, r.Bytes
 	switch {
 	case r.Status >= 400:
-		rec.Outcome = store.UpstreamError
+		rec.Outcome = OutcomeUpstreamError
 	case r.IsError:
-		rec.Outcome = store.Failed
+		rec.Outcome = OutcomeFailed
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: r.Text}}, IsError: r.IsError}, nil
 }
@@ -259,8 +251,6 @@ const ConfirmTimeout = 5 * time.Minute
 const maxShownArgs = 2000
 
 const confirmID = "plugit_confirm"
-
-var now = time.Now
 
 // confirm asks the user, through the MCP client, whether to make this call
 // (SPEC §3.7 step 2). It uses multi round-trip requests (SEP-2322): the
@@ -318,7 +308,7 @@ func (h *handler) confirm(req *mcp.CallToolRequest, args map[string]any, reason 
 		h.cfg.Name, t.Name, badge, target, t.Safety, shown)
 	return &mcp.CallToolResult{
 		InputRequests: mcp.InputRequestMap{confirmID: &mcp.ElicitParams{Mode: "form", Message: msg, RequestedSchema: confirmSchema}},
-		RequestState:  h.state(now(), args),
+		RequestState:  h.state(h.cfg.Now(), args),
 	}, false, ""
 }
 
@@ -354,7 +344,7 @@ func (h *handler) checkState(state string, args map[string]any) error {
 	ts, _, _ := strings.Cut(stamp, ".")
 	sec, err := strconv.ParseInt(ts, 10, 64)
 	issued := time.Unix(sec, 0)
-	if err != nil || now().Sub(issued) > ConfirmTimeout {
+	if err != nil || h.cfg.Now().Sub(issued) > ConfirmTimeout {
 		return errors.New("the confirmation expired")
 	}
 
@@ -364,7 +354,7 @@ func (h *handler) checkState(state string, args map[string]any) error {
 		return errors.New("the confirmation was already used")
 	}
 	for st, at := range h.used {
-		if now().Sub(at) > ConfirmTimeout {
+		if h.cfg.Now().Sub(at) > ConfirmTimeout {
 			delete(h.used, st)
 		}
 	}
@@ -393,18 +383,18 @@ func visible(s string) string {
 // record sends one call to the call log, if there is one. Arguments follow
 // log.args; the error and preview come from the result text, which is
 // already redacted, and are redacted again to be sure.
-func (h *handler) record(start time.Time, raw json.RawMessage, c *store.Call, res *mcp.CallToolResult) {
+func (h *handler) record(start time.Time, raw json.RawMessage, c *CallRecord, res *mcp.CallToolResult) {
 	l := h.cfg.Log
-	if l == nil || l.Record == nil || c.Outcome == "" {
+	if l == nil || l.Recorder == nil || c.Outcome == "" {
 		return
 	}
 	c.Time, c.Duration = start.UTC(), time.Since(start)
 	c.API, c.Toolset, c.Tool, c.Op = l.API, l.Toolset, h.tool.Tool.Name, string(h.tool.Tool.Key)
 	red := h.cfg.Redactor
-	if l.Args != config.LogArgsNone {
+	if l.Args != LogArgsNone {
 		var args map[string]any
 		if json.Unmarshal(raw, &args) == nil && args != nil {
-			if l.Args == config.LogArgsFull {
+			if l.Args == LogArgsFull {
 				args = red.Values(args)
 			} else {
 				args = red.Args(args)
@@ -423,14 +413,14 @@ func (h *handler) record(start time.Time, raw json.RawMessage, c *store.Call, re
 		}
 	}
 	text = red.String(text)
-	if c.Outcome != store.OK {
+	if c.Outcome != OutcomeOK {
 		first, _, _ := strings.Cut(text, "\n")
 		c.Error = first
 	}
 	if l.Preview {
 		c.Preview = text
 	}
-	l.Record(*c)
+	l.Recorder.Record(*c)
 }
 
 // log writes one line per call to the process log. Arguments and bodies

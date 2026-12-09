@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/isolate"
+	"github.com/swayam5342/plugit/internal/policy"
 )
 
 func lintDeps(out *bytes.Buffer) lintSettings {
@@ -153,5 +155,42 @@ func TestLintGraphQLSubscription(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "L013") || !strings.Contains(out.String(), `subscription "onEvent"`) {
 		t.Errorf("output does not report the subscription as L013:\n%s", out)
+	}
+}
+
+// InputFrom maps a config to lint's neutral Input. HasCredential (L011) is
+// true when auth is set (not "" or none) or a fixed value is an env: or
+// keyring: reference, exactly as lint decided it from the config before.
+func TestInputFrom(t *testing.T) {
+	base := config.API{
+		Endpoint: "http://pets.example.test", Prefix: "pp",
+		Policy:   config.Policy{Mode: "confirm-writes"},
+		Network:  config.Network{AllowInsecure: true},
+		Lint:     config.Lint{Ignore: []string{"L016"}},
+		Toolsets: map[string]config.Toolset{"default": {Tools: map[string]config.ToolOverride{"GET /x": {LintIgnore: []string{"L007"}}}}},
+	}
+	in := InputFrom(base, nil, []string{"api_key"}, nil)
+	if in.Endpoint != base.Endpoint || in.Prefix != "pp" || in.Mode != policy.ConfirmWrites || !in.AllowInsecure ||
+		!slices.Equal(in.Ignore, []string{"L016"}) || !slices.Equal(in.Hidden, []string{"api_key"}) ||
+		!slices.Equal(in.Selection["default"].Tools["GET /x"].LintIgnore, []string{"L007"}) {
+		t.Errorf("InputFrom = %+v", in)
+	}
+	for name, tc := range map[string]struct {
+		auth  config.Auth
+		fixed []config.Fixed
+		want  bool
+	}{
+		"no auth":       {want: false},
+		"auth none":     {auth: config.Auth{Type: config.AuthNone}, want: false},
+		"bearer":        {auth: config.Auth{Type: config.AuthBearer, Secret: "env:T"}, want: true},
+		"fixed literal": {fixed: []config.Fixed{{Name: "v", Value: "2"}}, want: false},
+		"fixed env ref": {fixed: []config.Fixed{{Name: "k", Value: "env:K"}}, want: true},
+		"fixed keyring": {fixed: []config.Fixed{{Name: "X-Key", Value: "keyring:plugit/pets"}}, want: true},
+	} {
+		a := base
+		a.Auth, a.Fixed = tc.auth, tc.fixed
+		if got := InputFrom(a, nil, nil, nil).HasCredential; got != tc.want {
+			t.Errorf("%s: HasCredential = %v, want %v", name, got, tc.want)
+		}
 	}
 }

@@ -219,3 +219,9 @@ func capRunes(s string, n int) string {
 	}
 	return strings.TrimRight(string(r[:n-1]), " ") + "…"
 }
+
+// HasControl reports whether s contains an ASCII control character (below
+// 0x20, or DEL).
+func HasControl(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0
+}

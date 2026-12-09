@@ -9,7 +9,7 @@ import (
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/naming"
 	"github.com/swayam5342/plugit/internal/protocol/rest/restutil"
-	"github.com/swayam5342/plugit/internal/utils"
+	"github.com/swayam5342/plugit/internal/schema"
 )
 
 func (b *builder) fromV2(doc *v2.Swagger) {
@@ -91,7 +91,7 @@ func (b *builder) v2Op(method, path string, item *v2.PathItem, op *v2.Operation,
 				formAnyRequired = true
 			}
 		default:
-			b.AddParam(t, c.Collector, p.Name, p.In, p.Required != nil && *p.Required, p.Description, utils.MustJSON(v2ParamSchema(c, p)))
+			b.AddParam(t, c.Collector, p.Name, p.In, p.Required != nil && *p.Required, p.Description, schema.MustJSON(v2ParamSchema(c, p)))
 		}
 	}
 	if len(form) > 0 && t.HTTP.Body == nil {
@@ -104,7 +104,7 @@ func (b *builder) v2Op(method, path string, item *v2.PathItem, op *v2.Operation,
 		if len(formRequired) > 0 {
 			obj["required"] = formRequired
 		}
-		t.HTTP.Body = restutil.FormBody(c.Collector, ct, utils.MustJSON(obj), nil, formAnyRequired)
+		t.HTTP.Body = restutil.FormBody(c.Collector, ct, schema.MustJSON(obj), nil, formAnyRequired)
 	}
 	t.Issues = c.Issues()
 	b.AddOp(t, op.OperationId)

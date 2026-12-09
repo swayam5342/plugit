@@ -17,6 +17,7 @@ import (
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/isolate"
+	"github.com/swayam5342/plugit/internal/mcpserver"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/secrets"
 	"github.com/swayam5342/plugit/internal/store"
@@ -395,5 +396,17 @@ func TestBuildCredential(t *testing.T) {
 	}
 	if len(hidden) != 1 || hidden[0] != "X-Api-Key" {
 		t.Errorf("hidden = %v", hidden)
+	}
+}
+
+// openCallLog converts config.LogArgs to mcpserver.LogArgs by string, so
+// the two must spell every value the same.
+func TestLogArgsMatchConfig(t *testing.T) {
+	for c, m := range map[config.LogArgs]mcpserver.LogArgs{
+		config.LogArgsNone: mcpserver.LogArgsNone, config.LogArgsRedacted: mcpserver.LogArgsRedacted, config.LogArgsFull: mcpserver.LogArgsFull,
+	} {
+		if string(c) != string(m) {
+			t.Errorf("config %q != mcpserver %q", c, m)
+		}
 	}
 }

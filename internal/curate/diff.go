@@ -8,30 +8,28 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/model"
 )
 
 // OpChange is one operation that differs between two manifests.
 type OpChange struct {
-	Key          model.OpKey
-	Old          *model.Tool
-	New          *model.Tool
-	What         []string
-	Listed       []string
-	AutoSelected []string
+	Key  model.OpKey
+	Old  *model.Tool
+	New  *model.Tool
+	What []string
 }
 
-// SyncDiff is what `plugit sync` shows before adopting a new spec (SPEC
-// §2.3 "Sync diff", T3).
-type SyncDiff struct {
+// ManifestDiff is what changed between two manifests (SPEC §2.3 "Sync
+// diff", T3). It knows nothing of toolsets: the app joins it with the
+// toolsets that serve each key.
+type ManifestDiff struct {
 	Added, Removed, Changed     []OpChange
 	ServersBefore, ServersAfter []string
 	ServersChanged              bool
-	BaseURLListed               bool
 	// FieldErrors are the toolset response_fields (GraphQL) that don't
 	// compile against the new source (SPEC P7: sync re-validates saved
-	// documents), sorted by toolset then key.
+	// documents), sorted by toolset then key. The parse child records them
+	// in the new manifest, so they need no toolset knowledge here.
 	FieldErrors []FieldError
 }
 
@@ -44,14 +42,14 @@ type FieldError struct {
 }
 
 // Empty reports whether nothing changed.
-func (d SyncDiff) Empty() bool {
+func (d ManifestDiff) Empty() bool {
 	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0 && !d.ServersChanged && len(d.FieldErrors) == 0
 }
 
-// DiffManifests compares the manifest plugit has with a newly parsed one.
-// Tools are matched by OpKey, their stable identity.
-func DiffManifests(old, updated *model.Manifest, cfg config.API) SyncDiff {
-	var d SyncDiff
+// Diff compares the manifest plugit has with a newly parsed one. Tools are
+// matched by OpKey, their stable identity.
+func Diff(old, updated *model.Manifest) ManifestDiff {
+	var d ManifestDiff
 	before := map[model.OpKey]*model.Tool{}
 	for i := range old.Tools {
 		before[old.Tools[i].Key] = &old.Tools[i]
@@ -60,39 +58,20 @@ func DiffManifests(old, updated *model.Manifest, cfg config.API) SyncDiff {
 	for i := range updated.Tools {
 		after[updated.Tools[i].Key] = &updated.Tools[i]
 	}
-	listed := func(k model.OpKey) []string {
-		var out []string
-		for _, name := range slices.Sorted(maps.Keys(cfg.Toolsets)) {
-			if _, ok := cfg.Toolsets[name].Tools[string(k)]; ok {
-				out = append(out, name)
-			}
-		}
-		return out
-	}
-	auto := func(t *model.Tool) []string {
-		var out []string
-		for _, name := range slices.Sorted(maps.Keys(cfg.Toolsets)) {
-			ts := cfg.Toolsets[name]
-			if len(ts.Tools) == 0 && (len(ts.IncludeTags) > 0 || len(ts.Methods) > 0) && matchesFilters(*t, ts) {
-				out = append(out, name)
-			}
-		}
-		return out
-	}
 	for k, n := range after {
 		o, ok := before[k]
 		switch {
 		case !ok:
-			d.Added = append(d.Added, OpChange{Key: k, New: n, Listed: listed(k), AutoSelected: auto(n)})
+			d.Added = append(d.Added, OpChange{Key: k, New: n})
 		default:
 			if what := differences(o, n); len(what) > 0 {
-				d.Changed = append(d.Changed, OpChange{Key: k, Old: o, New: n, What: what, Listed: listed(k)})
+				d.Changed = append(d.Changed, OpChange{Key: k, Old: o, New: n, What: what})
 			}
 		}
 	}
 	for k, o := range before {
 		if _, ok := after[k]; !ok {
-			d.Removed = append(d.Removed, OpChange{Key: k, Old: o, Listed: listed(k)})
+			d.Removed = append(d.Removed, OpChange{Key: k, Old: o})
 		}
 	}
 	byKey := func(a, b OpChange) int { return cmp.Compare(a.Key, b.Key) }
@@ -109,7 +88,6 @@ func DiffManifests(old, updated *model.Manifest, cfg config.API) SyncDiff {
 		return out
 	}
 	d.ServersChanged = !slices.Equal(norm(old.Endpoints), norm(updated.Endpoints))
-	d.BaseURLListed = slices.Contains(norm(updated.Endpoints), strings.TrimRight(cfg.Endpoint, "/"))
 	if updated.GraphQL != nil {
 		for _, ts := range slices.Sorted(maps.Keys(updated.GraphQL.OverrideErrors)) {
 			byKey := updated.GraphQL.OverrideErrors[ts]
@@ -163,23 +141,4 @@ func httpBody(t *model.Tool) *model.Body {
 		return nil
 	}
 	return t.HTTP.Body
-}
-
-// AddToToolset lists keys in a toolset (creating it if needed). Keys
-// already listed keep their overrides untouched: sync only ever adds.
-func AddToToolset(cfg *config.API, toolset string, keys []model.OpKey) {
-	if cfg.Toolsets == nil {
-		cfg.Toolsets = map[string]config.Toolset{}
-	}
-	ts := cfg.Toolsets[toolset]
-	ts.Tools = maps.Clone(ts.Tools)
-	if ts.Tools == nil {
-		ts.Tools = map[string]config.ToolOverride{}
-	}
-	for _, k := range keys {
-		if _, ok := ts.Tools[string(k)]; !ok {
-			ts.Tools[string(k)] = config.ToolOverride{}
-		}
-	}
-	cfg.Toolsets[toolset] = ts
 }

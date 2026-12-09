@@ -183,8 +183,8 @@ func openCallLog(ctx context.Context, p config.Paths, a *active, logger *slog.Lo
 	}
 	rec := store.NewRecorder(db, 256, func(err error) { logger.Warn("recording a call failed", "err", err) })
 	return &mcpserver.CallLog{
-		Record: rec.Record, API: a.cfg.Name, Toolset: a.toolset,
-		Args: a.cfg.Log.Args, Preview: a.cfg.Log.ResponsePreview,
+		Recorder: rec, API: a.cfg.Name, Toolset: a.toolset,
+		Args: mcpserver.LogArgs(a.cfg.Log.Args), Preview: a.cfg.Log.ResponsePreview,
 	}, func() {
 		rec.Close()
 		if n := rec.Dropped(); n > 0 {

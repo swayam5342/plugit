@@ -18,7 +18,6 @@ import (
 	"github.com/swayam5342/plugit/internal/naming"
 	"github.com/swayam5342/plugit/internal/protocol"
 	"github.com/swayam5342/plugit/internal/schema"
-	"github.com/swayam5342/plugit/internal/utils"
 )
 
 // Sentinel errors callers can match with errors.Is.
@@ -133,7 +132,7 @@ func (g GraphQL) Encode(ctx context.Context, c protocol.Call) (*http.Request, er
 			if schema.IsForbiddenHeader(f.Name) {
 				return nil, fmt.Errorf("%w: fixed header %q can't be set", ErrBuild, f.Name)
 			}
-			if utils.HasControl(f.Value) {
+			if naming.HasControl(f.Value) {
 				return nil, fmt.Errorf("%w: fixed header %q has an invalid value", ErrBuild, f.Name)
 			}
 			header.Set(f.Name, f.Value)

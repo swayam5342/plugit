@@ -1,6 +1,6 @@
 // Package lint checks an API's toolsets for quality and safety problems
 // (SPEC 4, rules L001-L020). It is pure: it looks only at the parsed
-// manifest and the config it is given.
+// manifest and the neutral Input it is given.
 package lint
 
 import (
@@ -14,7 +14,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/curate"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/naming"
@@ -68,11 +67,22 @@ type Finding struct {
 	Message  string      `json:"message"`
 }
 
-// Input is what lint looks at.
+// Input is what lint looks at: the API's settings each rule reads, never the
+// config itself (the app maps its config to an Input).
 type Input struct {
-	API    config.API
-	Tools  []model.Tool
-	Hidden []string
+	Tools []model.Tool
+	// Selection is each toolset's selection, by toolset name: Run lints every
+	// toolset in it, and a tool's LintIgnore hides rules for that tool.
+	Selection map[string]curate.Selection
+	Prefix    string      // the API's tool-name prefix: selection naming and L015
+	Mode      policy.Mode // the API's policy mode: L009, L010, L018
+	// HasCredential says credentials are sent: auth is set, or a fixed value
+	// is an env: or keyring: reference (L011).
+	HasCredential bool
+	Endpoint      string   // L011
+	AllowInsecure bool     // network.allow_insecure: L011 is a warning, not an error
+	Ignore        []string // lint.ignore: rules whose warnings and infos are hidden everywhere
+	Hidden        []string
 	// Unsupported is the manifest's list of operations that became no tool
 	// (L013 for a subscription or a root field whose generated document
 	// failed validation). It is uncapped, unlike the manifest's warnings.
@@ -109,17 +119,18 @@ func Run(in Input) []Finding {
 	return fs
 }
 
-// RunCounting is Run, and also says how many findings the config ignores.
+// RunCounting is Run, and also says how many findings Ignore and the
+// tools' LintIgnore hide.
 func RunCounting(in Input) (fs []Finding, ignored int) {
-	fs = apiFindings(in.API)
+	fs = apiFindings(in)
 	for _, f := range unsupportedFindings(in.Unsupported) {
-		if ignoredByAPI(in.API, f) {
+		if ignoredByAPI(in, f) {
 			ignored++
 			continue
 		}
 		fs = append(fs, f)
 	}
-	for _, name := range slices.Sorted(maps.Keys(in.API.Toolsets)) {
+	for _, name := range slices.Sorted(maps.Keys(in.Selection)) {
 		kept, n := toolset(in, name)
 		fs, ignored = append(fs, kept...), ignored+n
 	}
@@ -133,18 +144,18 @@ func Toolset(in Input, name string) []Finding {
 	return fs
 }
 
-// ignored reports whether the config accepts f: lint.ignore hides a rule's
-// warnings and infos everywhere, a tool's lint_ignore hides the rule for
+// ignored reports whether the input accepts f: Ignore hides a rule's
+// warnings and infos everywhere, a tool's LintIgnore hides the rule for
 // that tool, errors included.
-func ignored(a config.API, ts config.Toolset, f Finding) bool {
-	if ignoredByAPI(a, f) {
+func ignored(in Input, sel curate.Selection, f Finding) bool {
+	if ignoredByAPI(in, f) {
 		return true
 	}
-	return f.Tool != "" && slices.Contains(ts.Tools[string(f.Tool)].LintIgnore, f.Rule)
+	return f.Tool != "" && slices.Contains(sel.Tools[f.Tool].LintIgnore, f.Rule)
 }
 
-func ignoredByAPI(a config.API, f Finding) bool {
-	return f.Severity < Error && slices.Contains(a.Lint.Ignore, f.Rule)
+func ignoredByAPI(in Input, f Finding) bool {
+	return f.Severity < Error && slices.Contains(in.Ignore, f.Rule)
 }
 
 // unsupportedFindings are the API-wide findings for the manifest's
@@ -199,9 +210,9 @@ func operation(t model.Tool) string {
 }
 
 func toolset(in Input, name string) (kept []Finding, n int) {
-	ts := in.API.Toolsets[name]
-	sel := curate.Select(in.Tools, ts, in.API.Prefix)
-	mode := in.API.PolicyMode()
+	ts := in.Selection[name]
+	sel := curate.Select(in.Tools, ts, in.Prefix)
+	mode := in.Mode
 	l := &linter{toolset: name}
 
 	seen := map[string]model.Tool{}
@@ -230,7 +241,7 @@ func toolset(in Input, name string) (kept []Finding, n int) {
 		if missingDescription(t) {
 			l.add("L001", Warn, "no description in the spec; add one with `plugit edit`")
 		}
-		if o := ts.Tools[string(t.Key)]; utf8.RuneCountInString(o.Description) > maxDescription {
+		if o := ts.Tools[t.Key]; utf8.RuneCountInString(o.Description) > maxDescription {
 			l.add("L002", Warn, "description override is %d characters; it is cut to %d", utf8.RuneCountInString(o.Description), maxDescription)
 		}
 
@@ -266,7 +277,7 @@ func toolset(in Input, name string) (kept []Finding, n int) {
 		if st.Override == policy.OverrideAllow && t.Safety == model.Destructive && mode != policy.Full {
 			l.add("L009", Error, "destructive tool set to allow has no effect under policy mode %s (it stays %s); remove the override or use mode full", mode, policy.Check(t.Safety, mode, policy.None).Decision)
 		}
-		if w := writeLike(writeName(t, in.API.Prefix)); w != "" && t.Safety == model.ReadOnly && st.Override == policy.None {
+		if w := writeLike(writeName(t, in.Prefix)); w != "" && t.Safety == model.ReadOnly && st.Override == policy.None {
 			l.add("L015", Warn, "%s is treated as read-only but looks like it changes something (%q); if it does, set its policy to confirm or deny", operation(t), w)
 		}
 		if mode == policy.Full && t.Safety == model.Destructive && st.Override != policy.OverrideConfirm && st.Override != policy.OverrideDeny {
@@ -293,7 +304,7 @@ func toolset(in Input, name string) (kept []Finding, n int) {
 		l.add("L018", Warn, "%d destructive tool(s) run without confirmation under policy mode full (%s%s); set their policy to confirm", n, strings.Join(shown, ", "), more)
 	}
 	for _, f := range l.out {
-		if ignored(in.API, ts, f) {
+		if ignored(in, ts, f) {
 			n++
 			continue
 		}
@@ -303,12 +314,12 @@ func toolset(in Input, name string) (kept []Finding, n int) {
 }
 
 // apiFindings are the API-wide rules.
-func apiFindings(a config.API) []Finding {
+func apiFindings(in Input) []Finding {
 	var out []Finding
-	if u, err := url.Parse(a.Endpoint); err == nil && u.Scheme == "http" && !loopback(u.Hostname()) && sendsSecrets(a) {
+	if u, err := url.Parse(in.Endpoint); err == nil && u.Scheme == "http" && !loopback(u.Hostname()) && in.HasCredential {
 		f := Finding{Rule: "L011", Severity: Error,
 			Message: fmt.Sprintf("endpoint %s is plain http to a remote host, and credentials are sent: use https", u.Redacted())}
-		if a.Network.AllowInsecure {
+		if in.AllowInsecure {
 			f.Severity = Warn
 			f.Message = fmt.Sprintf("endpoint %s is plain http to a remote host, and credentials are sent unencrypted (network.allow_insecure is on): use https if the API offers it", u.Redacted())
 		}
@@ -323,18 +334,6 @@ func loopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-func sendsSecrets(a config.API) bool {
-	if a.Auth.Type != "" && a.Auth.Type != config.AuthNone {
-		return true
-	}
-	for _, f := range a.Fixed {
-		if strings.HasPrefix(f.Value, "env:") || strings.HasPrefix(f.Value, "keyring:") {
-			return true
-		}
-	}
-	return false
 }
 
 func sortFindings(fs []Finding) {

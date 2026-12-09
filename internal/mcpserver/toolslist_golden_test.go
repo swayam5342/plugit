@@ -156,10 +156,10 @@ func pinnedSpec(t *testing.T, file string) []byte {
 }
 
 // selectAll is a toolset that lists every tool's key.
-func selectAll(m *model.Manifest) config.Toolset {
-	ts := config.Toolset{Tools: make(map[string]config.ToolOverride, len(m.Tools))}
+func selectAll(m *model.Manifest) curate.Selection {
+	ts := curate.Selection{Tools: make(map[model.OpKey]curate.Override, len(m.Tools))}
 	for _, tl := range m.Tools {
-		ts.Tools[string(tl.Key)] = config.ToolOverride{}
+		ts.Tools[tl.Key] = curate.Override{}
 	}
 	return ts
 }
@@ -168,7 +168,7 @@ func selectAll(m *model.Manifest) config.Toolset {
 // tools through an in-process client (following every page) and returns
 // the JSON of only the merged tools array, in server order.
 // Proto, Endpoint and Redactor are set explicitly, as serve does.
-func toolsListPayload(t *testing.T, m *model.Manifest, sel config.Toolset) []byte {
+func toolsListPayload(t *testing.T, m *model.Manifest, sel curate.Selection) []byte {
 	t.Helper()
 	proto, endpoint := servingProto(t, m)
 	res, err := curate.Apply(m.Tools, sel, "")

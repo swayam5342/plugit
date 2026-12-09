@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/swayam5342/plugit/internal/curate"
+	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
 )
 
@@ -166,6 +168,18 @@ type Toolset struct {
 	IncludeTags []string                `yaml:"include_tags,omitempty"`
 	Safety      []string                `yaml:"safety,omitempty"`
 	Methods     []string                `yaml:"methods,omitempty"`
+}
+
+// Selection is the toolset as curate's neutral Selection.
+func (t Toolset) Selection() curate.Selection {
+	sel := curate.Selection{IncludeTags: t.IncludeTags, Methods: t.Methods, Safety: t.Safety}
+	if len(t.Tools) > 0 {
+		sel.Tools = make(map[model.OpKey]curate.Override, len(t.Tools))
+		for k, o := range t.Tools {
+			sel.Tools[model.OpKey(k)] = curate.Override(o) // stops compiling if the two field lists drift
+		}
+	}
+	return sel
 }
 
 // ToolOverride customizes one tool. Empty fields keep the generated value.

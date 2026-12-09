@@ -26,9 +26,9 @@ import (
 	"strings"
 
 	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/internal/naming"
 	"github.com/swayam5342/plugit/internal/protocol/rest/restutil"
 	"github.com/swayam5342/plugit/internal/schema"
-	"github.com/swayam5342/plugit/internal/utils"
 )
 
 // Sentinel errors callers can match with errors.Is.
@@ -258,7 +258,7 @@ func pathSegment(name string, v any) (string, error) {
 		decoded = s
 	}
 	for _, c := range []string{s, decoded} {
-		if c == "" || c == "." || c == ".." || strings.ContainsAny(c, `/\`) || utils.HasControl(c) {
+		if c == "" || c == "." || c == ".." || strings.ContainsAny(c, `/\`) || naming.HasControl(c) {
 			return "", fmt.Errorf("%w: path parameter %q must not be empty, '.', '..', contain '/', '\\' or control characters (also when percent-decoded)", ErrBadArgument, name)
 		}
 	}
@@ -323,7 +323,7 @@ func headerValue(v any) (string, error) {
 			return "", errors.New("header values must be strings, numbers or booleans")
 		}
 	}
-	if utils.HasControl(s) {
+	if naming.HasControl(s) {
 		return "", errors.New("header values must not contain CR, LF or other control characters")
 	}
 	return s, nil

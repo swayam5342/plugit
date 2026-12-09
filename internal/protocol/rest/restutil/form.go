@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/utils"
+	"github.com/swayam5342/plugit/internal/schema"
 )
 
 // Form body media types.
@@ -20,13 +20,13 @@ const (
 // dropped with an issue, since their content can't come from a model; if
 // one is required, the body isn't modelled at all.
 func FormBody(c *Collector, ct string, raw json.RawMessage, enc map[string]model.Encoding, required bool) *model.Body {
-	var schema map[string]any
-	if json.Unmarshal(raw, &schema) != nil || (schema["type"] != nil && schema["type"] != "object") {
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil || (obj["type"] != nil && obj["type"] != "object") {
 		c.Issue(model.IssueUnsupported, "%s body schema is not an object, so it can't be sent as fields", ct)
 		return nil
 	}
-	props, _ := schema["properties"].(map[string]any)
-	req, _ := schema["required"].([]any)
+	props, _ := obj["properties"].(map[string]any)
+	req, _ := obj["required"].([]any)
 	for _, name := range slices.Sorted(maps.Keys(props)) {
 		if !isFileField(props[name]) {
 			continue
@@ -49,7 +49,7 @@ func FormBody(c *Collector, ct string, raw json.RawMessage, enc map[string]model
 	if len(enc) == 0 {
 		enc = nil
 	}
-	return &model.Body{ContentType: ct, Schema: utils.MustJSON(schema), Required: required, Encoding: enc}
+	return &model.Body{ContentType: ct, Schema: schema.MustJSON(obj), Required: required, Encoding: enc}
 }
 
 // isFileField reports a schema whose value is file content.

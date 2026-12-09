@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 
@@ -264,5 +265,23 @@ func TestPrepareIsDeterministic(t *testing.T) {
 		if got := names(Prepare(in, Options{})); !reflect.DeepEqual(got, first) {
 			t.Fatalf("non-deterministic: %v vs %v", got, first)
 		}
+	}
+}
+
+func TestMustJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   any
+		want string
+	}{
+		{"sorted map", map[string]any{"b": 1, "a": []any{"x", true}}, `{"a":["x",true],"b":1}`},
+		{"nil", nil, `null`},
+		{"unencodable falls back to {}", math.NaN(), `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(MustJSON(tc.in)); got != tc.want {
+				t.Errorf("MustJSON = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }

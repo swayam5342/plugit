@@ -1,5 +1,5 @@
-// Package curate turns a parsed manifest and a toolset from plugit.yaml into
-// the active toolset: which tools are served, under which names and
+// Package curate turns a parsed manifest and a Selection into the active
+// toolset: which tools are served, under which names and
 // descriptions, with which per-tool policy. It is pure: no I/O.
 package curate
 
@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/naming"
 	"github.com/swayam5342/plugit/internal/policy"
@@ -24,6 +23,19 @@ type Selected struct {
 	Override policy.Override
 }
 
+// Override customizes one tool. Empty fields keep the generated value.
+type Override struct {
+	Name, Description, Policy, RateLimit string
+	ResponseFields, LintIgnore           []string
+}
+
+// Selection says which tools a toolset serves: listed keys with their
+// overrides, and the include_tags, methods and safety filters.
+type Selection struct {
+	Tools                        map[model.OpKey]Override
+	IncludeTags, Methods, Safety []string
+}
+
 // Result is the active toolset.
 type Result struct {
 	Tools   []Selected
@@ -31,17 +43,17 @@ type Result struct {
 }
 
 // Apply selects tools from all (a manifest's tools, already named with
-// prefix) according to ts (SPEC §9 item 6):
+// prefix) according to sel (SPEC §9 item 6):
 //
-//   - a tool is selected when its key is listed in ts.Tools;
+//   - a tool is selected when its key is listed in sel.Tools;
 //   - include_tags and methods narrow the selection, or, when no keys are
 //     listed, select from the whole manifest;
 //   - a toolset with neither selects nothing.
 //
 // A name override gets the prefix too (§9 item 7). Override descriptions are
 // cleaned like spec text. Final names must be unique case-insensitively.
-func Apply(all []model.Tool, ts config.Toolset, prefix string) (Result, error) {
-	res := Select(all, ts, prefix)
+func Apply(all []model.Tool, sel Selection, prefix string) (Result, error) {
+	res := Select(all, sel, prefix)
 	if err := CheckNames(res.Tools); err != nil {
 		return Result{}, err
 	}
@@ -50,21 +62,21 @@ func Apply(all []model.Tool, ts config.Toolset, prefix string) (Result, error) {
 
 // Select is Apply without the final name check: clashing or overlong
 // names are returned as they are (lint reports them all).
-func Select(all []model.Tool, ts config.Toolset, prefix string) Result {
+func Select(all []model.Tool, sel Selection, prefix string) Result {
 	var res Result
-	listed := len(ts.Tools) > 0
-	if !listed && len(ts.IncludeTags) == 0 && len(ts.Methods) == 0 && len(ts.Safety) == 0 {
+	listed := len(sel.Tools) > 0
+	if !listed && len(sel.IncludeTags) == 0 && len(sel.Methods) == 0 && len(sel.Safety) == 0 {
 		return res
 	}
 
 	present := make(map[model.OpKey]bool, len(all))
 	for _, t := range all {
 		present[t.Key] = true
-		o, ok := ts.Tools[string(t.Key)]
+		o, ok := sel.Tools[t.Key]
 		if listed && !ok {
 			continue
 		}
-		if !matchesFilters(t, ts) {
+		if !matchesFilters(t, sel) {
 			continue
 		}
 		if o.Name != "" {
@@ -78,27 +90,27 @@ func Select(all []model.Tool, ts config.Toolset, prefix string) Result {
 		}
 		res.Tools = append(res.Tools, Selected{Tool: t, Override: policy.Override(o.Policy)})
 	}
-	for key := range ts.Tools {
-		if !present[model.OpKey(key)] {
-			res.Missing = append(res.Missing, model.OpKey(key))
+	for key := range sel.Tools {
+		if !present[key] {
+			res.Missing = append(res.Missing, key)
 		}
 	}
 	slices.Sort(res.Missing)
 	return res
 }
 
-func matchesFilters(t model.Tool, ts config.Toolset) bool {
-	if len(ts.Safety) > 0 && !slices.ContainsFunc(ts.Safety, func(s string) bool {
+func matchesFilters(t model.Tool, sel Selection) bool {
+	if len(sel.Safety) > 0 && !slices.ContainsFunc(sel.Safety, func(s string) bool {
 		sf, ok := model.ParseSafety(s)
 		return ok && sf == t.Safety
 	}) {
 		return false
 	}
-	if len(ts.Methods) > 0 && !slices.ContainsFunc(ts.Methods, func(m string) bool { return strings.EqualFold(m, t.Key.Method()) }) {
+	if len(sel.Methods) > 0 && !slices.ContainsFunc(sel.Methods, func(m string) bool { return strings.EqualFold(m, t.Key.Method()) }) {
 		return false
 	}
-	if len(ts.IncludeTags) > 0 && !slices.ContainsFunc(t.Tags, func(tag string) bool {
-		return slices.ContainsFunc(ts.IncludeTags, func(want string) bool { return strings.EqualFold(tag, want) })
+	if len(sel.IncludeTags) > 0 && !slices.ContainsFunc(t.Tags, func(tag string) bool {
+		return slices.ContainsFunc(sel.IncludeTags, func(want string) bool { return strings.EqualFold(tag, want) })
 	}) {
 		return false
 	}

@@ -83,7 +83,7 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 		cfg.Policy.Mode = string(res.mode)
 		modeNote = ", policy mode " + string(res.mode)
 	}
-	active, err := curate.Apply(tools, ts, cfg.Prefix)
+	active, err := curate.Apply(tools, ts.Selection(), cfg.Prefix)
 	if err != nil {
 		return err
 	}

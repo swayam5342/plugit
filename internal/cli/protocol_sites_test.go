@@ -15,63 +15,51 @@ import (
 
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/lint"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
-// protocolSites is every function outside internal/model and
-// internal/protocol that branches on a protocol or on a tool's op shape
-// (model.Tool.HTTP/GraphQL/GRPC), keyed "dir/file.go:Func" under internal/.
-// internal/model's TestNoUnregisteredProtocolBranch finds those functions by
-// type-checking the tree and fails on one missing here (or listed here but
-// gone). TestProtocolSites runs each Check once for every protocol in the P3
-// table, so a new protocol is decided at every site: served, refused with
-// model.ErrProtocolUnsupported, or neutral for a stated reason. It never
-// silently takes another protocol's path.
+// protocolSites is every function in an app package (cli, config, tui) that
+// branches on a protocol or on a tool's op shape
+// (model.Tool.HTTP/GraphQL/GRPC), keyed "dir/file.go:Func" from the module
+// root; a library package keeps its own sites in its own
+// protocol_sites_test.go. internal/archtest's TestNoUnregisteredProtocolBranch
+// finds those functions by type-checking the tree and fails on one missing
+// from every registry (or listed but gone). TestProtocolSites runs each Check
+// once for every protocol in the P3 table, so a new protocol is decided at
+// every site: served, refused with model.ErrProtocolUnsupported, or neutral
+// for a stated reason. It never silently takes another protocol's path.
 var protocolSites = map[string]struct {
 	Neutral string                               // why a boolean branch is safe
 	Check   func(t *testing.T, p model.Protocol) // nil only when Neutral != ""
 }{
-	"cli/protocol.go:resolveProto":                 {Check: checkResolveProto},
-	"cli/protocol.go:describeFor":                  {Check: checkDescribeFor},
-	"cli/run.go:runServe":                          {Check: checkRunServe},
-	"cli/run_settings.go:selectTools":              {Check: checkSelectTools},
-	"cli/serve_active.go:loadActive":               {Check: checkLoadActive},
-	"cli/add.go:addAPI":                            {Neutral: "stores the parsed manifest's protocol in the new config, mapping a pre-field manifest's empty protocol to REST; any other protocol is stored as is"},
-	"cli/add.go:compileResponseFields":             {Neutral: "only a GraphQL manifest has a GraphQL schema with response_fields compiled at ingest; any other manifest has nothing to check and is returned as parsed"},
-	"cli/serve_active.go:checkProtocol":            {Neutral: "compares the config's protocol with the manifest's for equality (empty means REST on both sides); protocol-agnostic"},
-	"cli/serve_active.go:overrideDocs":             {Neutral: "only a GraphQL manifest has override documents; any other has none to swap in (loadActive refuses an unbuilt protocol before using them)"},
-	"cli/sync.go:syncAPI":                          {Neutral: "the protocol-change guard and the pre-M8 protocol fill compare and copy protocols for equality (empty means REST); protocol-agnostic"},
-	"config/api_io.go:API.applyDefaults":           {Neutral: "an empty protocol is a pre-field config, which is REST; any other value is kept and judged by Validate"},
-	"config/api_validate.go:API.Validate":          {Check: checkValidate},
-	"config/api_validate.go:API.validateSections":  {Check: checkValidateSections},
-	"config/api_validate.go:API.validateToolset":   {Check: checkValidateToolset},
-	"config/api_validate.go:checkAuthType":         {Check: checkAuthType},
-	"config/manifest.go:API.GraphQLResponseFields": {Neutral: "GraphQL compiles response_fields into its documents at ingest; REST applies them at serve time with jsonpick; no other protocol has an ingest in this build (M11 decides gRPC's)"},
-	"config/manifest.go:API.ParseRequest":          {Neutral: "only GraphQL's parse takes selection settings and response_fields; REST's needs neither, and no format in this build parses another protocol (M11 decides gRPC's)"},
-	"curate/sync.go:DiffManifests":                 {Neutral: "field errors come only from a GraphQL manifest's compiled response_fields; other manifests have none"},
-	"curate/sync.go:differences":                   {Neutral: "diffs the REST request body and the GraphQL document, the op-shape parts that exist in this build; no format produces gRPC tools, so sync never diffs one (M11 must add the GRPCOp comparison with its ingest)"},
-	"curate/sync.go:httpBody":                      {Neutral: "only REST tools have a request body; the others report none"},
-	"curate/curate.go:matchesFilters":              {Neutral: "a toolset's methods: filter matches a REST key's method; config.API.validateToolset refuses methods: for every protocol without MethodsFilterAllowed, so no other protocol reaches it with one set"},
-	"naming/naming.go:AssignInOrder":               {Neutral: "falls back to method_path only when a candidate has no OperationID; GraphQL passes the root field as OperationID, and no format produces gRPC tools in this build (M11 must pass one)"},
-	"tui/picker.go:describe":                       {Neutral: "the REST fallback when no Describe is wired; the cli wires protoDescribe (describeFor, checked per protocol) into every Picker"},
-	"tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both and the stable sort keeps their manifest order"},
-	"tui/sync.go:SyncScreen.body":                  {Neutral: "display only: Added rows show the badge and target from the injected Describe (the cli wires protoDescribe, checked per protocol); the OpKey method/path is only the fallback for an entry with no New tool, which DiffManifests never produces"},
-	"formats/formats.go:NamesFor":                  {Neutral: "table-driven over formats.Ordered(): a protocol with no format gets no names"},
-	"lint/lint.go:missingDescription":              {Check: checkLintMissingDescription},
-	"lint/lint.go:writeName":                       {Check: checkLintWriteName},
-	"lint/lint.go:operation":                       {Check: checkLintOperation},
-	"schema/schema.go:Prepare":                     {Neutral: "only REST tools have a request body to copy and flatten into parameters"},
-	"tui/detail.go:Picker.detailBody":              {Neutral: "shows a REST tool's request body content type; other protocols have no body line"},
+	"internal/cli/protocol.go:resolveProto":                 {Check: checkResolveProto},
+	"internal/cli/protocol.go:describeFor":                  {Check: checkDescribeFor},
+	"internal/cli/run.go:runServe":                          {Check: checkRunServe},
+	"internal/cli/run_settings.go:selectTools":              {Check: checkSelectTools},
+	"internal/cli/serve_active.go:loadActive":               {Check: checkLoadActive},
+	"internal/cli/add.go:addAPI":                            {Neutral: "stores the parsed manifest's protocol in the new config, mapping a pre-field manifest's empty protocol to REST; any other protocol is stored as is"},
+	"internal/cli/add.go:compileResponseFields":             {Neutral: "only a GraphQL manifest has a GraphQL schema with response_fields compiled at ingest; any other manifest has nothing to check and is returned as parsed"},
+	"internal/cli/serve_active.go:checkProtocol":            {Neutral: "compares the config's protocol with the manifest's for equality (empty means REST on both sides); protocol-agnostic"},
+	"internal/cli/serve_active.go:overrideDocs":             {Neutral: "only a GraphQL manifest has override documents; any other has none to swap in (loadActive refuses an unbuilt protocol before using them)"},
+	"internal/cli/sync.go:syncAPI":                          {Neutral: "the protocol-change guard and the pre-M8 protocol fill compare and copy protocols for equality (empty means REST); protocol-agnostic"},
+	"internal/config/api_io.go:API.applyDefaults":           {Neutral: "an empty protocol is a pre-field config, which is REST; any other value is kept and judged by Validate"},
+	"internal/config/api_validate.go:API.Validate":          {Check: checkValidate},
+	"internal/config/api_validate.go:API.validateSections":  {Check: checkValidateSections},
+	"internal/config/api_validate.go:API.validateToolset":   {Check: checkValidateToolset},
+	"internal/config/api_validate.go:checkAuthType":         {Check: checkAuthType},
+	"internal/config/manifest.go:API.GraphQLResponseFields": {Neutral: "GraphQL compiles response_fields into its documents at ingest; REST applies them at serve time with jsonpick; no other protocol has an ingest in this build (M11 decides gRPC's)"},
+	"internal/config/manifest.go:API.ParseRequest":          {Neutral: "only GraphQL's parse takes selection settings and response_fields; REST's needs neither, and no format in this build parses another protocol (M11 decides gRPC's)"},
+	"internal/tui/picker.go:describe":                       {Neutral: "the REST fallback when no Describe is wired; the cli wires protoDescribe (describeFor, checked per protocol) into every Picker"},
+	"internal/tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both and the stable sort keeps their manifest order"},
+	"internal/tui/sync.go:SyncScreen.body":                  {Neutral: "display only: Added rows show the badge and target from the injected Describe (the cli wires protoDescribe, checked per protocol); the OpKey method/path is only the fallback for an entry with no New tool, which curate.Diff never produces"},
+	"internal/tui/detail.go:Picker.detailBody":              {Neutral: "shows a REST tool's request body content type; other protocols have no body line"},
 }
 
 // protoFixtures is one tool per protocol in the P3 table, and whether this
 // build serves that protocol. TestProtocolSites fails until a new protocol
 // gets a row here, which forces the built-or-refused decision at every Check.
-// Each tool is read-only with a write-like name and only the builder's
-// fallback description, so lint flags it (L001, L015) under every protocol.
 var protoFixtures = map[model.Protocol]struct {
 	built bool
 	tool  model.Tool
@@ -306,50 +294,6 @@ func checkAuthType(t *testing.T, p model.Protocol) {
 	}
 	if _, err := config.ParseAPI(siteYAML(p, "future-auth", "", key)); err == nil || !strings.Contains(err.Error(), "needs a newer plugit") {
 		t.Errorf("an unknown auth.type with protocol %s should need a newer plugit, got %v", p, err)
-	}
-}
-
-// lintFixture lints p's fixture tool as the only tool of a default toolset.
-func lintFixture(t *testing.T, p model.Protocol) map[string]lint.Finding {
-	t.Helper()
-	tool := protoFixtures[p].tool
-	cfg, err := config.ParseAPI(siteYAML(p, "none", "", tool.Key))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]lint.Finding{}
-	for _, f := range lint.Run(lint.Input{API: *cfg, Tools: []model.Tool{tool}}) {
-		if f.Tool == tool.Key {
-			out[f.Rule] = f
-		}
-	}
-	return out
-}
-
-// L001: the fallback description is "METHOD /path" for REST, the OpKey for
-// every other protocol.
-func checkLintMissingDescription(t *testing.T, p model.Protocol) {
-	if _, ok := lintFixture(t, p)["L001"]; !ok {
-		t.Errorf("%s tool %q has only the fallback description but no L001", p, protoFixtures[p].tool.Key)
-	}
-}
-
-// L015: a write-like name on a read-only tool, for every protocol (GraphQL
-// checks the root field, the others the tool name).
-func checkLintWriteName(t *testing.T, p model.Protocol) {
-	if _, ok := lintFixture(t, p)["L015"]; !ok {
-		t.Errorf("%s tool %q is read-only with a write-like name but no L015", p, protoFixtures[p].tool.Key)
-	}
-}
-
-// operation names the HTTP method for REST, the whole OpKey otherwise.
-func checkLintOperation(t *testing.T, p model.Protocol) {
-	want := string(protoFixtures[p].tool.Key)
-	if p == model.REST {
-		want = protoFixtures[p].tool.HTTP.Method
-	}
-	if f := lintFixture(t, p)["L015"]; !strings.HasPrefix(f.Message, want+" is treated") {
-		t.Errorf("%s L015 message %q should name the operation as %q", p, f.Message, want)
 	}
 }
 

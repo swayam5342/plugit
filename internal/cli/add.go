@@ -246,7 +246,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	}
 	cfg.Network.MaxResponseBytes = config.DefaultMaxResponseBytes
 	cfg.Log.Args = config.LogArgsRedacted
-	active, err := curate.Apply(prepared, ts, s.prefix)
+	active, err := curate.Apply(prepared, ts.Selection(), s.prefix)
 	if err != nil {
 		return err
 	}
@@ -387,11 +387,11 @@ func compileResponseFields(ctx context.Context, parse parseFunc, cfg *config.API
 // pickerLint lints a picker selection as toolset ts of api. tools are the
 // manifest's tools as parsed (lint prepares them itself).
 func pickerLint(api config.API, ts string, tools []model.Tool) func(config.Toolset) []lint.Finding {
-	hidden := hiddenParams(api.Auth, api.Fixed)
+	base := InputFrom(api, tools, hiddenParams(api.Auth, api.Fixed), nil)
 	return func(sel config.Toolset) []lint.Finding {
-		a := api
-		a.Toolsets = map[string]config.Toolset{ts: sel}
-		return lint.Toolset(lint.Input{API: a, Tools: tools, Hidden: hidden}, ts)
+		in := base
+		in.Selection = map[string]curate.Selection{ts: sel.Selection()}
+		return lint.Toolset(in, ts)
 	}
 }
 

@@ -4,13 +4,46 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/swayam5342/plugit/internal/curate"
+	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
+
+// Every toolset field reaches curate's neutral Selection.
+func TestSelectionFromToolset(t *testing.T) {
+	ts := Toolset{
+		Tools: map[string]ToolOverride{
+			"GET /pets": {Name: "list", Description: "List pets.", Policy: "confirm", RateLimit: "5/min",
+				ResponseFields: []string{"id"}, LintIgnore: []string{"L001"}},
+			"DELETE /pets/{id}": {},
+		},
+		IncludeTags: []string{"pets"},
+		Safety:      []string{"read-only"},
+		Methods:     []string{"GET"},
+	}
+	want := curate.Selection{
+		Tools: map[model.OpKey]curate.Override{
+			"GET /pets": {Name: "list", Description: "List pets.", Policy: "confirm", RateLimit: "5/min",
+				ResponseFields: []string{"id"}, LintIgnore: []string{"L001"}},
+			"DELETE /pets/{id}": {},
+		},
+		IncludeTags: []string{"pets"},
+		Safety:      []string{"read-only"},
+		Methods:     []string{"GET"},
+	}
+	if got := ts.Selection(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Selection() = %+v, want %+v", got, want)
+	}
+	if got := (Toolset{}).Selection(); !reflect.DeepEqual(got, curate.Selection{}) {
+		t.Errorf("empty toolset: Selection() = %+v, want the zero Selection", got)
+	}
+}
 
 const fullConfig = `version: 1
 name: github

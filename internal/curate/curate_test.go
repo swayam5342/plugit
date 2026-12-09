@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
 )
@@ -35,7 +34,7 @@ func names(r Result) []string {
 }
 
 func TestApplySelectsListedKeys(t *testing.T) {
-	r, err := Apply(manifestTools, config.Toolset{Tools: map[string]config.ToolOverride{
+	r, err := Apply(manifestTools, Selection{Tools: map[model.OpKey]Override{
 		"GET /pets":         {},
 		"DELETE /pets/{id}": {Policy: "deny"},
 		"GET /gone":         {},
@@ -55,7 +54,7 @@ func TestApplySelectsListedKeys(t *testing.T) {
 }
 
 func TestApplyOverrides(t *testing.T) {
-	r, err := Apply(manifestTools, config.Toolset{Tools: map[string]config.ToolOverride{
+	r, err := Apply(manifestTools, Selection{Tools: map[model.OpKey]Override{
 		"GET /pets": {Name: "list_pets", Description: "List pets.\u202e hidden <b>bold</b>"},
 	}}, "gh")
 	if err != nil {
@@ -72,7 +71,7 @@ func TestApplyOverrides(t *testing.T) {
 		t.Error("Apply modified its input")
 	}
 
-	r, err = Apply(manifestTools, config.Toolset{Tools: map[string]config.ToolOverride{
+	r, err = Apply(manifestTools, Selection{Tools: map[model.OpKey]Override{
 		"GET /pets": {Name: "list_pets"},
 	}}, "")
 	if err != nil || r.Tools[0].Tool.Name != "list_pets" {
@@ -81,21 +80,21 @@ func TestApplyOverrides(t *testing.T) {
 }
 
 func TestApplyFilters(t *testing.T) {
-	r, err := Apply(manifestTools, config.Toolset{IncludeTags: []string{"PETS"}, Methods: []string{"get"}}, "")
+	r, err := Apply(manifestTools, Selection{IncludeTags: []string{"PETS"}, Methods: []string{"get"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := names(r); !slices.Equal(got, []string{"gh_listPets", "gh_getPet"}) {
 		t.Errorf("tools = %v", got)
 	}
-	r, _ = Apply(manifestTools, config.Toolset{
-		Tools:   map[string]config.ToolOverride{"GET /pets": {}, "POST /pets": {}, "GET /store/inventory": {}},
+	r, _ = Apply(manifestTools, Selection{
+		Tools:   map[model.OpKey]Override{"GET /pets": {}, "POST /pets": {}, "GET /store/inventory": {}},
 		Methods: []string{"GET"}, IncludeTags: []string{"pets"},
 	}, "")
 	if got := names(r); !slices.Equal(got, []string{"gh_listPets"}) {
 		t.Errorf("narrowed tools = %v", got)
 	}
-	r, _ = Apply(manifestTools, config.Toolset{}, "")
+	r, _ = Apply(manifestTools, Selection{}, "")
 	if len(r.Tools) != 0 {
 		t.Errorf("empty toolset selected %v", names(r))
 	}
@@ -103,17 +102,17 @@ func TestApplyFilters(t *testing.T) {
 
 func TestApplyRejectsNameProblems(t *testing.T) {
 	cases := map[string]struct {
-		ts     config.Toolset
+		ts     Selection
 		prefix string
 		want   string
 	}{
-		"rename onto another tool": {config.Toolset{Tools: map[string]config.ToolOverride{
+		"rename onto another tool": {Selection{Tools: map[model.OpKey]Override{
 			"GET /pets": {Name: "getPet"}, "GET /pets/{id}": {},
 		}}, "gh", "gh_getPet"},
-		"collision ignores case": {config.Toolset{Tools: map[string]config.ToolOverride{
+		"collision ignores case": {Selection{Tools: map[model.OpKey]Override{
 			"GET /pets": {Name: "x"}, "GET /pets/{id}": {Name: "X"},
 		}}, "", "x"},
-		"prefixed name too long": {config.Toolset{Tools: map[string]config.ToolOverride{
+		"prefixed name too long": {Selection{Tools: map[model.OpKey]Override{
 			"GET /pets": {Name: strings.Repeat("a", 62)},
 		}}, "gh", "64"},
 	}
@@ -130,7 +129,7 @@ func TestApplyRejectsNameProblems(t *testing.T) {
 // Select is Apply without the name check, so lint can report every clash
 // instead of stopping at the first.
 func TestSelectKeepsNameProblems(t *testing.T) {
-	ts := config.Toolset{Tools: map[string]config.ToolOverride{
+	ts := Selection{Tools: map[model.OpKey]Override{
 		"GET /pets": {Name: "getPet"}, "GET /pets/{id}": {}, "GET /store/inventory": {Name: strings.Repeat("a", 62)},
 	}}
 	res := Select(manifestTools, ts, "gh")
@@ -148,7 +147,7 @@ func TestApplySafetyFilter(t *testing.T) {
 		tool("POST", "/pets", "createPet"),
 		tool("DELETE", "/pets/{id}", "deletePet"),
 	}
-	names := func(ts config.Toolset) []string {
+	names := func(ts Selection) []string {
 		res, err := Apply(all, ts, "")
 		if err != nil {
 			t.Fatal(err)
@@ -160,13 +159,13 @@ func TestApplySafetyFilter(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if got := names(config.Toolset{Safety: []string{"read-only"}}); !slices.Equal(got, []string{"listPets"}) {
+	if got := names(Selection{Safety: []string{"read-only"}}); !slices.Equal(got, []string{"listPets"}) {
 		t.Errorf("read-only filter = %v", got)
 	}
-	if got := names(config.Toolset{Safety: []string{"write", "destructive"}}); !slices.Equal(got, []string{"createPet", "deletePet"}) {
+	if got := names(Selection{Safety: []string{"write", "destructive"}}); !slices.Equal(got, []string{"createPet", "deletePet"}) {
 		t.Errorf("write+destructive filter = %v", got)
 	}
-	if got := names(config.Toolset{Safety: []string{"read-only"}, Methods: []string{"POST"}}); len(got) != 0 {
+	if got := names(Selection{Safety: []string{"read-only"}, Methods: []string{"POST"}}); len(got) != 0 {
 		t.Errorf("safety AND methods should intersect to nothing: %v", got)
 	}
 }

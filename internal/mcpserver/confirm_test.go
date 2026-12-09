@@ -16,7 +16,6 @@ import (
 	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/protocol/graphql"
 	"github.com/swayam5342/plugit/internal/protocol/rest"
-	"github.com/swayam5342/plugit/internal/store"
 )
 
 var createPetBody = tool("POST /pets", "createPet",
@@ -174,7 +173,7 @@ func TestConfirmRefusals(t *testing.T) {
 			if !res.IsError || !strings.Contains(text(res), tc.want) {
 				t.Errorf("isError=%v text=%s", res.IsError, text(res))
 			}
-			if c := rec.last(t); c.Outcome != store.Denied {
+			if c := rec.last(t); c.Outcome != OutcomeDenied {
 				t.Errorf("recorded %+v", c)
 			}
 		})
@@ -202,16 +201,16 @@ func TestReadsDontAsk(t *testing.T) {
 
 // The answer is bound to the arguments it was given for, and expires.
 func TestConfirmStateBinding(t *testing.T) {
-	h := &handler{tool: Tool{Tool: createPetBody}, key: []byte("0123456789abcdef0123456789abcdef")}
+	h := &handler{cfg: &Config{Now: time.Now}, tool: Tool{Tool: createPetBody}, key: []byte("0123456789abcdef0123456789abcdef")}
 	args := map[string]any{"name": "rex"}
-	st := h.state(now(), args)
+	st := h.state(time.Now(), args)
 	if err := h.checkState(st, args); err != nil {
 		t.Fatalf("valid state refused: %v", err)
 	}
 	if err := h.checkState(st, map[string]any{"name": "everything"}); err == nil {
 		t.Error("state accepted for different arguments")
 	}
-	other := &handler{tool: Tool{Tool: listPets}, key: h.key}
+	other := &handler{cfg: h.cfg, tool: Tool{Tool: listPets}, key: h.key}
 	if err := other.checkState(st, args); err == nil {
 		t.Error("state accepted for a different tool")
 	}
@@ -220,7 +219,7 @@ func TestConfirmStateBinding(t *testing.T) {
 			t.Errorf("state %q accepted", bad)
 		}
 	}
-	old := h.state(now().Add(-ConfirmTimeout-time.Minute), args)
+	old := h.state(time.Now().Add(-ConfirmTimeout-time.Minute), args)
 	if err := h.checkState(old, args); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("stale state: %v", err)
 	}
@@ -239,9 +238,9 @@ func TestConfirmOlderProtocol(t *testing.T) {
 }
 
 func TestConfirmStateSingleUse(t *testing.T) {
-	h := &handler{tool: Tool{Tool: createPetBody}, key: []byte("0123456789abcdef0123456789abcdef")}
+	h := &handler{cfg: &Config{Now: time.Now}, tool: Tool{Tool: createPetBody}, key: []byte("0123456789abcdef0123456789abcdef")}
 	args := map[string]any{"name": "rex"}
-	at := now()
+	at := time.Now()
 	first, second := h.state(at, args), h.state(at, args)
 	if first == second {
 		t.Fatal("two confirmations for the same arguments share a state")
@@ -261,5 +260,26 @@ func TestConfirmStateSingleUse(t *testing.T) {
 	}
 	if err := h.checkState(third, args); err != nil {
 		t.Errorf("state spent by a failed check: %v", err)
+	}
+}
+
+// Config.Now is the confirmation clock: an answer that comes back after
+// ConfirmTimeout on that clock is refused and the call is not made.
+func TestConfigNowDrivesConfirmExpiry(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC).UnixNano())
+	e := &elicitor{answer: func() (*mcp.ElicitResult, error) {
+		clock.Add(int64(ConfirmTimeout + time.Minute))
+		return accept(true)()
+	}}
+	cfg := Config{Tools: served(createPetBody), Mode: policy.ConfirmWrites,
+		Now: func() time.Time { return time.Unix(0, clock.Load()) }}
+	r := setupClient(t, cfg, nil, e.opts())
+	res, err := r.call(t, "createPet", map[string]any{"name": "rex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(text(res), "expired") || r.hits.Load() != 0 || e.asked.Load() != 1 {
+		t.Errorf("isError=%v hits=%d asked=%d text=%s", res.IsError, r.hits.Load(), e.asked.Load(), text(res))
 	}
 }

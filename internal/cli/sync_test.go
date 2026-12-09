@@ -261,10 +261,10 @@ func TestSyncFailures(t *testing.T) {
 func TestSyncDiffFlagsAutoServedOperations(t *testing.T) {
 	added := model.Tool{Key: "POST /pets/{id}/photos", Name: "addPhoto", HTTP: &model.HTTPOp{Method: "POST", Path: "/pets/{id}/photos"}}
 	quiet := model.Tool{Key: "GET /owners", Name: "listOwners", HTTP: &model.HTTPOp{Method: "GET", Path: "/owners"}}
-	d := curate.SyncDiff{Added: []curate.OpChange{
-		{Key: added.Key, New: &added, AutoSelected: []string{"by-tag", "posts"}},
-		{Key: quiet.Key, New: &quiet},
-	}}
+	d := tui.SyncDiff{
+		ManifestDiff: curate.ManifestDiff{Added: []curate.OpChange{{Key: added.Key, New: &added}, {Key: quiet.Key, New: &quiet}}},
+		AutoSelected: map[model.OpKey][]string{added.Key: {"by-tag", "posts"}},
+	}
 	var out bytes.Buffer
 	if err := printSyncDiff(&out, "https://api.example.test", d, "", nil); err != nil {
 		t.Fatal(err)
@@ -280,11 +280,11 @@ func TestSyncDiffFlagsAutoServedOperations(t *testing.T) {
 
 func TestSyncDiffSanitizesKeys(t *testing.T) {
 	evil := model.Tool{Key: "GET /pets\x1b]0;owned\a", Name: "listPets", HTTP: &model.HTTPOp{Method: "GET", Path: "/pets"}}
-	d := curate.SyncDiff{
+	d := tui.SyncDiff{ManifestDiff: curate.ManifestDiff{
 		Added:   []curate.OpChange{{Key: evil.Key, New: &evil}},
 		Changed: []curate.OpChange{{Key: evil.Key, Old: &evil, New: &evil, What: []string{"description"}}},
 		Removed: []curate.OpChange{{Key: evil.Key, Old: &evil}},
-	}
+	}}
 	var out bytes.Buffer
 	if err := printSyncDiff(&out, "https://api.example.test", d, "", nil); err != nil {
 		t.Fatal(err)

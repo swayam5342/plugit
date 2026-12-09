@@ -12,7 +12,6 @@ import (
 	"fmt"
 
 	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/utils"
 )
 
 // ErrUnsupportedFormat means no Format matched the source or the forced
@@ -60,7 +59,7 @@ func Dispatch(formats []Format, data []byte, req Request) (*model.Manifest, erro
 // detected; the error says why and points at source.format and --format.
 // It returns nil for anything else.
 func jsonSyntaxError(data []byte) error {
-	data = bytes.TrimLeft(utils.TrimBOM(data), " \t\r\n")
+	data = bytes.TrimLeft(TrimBOM(data), " \t\r\n")
 	if len(data) == 0 || data[0] != '{' {
 		return nil
 	}
@@ -81,4 +80,11 @@ func parseWith(f Format, data []byte, opts Options) (*model.Manifest, error) {
 		m.Format = f.Name()
 	}
 	return m, nil
+}
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+// TrimBOM drops one leading UTF-8 byte order mark from data, if present.
+func TrimBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, utf8BOM)
 }

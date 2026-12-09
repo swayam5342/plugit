@@ -57,7 +57,7 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 	if err != nil {
 		return nil, err
 	}
-	sel, err := curate.Apply(m.Tools, ts, cfg.Prefix)
+	sel, err := curate.Apply(m.Tools, ts.Selection(), cfg.Prefix)
 	if err != nil {
 		return nil, fmt.Errorf("toolset %q: %w", tsName, err)
 	}

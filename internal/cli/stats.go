@@ -158,7 +158,7 @@ func apiBudget(p config.Paths, name string, info BuildInfo) string {
 	if err != nil {
 		return ""
 	}
-	res, err := curate.Apply(prepareAll(m.Tools, hiddenParams(cfg.Auth, cfg.Fixed)), cfg.Toolsets[defaultToolset], cfg.Prefix)
+	res, err := curate.Apply(prepareAll(m.Tools, hiddenParams(cfg.Auth, cfg.Fixed)), cfg.Toolsets[defaultToolset].Selection(), cfg.Prefix)
 	if err != nil {
 		return ""
 	}

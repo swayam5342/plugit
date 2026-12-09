@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/store"
 )
 
 func limiter(n int) *policy.Limiter {
@@ -32,7 +31,7 @@ func TestToolRateLimit(t *testing.T) {
 	if r.hits.Load() != 2 {
 		t.Errorf("upstream hits = %d, want 2", r.hits.Load())
 	}
-	if c := rec.last(t); c.Outcome != store.RateLimited {
+	if c := rec.last(t); c.Outcome != OutcomeRateLimited {
 		t.Errorf("recorded %+v", c)
 	}
 	if res, _ := r.call(t, "headPets", map[string]any{}); res.IsError {

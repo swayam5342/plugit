@@ -22,7 +22,6 @@ import (
 	"github.com/swayam5342/plugit/internal/schema"
 	"github.com/swayam5342/plugit/internal/secrets"
 	"github.com/swayam5342/plugit/internal/spec"
-	"github.com/swayam5342/plugit/internal/utils"
 )
 
 // introspectionQuery is graphql-js's standard introspection query with
@@ -211,7 +210,7 @@ func introspect(ctx context.Context, endpoint *url.URL, cred invoke.Credential, 
 		if it.In != "header" {
 			continue
 		}
-		if schema.IsForbiddenHeader(it.Name) || utils.HasControl(it.Value) {
+		if schema.IsForbiddenHeader(it.Name) || naming.HasControl(it.Value) {
 			return nil, fmt.Errorf("introspecting %s: fixed header %q can't be sent", where, it.Name)
 		}
 		req.Header.Set(it.Name, it.Value)

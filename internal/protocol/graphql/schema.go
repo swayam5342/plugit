@@ -10,7 +10,7 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/parser"
 
-	"github.com/swayam5342/plugit/internal/utils"
+	"github.com/swayam5342/plugit/internal/ingest"
 )
 
 // Format names (SPEC §3.5 P4).
@@ -45,7 +45,7 @@ func DetectSDL(data []byte) (ok bool) {
 // whitespace, commas and # comments is an SDL keyword or a """ description.
 // It does not allocate.
 func sdlKeywordFirst(data []byte) bool {
-	data = utils.TrimBOM(data)
+	data = ingest.TrimBOM(data)
 	for i := 0; i < len(data); {
 		switch data[i] {
 		case ' ', '\t', '\n', '\r', ',':
@@ -108,7 +108,7 @@ func DetectIntrospection(data []byte) bool {
 // 5.1 writes one) and leading whitespace. Detection and loading share it so a
 // file that is detected also loads.
 func trimJSONStart(data []byte) []byte {
-	return bytes.TrimLeft(utils.TrimBOM(data), " \t\r\n")
+	return bytes.TrimLeft(ingest.TrimBOM(data), " \t\r\n")
 }
 
 // introspectionRoot returns the raw "__schema" object of an introspection result.

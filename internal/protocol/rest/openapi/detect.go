@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"github.com/swayam5342/plugit/internal/utils"
+	"github.com/swayam5342/plugit/internal/ingest"
 )
 
 // rootKeys are the top-level keys that mark an OpenAPI 3.x or Swagger 2.0
@@ -37,7 +37,7 @@ var rootKeys = [...]string{"openapi", "swagger"}
 // It is linear in len(data), does not allocate on the YAML path and never
 // panics.
 func IsOpenAPI(data []byte) bool {
-	data = utils.TrimBOM(data)
+	data = ingest.TrimBOM(data)
 	if trimmed := bytes.TrimLeft(data, " \t\r\n"); len(trimmed) > 0 && trimmed[0] == '{' {
 		return jsonHasRootKey(trimmed)
 	}

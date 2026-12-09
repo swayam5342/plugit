@@ -11,7 +11,7 @@ import (
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/naming"
 	"github.com/swayam5342/plugit/internal/protocol/rest/restutil"
-	"github.com/swayam5342/plugit/internal/utils"
+	"github.com/swayam5342/plugit/internal/schema"
 )
 
 type pmWalk struct {
@@ -217,7 +217,7 @@ func (p *pmWalk) body(t *model.Tool, c *restutil.Collector, body *pmBody) {
 			}
 			return
 		}
-		t.HTTP.Body = &model.Body{ContentType: "application/json", Schema: utils.MustJSON(inferSchema(v, 1))}
+		t.HTTP.Body = &model.Body{ContentType: "application/json", Schema: schema.MustJSON(inferSchema(v, 1))}
 	case "urlencoded", "formdata":
 		props := map[string]any{}
 		for _, f := range slices.Concat(body.URLEncoded, body.FormData) {
@@ -237,7 +237,7 @@ func (p *pmWalk) body(t *model.Tool, c *restutil.Collector, body *pmBody) {
 		if body.Mode == "formdata" {
 			ct = restutil.CTMultipart
 		}
-		t.HTTP.Body = restutil.FormBody(c, ct, utils.MustJSON(map[string]any{"type": "object", "properties": props}), nil, false)
+		t.HTTP.Body = restutil.FormBody(c, ct, schema.MustJSON(map[string]any{"type": "object", "properties": props}), nil, false)
 	case "":
 	default:
 		c.Issue(model.IssueUnsupported, "%s request body not supported", naming.CleanText(body.Mode, 20))

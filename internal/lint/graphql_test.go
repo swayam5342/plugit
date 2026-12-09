@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/config"
+	"github.com/swayam5342/plugit/internal/curate"
 	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/protocol/graphql"
@@ -40,14 +40,14 @@ func gqlFixture(t *testing.T, name string) string {
 
 // gqlInput lints every tool of m as toolset "default" of a GraphQL API.
 func gqlInput(m *model.Manifest) Input {
-	keys := map[string]config.ToolOverride{}
+	keys := map[model.OpKey]curate.Override{}
 	for _, x := range m.Tools {
-		keys[string(x.Key)] = config.ToolOverride{}
+		keys[x.Key] = curate.Override{}
 	}
-	a := api(keys)
-	a.Protocol = string(model.GraphQL)
+	a := withTools(api(keys), m.Tools...)
 	a.Endpoint = "https://api.example.test/graphql"
-	return Input{API: a, Tools: m.Tools, Unsupported: m.Unsupported}
+	a.Unsupported = m.Unsupported
+	return a
 }
 
 func findings(fs []Finding, rule string) []Finding {
@@ -130,7 +130,7 @@ type Subscription { onEvent: String onOther(id: ID!): Int }
 		t.Errorf("L013 messages name %q, want onEvent and onOther", fields)
 	}
 
-	in.API.Lint.Ignore = []string{"L013"}
+	in.Ignore = []string{"L013"}
 	fs, ignored := RunCounting(in)
 	if len(findings(fs, "L013")) != 0 || ignored != 2 {
 		t.Errorf("with lint.ignore L013: findings %+v, ignored %d; want none shown, 2 ignored", fs, ignored)
@@ -198,7 +198,7 @@ func TestL015GraphQLWriteNamedQuery(t *testing.T) {
 
 	// REST output is unchanged.
 	x := tl("GET", "/admin/reset", "adminReset", "Reset.")
-	f := find(Run(Input{API: api(all(string(x.Key))), Tools: []model.Tool{x}}), "L015")
+	f := find(Run(withTools(api(all(x.Key)), x)), "L015")
 	const restWant = `GET is treated as read-only but looks like it changes something ("reset"); if it does, set its policy to confirm or deny`
 	if f == nil || f.Message != restWant {
 		t.Errorf("REST L015 = %+v, want %q", f, restWant)

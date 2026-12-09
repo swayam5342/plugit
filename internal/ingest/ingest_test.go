@@ -3,6 +3,9 @@ package ingest_test
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -165,5 +168,26 @@ func TestDispatchNotValidJSON(t *testing.T) {
 				t.Errorf("err = %q, want the not-valid-JSON explanation, a *json.SyntaxError and the source.format / --format hint", msg)
 			}
 		})
+	}
+}
+
+func TestTrimBOM(t *testing.T) {
+	for in, want := range map[string]string{
+		"\xef\xbb\xbf{}":            "{}",
+		"{}":                        "{}",
+		"\xef\xbb\xbf\xef\xbb\xbfx": "\xef\xbb\xbfx",
+		"":                          "",
+	} {
+		if got := string(ingest.TrimBOM([]byte(in))); got != want {
+			t.Errorf("TrimBOM(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestNoUtilsPackage keeps internal/utils folded away: its helpers live with
+// their owners (schema.MustJSON, naming.HasControl, ingest.TrimBOM).
+func TestNoUtilsPackage(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("..", "utils")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("internal/utils exists (stat err %v): fold new helpers into the package that owns them", err)
 	}
 }

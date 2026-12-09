@@ -88,7 +88,8 @@ func TestViewsSanitizeValidatedValues(t *testing.T) {
 	assertNoOSC(t, "inspector", in.View().Content)
 
 	s := NewSyncScreen(SyncInput{API: "pets"})
-	s.in.Diff.Added = []curate.OpChange{{Key: model.OpKey("GET" + osc + " /pets"), New: &tool, Listed: []string{"default" + osc}}}
+	s.in.Diff.Added = []curate.OpChange{{Key: model.OpKey("GET" + osc + " /pets"), New: &tool}}
+	s.in.Diff.Listed = map[model.OpKey][]string{s.in.Diff.Added[0].Key: {"default" + osc}}
 	s.in.Diff.Changed = s.in.Diff.Added
 	s.in.Diff.Removed = s.in.Diff.Added
 	s.in.Diff.Removed[0].Old = &tool

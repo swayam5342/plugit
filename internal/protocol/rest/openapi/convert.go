@@ -12,7 +12,7 @@ import (
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/naming"
 	"github.com/swayam5342/plugit/internal/protocol/rest/restutil"
-	"github.com/swayam5342/plugit/internal/utils"
+	"github.com/swayam5342/plugit/internal/schema"
 )
 
 type converter struct {
@@ -29,7 +29,7 @@ func newConverter(is30 bool, maxDesc int) *converter {
 // raw converts sp and encodes it. Encoding a map sorts keys, so output is
 // deterministic.
 func (c *converter) raw(sp *base.SchemaProxy) json.RawMessage {
-	return utils.MustJSON(c.proxy(sp, 0))
+	return schema.MustJSON(c.proxy(sp, 0))
 }
 
 func (c *converter) proxy(sp *base.SchemaProxy, depth int) map[string]any {

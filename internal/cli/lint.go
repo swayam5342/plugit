@@ -13,9 +13,39 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/swayam5342/plugit/internal/config"
+	"github.com/swayam5342/plugit/internal/curate"
 	"github.com/swayam5342/plugit/internal/isolate"
 	"github.com/swayam5342/plugit/internal/lint"
+	"github.com/swayam5342/plugit/internal/model"
 )
+
+// InputFrom maps cfg to lint's neutral Input: tools as parsed, hidden the
+// parameters plugit fills itself, uns the manifest's unsupported operations.
+func InputFrom(cfg config.API, tools []model.Tool, hidden []string, uns []model.UnsupportedOp) lint.Input {
+	sel := make(map[string]curate.Selection, len(cfg.Toolsets))
+	for name, ts := range cfg.Toolsets {
+		sel[name] = ts.Selection()
+	}
+	return lint.Input{
+		Tools: tools, Selection: sel, Prefix: cfg.Prefix, Mode: cfg.PolicyMode(),
+		HasCredential: sendsSecrets(cfg), Endpoint: cfg.Endpoint, AllowInsecure: cfg.Network.AllowInsecure,
+		Ignore: cfg.Lint.Ignore, Hidden: hidden, Unsupported: uns,
+	}
+}
+
+// sendsSecrets reports whether calls carry credentials: auth is set, or a
+// fixed value is an env: or keyring: reference (L011).
+func sendsSecrets(a config.API) bool {
+	if a.Auth.Type != "" && a.Auth.Type != config.AuthNone {
+		return true
+	}
+	for _, f := range a.Fixed {
+		if strings.HasPrefix(f.Value, "env:") || strings.HasPrefix(f.Value, "keyring:") {
+			return true
+		}
+	}
+	return false
+}
 
 type exitCodeError struct {
 	code int
@@ -91,7 +121,7 @@ func lintAPI(ctx context.Context, p config.Paths, name string, s lintSettings) e
 	if err != nil {
 		return err
 	}
-	fs, ignored := lint.RunCounting(lint.Input{API: *cfg, Tools: m.Tools, Hidden: hiddenParams(cfg.Auth, cfg.Fixed), Unsupported: m.Unsupported})
+	fs, ignored := lint.RunCounting(InputFrom(*cfg, m.Tools, hiddenParams(cfg.Auth, cfg.Fixed), m.Unsupported))
 	if s.toolset != "" {
 		fs = slices.DeleteFunc(fs, func(f lint.Finding) bool { return f.Toolset != "" && f.Toolset != s.toolset })
 	}

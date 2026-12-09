@@ -292,7 +292,7 @@ func (p *Picker) recompute() {
 	}
 	defer p.measureNames()
 	p.relint()
-	res, err := curate.Apply(p.tools, p.toolset(), p.in.Prefix)
+	res, err := curate.Apply(p.tools, p.toolset().Selection(), p.in.Prefix)
 	if err != nil {
 		p.conflict = err.Error()
 		return

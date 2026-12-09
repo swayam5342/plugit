@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/utils"
 )
 
 // Options configures Prepare.
@@ -103,7 +102,7 @@ func bodyParams(t *model.Tool, fx fixed, ns *namespace) []model.Param {
 			f := model.Param{
 				Bind:     model.Binding{Upstream: k, In: model.InBody},
 				Required: t.HTTP.Body.Required && required[k],
-				Schema:   utils.MustJSON(props[k]),
+				Schema:   MustJSON(props[k]),
 			}
 			if fx.has(k, model.InBody) {
 				f.Hidden, f.Name = true, k
@@ -190,7 +189,7 @@ func InputSchema(t model.Tool) json.RawMessage {
 	if len(required) > 0 {
 		out["required"] = required
 	}
-	return utils.MustJSON(out)
+	return MustJSON(out)
 }
 
 type namespace struct {
@@ -322,4 +321,16 @@ func decode(raw json.RawMessage) map[string]any {
 		return map[string]any{}
 	}
 	return m
+}
+
+// MustJSON encodes v. Callers pass values that came from json.Unmarshal or
+// were built from plain maps, slices and scalars, so encoding cannot fail; a
+// permissive {} is the fallback rather than a panic. Encoding a map sorts its
+// keys, so the output is deterministic.
+func MustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
 }

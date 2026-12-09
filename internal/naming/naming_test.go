@@ -281,3 +281,14 @@ func TestValidToolName(t *testing.T) {
 		}
 	}
 }
+
+func TestHasControl(t *testing.T) {
+	for in, want := range map[string]bool{
+		"plain text": false, "": false, "tab\there": true, "cr\rlf\n": true,
+		"del\x7f": true, "nul\x00": true, "unicode é ✓": false, "bidi \u202e": false,
+	} {
+		if got := HasControl(in); got != want {
+			t.Errorf("HasControl(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
