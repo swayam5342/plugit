@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/invoke"
+	"github.com/swayam5342/plugit/core/internal/invoke"
 )
 
 // Credential.invoke copies field by field: Credential's exported fields

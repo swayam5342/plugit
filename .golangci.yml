@@ -22,8 +22,7 @@ linters:
     depguard:
       # T17 (SPEC §5.3): a protocol package only Encode/Decodes — it never dials,
       # never calls httpx and never resolves a secret. `invoke` does every network
-      # step. Rules are written against the internal/protocol/... prefix so the
-      # P12 package move (Task 10) needs no change here.
+      # step. Rules are written against the core/internal/protocol/... prefix.
       rules:
         # Credential handling stays in invoke, cli, config and oauthstore. config
         # parses and validates secret *references* (keyring:/env:) at load; it
@@ -31,7 +30,7 @@ linters:
         # keyring. A protocol or pure package must not import secrets at all.
         secrets:
           files:
-            - "!**/internal/invoke/**"
+            - "!**/core/internal/invoke/**"
             - "!**/internal/cli/**"
             - "!**/internal/config/**"
             - "!**/internal/oauthstore/**"
@@ -43,7 +42,7 @@ linters:
         # lint.Input, built from the config by cli.InputFrom, never the config.
         lint:
           files:
-            - "**/internal/lint/**"
+            - "**/core/internal/lint/**"
           deny:
             - pkg: github.com/swayam5342/plugit/internal/config
               desc: lint takes a neutral lint.Input; the app maps its config with cli.InputFrom
@@ -53,10 +52,10 @@ linters:
         # Test files are exempt: mcpserver's golden tests still load a config.
         library:
           files:
-            - "**/internal/curate/**"
-            - "**/internal/lint/**"
-            - "**/internal/mcpserver/**"
-            - "**/internal/oauth/**"
+            - "**/core/internal/curate/**"
+            - "**/core/internal/lint/**"
+            - "**/core/internal/mcpserver/**"
+            - "**/core/internal/oauth/**"
             - "!$test"
           deny:
             - pkg: github.com/swayam5342/plugit/internal/config
@@ -71,66 +70,16 @@ linters:
               desc: library code never imports the app
             - pkg: github.com/zalando/go-keyring
               desc: the keyring is reached only through the app's RefreshStore implementation
-        # Temporary (core split, Tasks 2.8–2.10): the app reaches the library
-        # only through the core facade. Every app package is excluded until
-        # Task 2.9 switches it (remove its "!" line then); Task 2.10 deletes the
-        # rule, once core/internal makes the compiler enforce it.
-        app-uses-facade:
-          files:
-            - "**/internal/cli/**"
-            - "**/internal/tui/**"
-            - "**/internal/config/**"
-            - "**/internal/secrets/**"
-            - "**/internal/store/**"
-            - "**/internal/clients/**"
-            - "**/internal/oauthstore/**"
-            - "**/cmd/plugit/**"
-          deny:
-            - pkg: github.com/swayam5342/plugit/internal/naming
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/schema
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/policy
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/tokens
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/jsonpick
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/httpx
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/redact
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/spec
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/ingest
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/formats
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/isolate
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/protocol
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/invoke
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            # "$" matches exactly: a prefix would also deny the app's own oauthstore.
-            - pkg: github.com/swayam5342/plugit/internal/oauth$
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/mcpserver
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/curate
-              desc: app code reaches library packages only through core (core-split Task 2.9)
-            - pkg: github.com/swayam5342/plugit/internal/lint
-              desc: app code reaches library packages only through core (core-split Task 2.9)
         # A protocol never opens a connection or makes the call itself.
-        # (The raw "net" dialer is banned by forbidigo + internal/protocol/boundary_test.go;
+        # (The raw "net" dialer is banned by forbidigo + core/internal/protocol/boundary_test.go;
         # it is not denied here because `net` would prefix-match net/http, which
         # the Protocol seam needs for *http.Request. A future grpc protocol goes
         # behind the `grpc` build tag with its own guarded, tested exception.)
         protocol:
           files:
-            - "**/internal/protocol/**"
+            - "**/core/internal/protocol/**"
           deny:
-            - pkg: github.com/swayam5342/plugit/internal/httpx
+            - pkg: github.com/swayam5342/plugit/core/internal/httpx
               desc: T17 — a protocol must not call httpx; invoke makes the one call
             - pkg: github.com/swayam5342/plugit/internal/secrets
               desc: T17 — a protocol must not resolve a secret; invoke attaches credentials
@@ -142,16 +91,16 @@ linters:
           msg: write to an explicit io.Writer; stdout is reserved for JSON-RPC
         - pattern: ^print(ln)?$
           msg: use log/slog
-        # T17: only internal/httpx may dial or build an HTTP client; invoke owns
-        # the one call. Excluded for internal/httpx below.
+        # T17: only core/internal/httpx may dial or build an HTTP client; invoke owns
+        # the one call. Excluded for core/internal/httpx below.
         - pattern: ^net\.Dial.*$
-          msg: T17 — only internal/httpx may dial; invoke owns the one call
+          msg: T17 — only core/internal/httpx may dial; invoke owns the one call
         - pattern: ^http\.(Client|DefaultClient|DefaultTransport).*$
-          msg: T17 — only internal/httpx may build an HTTP client; invoke owns the one call
+          msg: T17 — only core/internal/httpx may build an HTTP client; invoke owns the one call
         - pattern: ^http\.(Transport|NewFileTransport).*$
-          msg: T17 — only internal/httpx may build an HTTP transport; invoke owns the one call
+          msg: T17 — only core/internal/httpx may build an HTTP transport; invoke owns the one call
         - pattern: ^tls\.Dial.*$
-          msg: T17 — only internal/httpx may dial; invoke owns the one call
+          msg: T17 — only core/internal/httpx may dial; invoke owns the one call
     gosec:
       excludes:
         - G104 # duplicate of errcheck
@@ -206,10 +155,10 @@ linters:
       - path: _test\.go
         linters: [forbidigo]
         text: "T17 —"
-      # internal/httpx is the one place allowed to dial and construct the HTTP
+      # core/internal/httpx is the one place allowed to dial and construct the HTTP
       # client (T17); the forbidigo dialer/client bans do not apply to it. The
       # fmt.Print* ban still does (text scopes this to the T17 messages).
-      - path: internal/httpx/
+      - path: core/internal/httpx/
         linters: [forbidigo]
         text: "T17 —"
 

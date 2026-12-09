@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/schema"
+	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/schema"
 )
 
 // The upper limits config.Validate applies to network.timeout and

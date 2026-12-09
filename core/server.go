@@ -15,14 +15,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/swayam5342/plugit/core/internal/curate"
+	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/jsonpick"
+	"github.com/swayam5342/plugit/core/internal/mcpserver"
+	"github.com/swayam5342/plugit/core/internal/policy"
+	"github.com/swayam5342/plugit/core/internal/redact"
+	"github.com/swayam5342/plugit/core/internal/schema"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/schema"
 )
 
 // ServerConfig configures a server (and Invoke). The zero value of every

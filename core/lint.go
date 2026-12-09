@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"encoding/json"
 
+	"github.com/swayam5342/plugit/core/internal/curate"
+	"github.com/swayam5342/plugit/core/internal/lint"
+	"github.com/swayam5342/plugit/core/internal/policy"
+	"github.com/swayam5342/plugit/core/internal/schema"
+	"github.com/swayam5342/plugit/core/internal/tokens"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/schema"
-	"github.com/swayam5342/plugit/internal/tokens"
 )
 
 // LintInput is what Lint checks: a manifest's tools and the API settings

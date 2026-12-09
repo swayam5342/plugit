@@ -7,11 +7,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/swayam5342/plugit/core/internal/formats"
+	"github.com/swayam5342/plugit/core/internal/ingest"
+	"github.com/swayam5342/plugit/core/internal/isolate"
+	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/formats"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
 )
 
 // LoadOptions configure Load. The zero value detects the format and parses

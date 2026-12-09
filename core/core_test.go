@@ -20,14 +20,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/ingest"
+	"github.com/swayam5342/plugit/core/internal/isolate"
+	"github.com/swayam5342/plugit/core/internal/oauth"
+	"github.com/swayam5342/plugit/core/internal/policy"
+	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/oauth"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
-	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
 )
 
 // countEnv names a file each parse child appends a line to, so a test can

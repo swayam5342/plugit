@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/oauth"
+	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/oauth"
 )
 
 // OAuthCredentials is a CredentialSource of OAuth access tokens: each call

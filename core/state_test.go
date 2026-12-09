@@ -14,15 +14,8 @@ import (
 )
 
 // stateRoots are the trees behind the facade, from the module root: core
-// (core, core/model and, after Task 2.10, core/internal) and today's library
-// packages under internal/ (Task 2.10 moves them; drop them here then).
-var stateRoots = []string{
-	"core",
-	"internal/naming", "internal/schema", "internal/policy", "internal/tokens", "internal/jsonpick",
-	"internal/httpx", "internal/redact", "internal/spec", "internal/ingest", "internal/formats",
-	"internal/isolate", "internal/protocol", "internal/invoke", "internal/oauth", "internal/mcpserver",
-	"internal/curate", "internal/lint",
-}
+// (core, core/model and the library under core/internal).
+var stateRoots = []string{"core"}
 
 // allowedCalls are the initializers that build an immutable value once.
 var allowedCalls = map[string]bool{
@@ -30,9 +23,9 @@ var allowedCalls = map[string]bool{
 	"regexp.MustCompile":    true,                              // a compiled regexp is safe for concurrent use and never changes
 	"netip.MustParsePrefix": true, "netip.MustParseAddr": true, // values
 	"sync.OnceValue": true, "sync.OnceValues": true, "sync.OnceFunc": true, // computed once, then read-only
-	"internal/httpx.mustPrefixes":        true, // parses constant CIDRs into a slice never written after
-	"internal/lint.wordSet":              true, // builds a set from a constant word list
-	"internal/mcpserver.json.RawMessage": true, // confirmSchema: a conversion of a constant, bytes no code writes
+	"core/internal/httpx.mustPrefixes":        true, // parses constant CIDRs into a slice never written after
+	"core/internal/lint.wordSet":              true, // builds a set from a constant word list
+	"core/internal/mcpserver.json.RawMessage": true, // confirmSchema: a conversion of a constant, bytes no code writes
 }
 
 // TestNoPackageLevelMutableState (facade checklist g): nothing behind the

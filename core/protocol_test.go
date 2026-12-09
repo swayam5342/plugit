@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core/internal/protocol"
+	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/protocol"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
-	"github.com/swayam5342/plugit/internal/protocol/rest"
 )
 
 func mustURL(t *testing.T, s string) *url.URL {

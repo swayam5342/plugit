@@ -9,12 +9,12 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/swayam5342/plugit/core/internal/invoke"
+	"github.com/swayam5342/plugit/core/internal/mcpserver"
+	"github.com/swayam5342/plugit/core/internal/policy"
+	"github.com/swayam5342/plugit/core/internal/redact"
+	"github.com/swayam5342/plugit/core/internal/schema"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/schema"
 )
 
 // Result is one call's outcome as the model would see it: Text is shaped

@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/spec"
+	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/invoke"
+	"github.com/swayam5342/plugit/core/internal/redact"
+	"github.com/swayam5342/plugit/core/internal/spec"
 )
 
 // FetchSpec reads an API description from src: an http(s) URL, fetched

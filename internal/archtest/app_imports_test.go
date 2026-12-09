@@ -19,19 +19,10 @@ import (
 // standard library and third-party modules.
 var appPkgs = []string{"cli", "clients", "config", "oauthstore", "secrets", "store", "tui"}
 
-// libraryPkgs are the library packages under internal/ (Task 2.10 moves
-// them to core/internal, where the compiler keeps the app out). The app
-// reaches them only through core. A listed package missing from internal/
-// has moved.
-var libraryPkgs = []string{
-	"curate", "formats", "httpx", "ingest", "invoke", "isolate", "jsonpick", "lint", "mcpserver",
-	"naming", "oauth", "policy", "protocol", "redact", "schema", "spec", "tokens",
-}
-
-// Every app package file and cmd/plugit (the main package), tests included
-// (after Task 2.10 app tests can't import core/internal either), imports
-// from this module only core, core/model and app packages. internal/archtest
-// is neither app nor library: it is tests only, and nothing imports it.
+// Every app package file and cmd/plugit (the main package), tests included,
+// imports from this module only core, core/model and app packages: never
+// core/internal, where the library lives. internal/ holds only app packages
+// and internal/archtest, which is tests only and imported by nothing.
 func TestAppImportsOnlyCore(t *testing.T) {
 	root := moduleRoot(t, ".")
 	mod := modulePath(t, root)
@@ -49,8 +40,8 @@ func TestAppImportsOnlyCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.IsDir() && e.Name() != "archtest" && !slices.Contains(appPkgs, e.Name()) && !slices.Contains(libraryPkgs, e.Name()) {
-			t.Errorf("internal/%s is neither an app nor a library package: add it to appPkgs or libraryPkgs", e.Name())
+		if e.IsDir() && e.Name() != "archtest" && !slices.Contains(appPkgs, e.Name()) {
+			t.Errorf("internal/%s is not an app package: add it to appPkgs, or put library code under core/internal", e.Name())
 		}
 	}
 

@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/swayam5342/plugit/core/internal/mcpserver"
+	"github.com/swayam5342/plugit/core/internal/naming"
+	"github.com/swayam5342/plugit/core/internal/protocol"
+	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/naming"
-	"github.com/swayam5342/plugit/internal/protocol"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
-	"github.com/swayam5342/plugit/internal/protocol/rest"
 )
 
 // This file is the facade's protocol switch (SPEC §3.7 P5): resolveProto

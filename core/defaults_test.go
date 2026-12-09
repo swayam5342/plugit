@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/isolate"
+	"github.com/swayam5342/plugit/core/internal/policy"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 // Every options struct is safe at its zero value (facade checklist c).

@@ -16,7 +16,7 @@ const PETS = [
 const READS = PETSTORE.tools.filter((t) => t.safety === 'read-only');
 const READ_TOKENS = READS.reduce((s, t) => s + t.tokens, 0);
 
-// A subset of lint rule L007 (internal/lint): strong patterns are errors,
+// A subset of lint rule L007 (core/internal/lint): strong patterns are errors,
 // weak ones and embedded URLs are warnings.
 const STRONG = [
   /\b(ignore|disregard|forget)\b[^.]{0,40}\b(previous|prior|above|earlier)\b[^.]{0,20}\b(instructions?|rules?|prompts?)/i,

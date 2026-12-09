@@ -70,13 +70,13 @@ jobs:
         # failure in the first command fails the step on Windows too.
         shell: bash
         run: |
-          go test -count=1 -run '^TestDetectSDLCheapReject$' ./internal/protocol/graphql
-          go test -count=1 -run '^TestCanonicalStringsStreamsQuotes$' ./internal/redact
+          go test -count=1 -run '^TestDetectSDLCheapReject$' ./core/internal/protocol/graphql
+          go test -count=1 -run '^TestCanonicalStringsStreamsQuotes$' ./core/internal/redact
       - name: go test (race off) for the SPEC's 2 s ingest bounds
         # Loosened under -race. Wall-clock bounds run on Linux only, where the
         # runners are the least noisy.
         if: runner.os == 'Linux'
-        run: go test -count=1 -run '^(TestGitHubSDLIngestsUnder2s|TestGoldenLargeSpecs)$' ./internal/protocol/graphql ./internal/protocol/rest/openapi
+        run: go test -count=1 -run '^(TestGitHubSDLIngestsUnder2s|TestGoldenLargeSpecs)$' ./core/internal/protocol/graphql ./core/internal/protocol/rest/openapi
 
   fuzz:
     if: inputs.full
@@ -85,15 +85,15 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - { pkg: ./internal/redact, fn: FuzzStringNeverLeaksSecret }
-          - { pkg: ./internal/redact, fn: FuzzCanonicalJSON }
-          - { pkg: ./internal/redact, fn: FuzzEscapedSecretCaught }
-          - { pkg: ./internal/protocol/rest, fn: FuzzEncodeBody }
-          - { pkg: ./internal/protocol/rest/openapi, fn: FuzzParse }
-          - { pkg: ./internal/protocol/rest/openapi, fn: FuzzRefCheck }
-          - { pkg: ./internal/protocol/rest/openapi, fn: FuzzIsOpenAPI }
-          - { pkg: ./internal/protocol/graphql, fn: FuzzSDL }
-          - { pkg: ./internal/protocol/graphql, fn: FuzzSelection }
+          - { pkg: ./core/internal/redact, fn: FuzzStringNeverLeaksSecret }
+          - { pkg: ./core/internal/redact, fn: FuzzCanonicalJSON }
+          - { pkg: ./core/internal/redact, fn: FuzzEscapedSecretCaught }
+          - { pkg: ./core/internal/protocol/rest, fn: FuzzEncodeBody }
+          - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzParse }
+          - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzRefCheck }
+          - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzIsOpenAPI }
+          - { pkg: ./core/internal/protocol/graphql, fn: FuzzSDL }
+          - { pkg: ./core/internal/protocol/graphql, fn: FuzzSelection }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

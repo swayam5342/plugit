@@ -18,9 +18,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/internal/lint"
+	"github.com/swayam5342/plugit/core/internal/policy"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 // The facade additions a command-line app (plugit's own cli) needs, each
