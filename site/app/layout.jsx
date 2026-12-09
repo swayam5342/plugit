@@ -1,5 +1,6 @@
 import { Instrument_Sans } from 'next/font/google';
 import Script from 'next/script';
+import { SITE_URL } from '../lib';
 import './globals.css';
 
 const instrument = Instrument_Sans({
@@ -22,7 +23,7 @@ const favicon =
 
 export const metadata = {
   // Where the site is hosted, for absolute share-image URLs.
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://plugit.swayam.li'),
+  metadataBase: new URL(SITE_URL),
   title: 'PlugIt: plug any REST API into your AI',
   description:
     'PlugIt turns an OpenAPI, Swagger or Postman spec into curated, safe MCP tools for Claude, Codex, Cursor and VS Code. One local binary, no accounts, no telemetry.',
