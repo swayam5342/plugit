@@ -35,11 +35,14 @@ var allowedCalls = map[string]bool{
 //   - its name is _ (a compile-time interface assertion), or
 //   - it is initialized by an allowedCalls call, a composite literal, or a
 //     selector naming another package's Err* sentinel (core re-exports
-//     them by value), and
+//     them by value), and a composite literal calls only allowedCalls and
+//     holds no clock or randomness func (time.Now, rand.*) outside a func
+//     literal's body, and
 //   - no non-test file of its package writes it: no =, op=, ++ or --, no
-//     assignment to an index or field of it, no &v, delete(v, …) or
-//     clear(v), and
-//   - its type is no sync or sync/atomic type.
+//     assignment to an index or field of it, no range assignment to it, no
+//     &v, delete(v, …), clear(v) or copy(v, …), and
+//   - neither its type nor a composite literal's type mentions a sync or
+//     sync/atomic type (map[string]*sync.Mutex included).
 //
 // Writes are found syntactically: an identifier is the var when its name
 // matches and the parser resolved it to the package-level declaration or
@@ -150,12 +153,16 @@ func packageState(fset *token.FileSet, pkg string, files []*ast.File) []string {
 				}
 			case *ast.IncDecStmt:
 				written = []ast.Expr{x.X}
+			case *ast.RangeStmt:
+				if x.Tok == token.ASSIGN {
+					written = []ast.Expr{x.Key, x.Value}
+				}
 			case *ast.UnaryExpr:
 				if x.Op == token.AND {
 					written = []ast.Expr{x.X}
 				}
 			case *ast.CallExpr:
-				if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "delete" || id.Name == "clear") && len(x.Args) > 0 {
+				if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "delete" || id.Name == "clear" || id.Name == "copy") && len(x.Args) > 0 {
 					written = x.Args[:1]
 				}
 			}
@@ -179,10 +186,7 @@ func badInit(pkg string, typ, init ast.Expr) string {
 	case nil:
 		return "has no initializer (its zero value is state to be filled in)"
 	case *ast.CompositeLit:
-		if syncType(x.Type) {
-			return "has a sync or atomic type"
-		}
-		return ""
+		return badLiteral(pkg, x)
 	case *ast.CallExpr:
 		if name := callName(x.Fun); allowedCalls[name] || allowedCalls[pkg+"."+name] {
 			return ""
@@ -210,18 +214,57 @@ func callName(e ast.Expr) string {
 	return fmt.Sprintf("%T", e)
 }
 
-func syncType(e ast.Expr) bool {
-	for {
-		switch x := e.(type) {
-		case *ast.StarExpr:
-			e = x.X
-			continue
-		case *ast.SelectorExpr:
-			id, ok := x.X.(*ast.Ident)
-			return ok && (id.Name == "sync" || id.Name == "atomic")
+// badLiteral says why a composite literal isn't an immutable value, or "":
+// a sync type anywhere in a type it spells, a call outside allowedCalls, or
+// a clock or randomness func held as a value. A func literal's body runs
+// per call, not at init, so it isn't searched.
+func badLiteral(pkg string, lit *ast.CompositeLit) string {
+	var why string
+	ast.Inspect(lit, func(n ast.Node) bool {
+		if why != "" {
+			return false
 		}
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.CompositeLit:
+			if syncType(x.Type) {
+				why = "has a sync or atomic type"
+			}
+		case *ast.CallExpr:
+			if name := callName(x.Fun); !allowedCalls[name] && !allowedCalls[pkg+"."+name] {
+				why = fmt.Sprintf("is initialized by %s, which isn't in allowedCalls", name)
+			}
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok && (id.Name == "rand" || id.Name == "time" && clockFuncs[x.Sel.Name]) {
+				why = "holds " + id.Name + "." + x.Sel.Name + ", a clock or randomness source"
+			}
+		}
+		return true
+	})
+	return why
+}
+
+// clockFuncs are the time functions whose value differs per call.
+var clockFuncs = map[string]bool{"Now": true, "Since": true, "Until": true, "After": true, "Tick": true, "NewTimer": true, "NewTicker": true}
+
+// syncType reports whether a type expression mentions a sync or sync/atomic
+// type anywhere: *sync.Mutex, []atomic.Int64, map[string]*sync.Mutex, a
+// struct with a sync.Mutex field.
+func syncType(e ast.Expr) bool {
+	if e == nil {
 		return false
 	}
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && (id.Name == "sync" || id.Name == "atomic") {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 // The guard itself: each kind of mutable state is reported, and a local
@@ -231,7 +274,9 @@ func TestPackageStateGuardCatchesMutation(t *testing.T) {
 
 import (
 	"errors"
+	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -243,6 +288,20 @@ var mu = sync.Mutex{}
 var now = time.Now
 var shadowed = []string{"a"}
 var _ = errors.New("assertion")
+var plain = []int{1}
+var summed = []int{1}
+var field = struct{ N int }{}
+var passed = []int{1}
+var ranged = []string{"k"}
+var locks = map[string]*sync.Mutex{}
+var hits atomic.Int64
+var clocks = struct{ Now func() time.Time }{Now: time.Now}
+var dice = []func() int{rand.Int}
+var built = []*int{fresh()}
+var funcs = map[string]func() time.Time{"now": func() time.Time { return time.Now() }}
+var copied = []int{1}
+
+func fresh() *int { return new(int) }
 
 func f() {
 	table["b"] = 2
@@ -256,6 +315,18 @@ func g() {
 	shadowed = 2
 	_ = shadowed
 }
+
+func h(xs []string) {
+	plain = nil
+	summed[0] += 1
+	field.N = 1
+	fill(&passed)
+	copy(copied, []int{2})
+	for ranged[0] = range xs {
+	}
+}
+
+func fill(*[]int) {}
 `
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
@@ -264,12 +335,16 @@ func g() {
 	}
 	got := strings.Join(packageState(fset, "x", []*ast.File{f}), "\n")
 	for _, want := range []string{"var table is written", "var counter is written", "var unset has no initializer",
-		"var mu has a sync", "var now has an initializer", "var shadowed is written at x.go:21"} {
+		"var mu has a sync", "var now has an initializer", "var shadowed is written at x.go:37",
+		"var plain is written", "var summed is written", "var field is written", "var passed is written",
+		"var ranged is written", "var locks has a sync", "var hits has a sync", "var clocks holds time.Now",
+		"var dice holds rand.Int", "var built is initialized by fresh", "var copied is written"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "ErrX") || strings.Contains(got, "x.go:26") || strings.Count(got, "shadowed") != 1 {
+	if strings.Contains(got, "ErrX") || strings.Contains(got, "x.go:42") || strings.Count(got, "shadowed") != 1 ||
+		strings.Contains(got, "funcs") {
 		t.Errorf("false positives in:\n%s", got)
 	}
 }

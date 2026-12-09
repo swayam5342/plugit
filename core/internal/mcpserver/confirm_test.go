@@ -199,6 +199,47 @@ func TestReadsDontAsk(t *testing.T) {
 	}
 }
 
+// Each New gets its own confirmation key: a requestState one server minted
+// is refused by another serving the same tool with the same arguments (two
+// tenants of one process must not confirm each other's calls). The client
+// answers by hand, so it sees the input-required result and its state.
+func TestConfirmStateNotSharedAcrossServers(t *testing.T) {
+	opts := &mcp.ClientOptions{
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return nil, errors.New("answered by hand")
+		},
+	}
+	cfg := Config{Tools: served(createPetBody), Mode: policy.ConfirmWrites}
+	a, b := setupClient(t, cfg, nil, opts), setupClient(t, cfg, nil, opts)
+	args := map[string]any{"name": "rex"}
+	yes := mcp.InputResponseMap{confirmID: &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
+	ask := func(r *rig) string {
+		t.Helper()
+		res, err := r.call(t, "createPet", args)
+		if err != nil || !res.NeedsInput() || res.RequestState == "" {
+			t.Fatalf("no confirmation asked: err=%v res=%+v", err, res)
+		}
+		return res.RequestState
+	}
+	answer := func(r *rig, state string) *mcp.CallToolResult {
+		t.Helper()
+		res, err := r.cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "createPet", Arguments: args, InputResponses: yes, RequestState: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	stA := ask(a)
+	if res := answer(b, stA); !res.IsError || !strings.Contains(text(res), "doesn't match") || b.hits.Load() != 0 {
+		t.Errorf("server B accepted server A's confirmation: isError=%v hits=%d %s", res.IsError, b.hits.Load(), text(res))
+	}
+	if res := answer(a, stA); res.IsError || a.hits.Load() != 1 {
+		t.Errorf("server A refused its own confirmation: hits=%d %s", a.hits.Load(), text(res))
+	}
+}
+
 // The answer is bound to the arguments it was given for, and expires.
 func TestConfirmStateBinding(t *testing.T) {
 	h := &handler{cfg: &Config{Now: time.Now}, tool: Tool{Tool: createPetBody}, key: []byte("0123456789abcdef0123456789abcdef")}
@@ -213,6 +254,10 @@ func TestConfirmStateBinding(t *testing.T) {
 	other := &handler{cfg: h.cfg, tool: Tool{Tool: listPets}, key: h.key}
 	if err := other.checkState(st, args); err == nil {
 		t.Error("state accepted for a different tool")
+	}
+	otherKey := &handler{cfg: h.cfg, tool: h.tool, key: []byte("fedcba9876543210fedcba9876543210")}
+	if err := otherKey.checkState(st, args); err == nil {
+		t.Error("state accepted by a handler with a different key (another server)")
 	}
 	for _, bad := range []string{"", "x", "1.abc", st + "x"} {
 		if err := h.checkState(bad, args); err == nil {
