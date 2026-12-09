@@ -266,3 +266,43 @@ func TestPrepareIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// A fixed body field must stay hidden when the body has to be nested: it is
+// cut from the nested schema the model sees and kept as a hidden body param,
+// so the proxy still sends its value in the body (SPEC T6).
+func TestNestedBodyKeepsFixedFieldsHidden(t *testing.T) {
+	in := model.Tool{Key: "PUT /things/{id}",
+		Params: []model.Param{
+			p("id", model.InPath, true, `{"type":"string"}`),
+			p("body_id", model.InQuery, false, `{"type":"string"}`),
+		},
+		HTTP: body(true, `{"type":"object","required":["api_key","id"],
+			"properties":{"api_key":{"type":"string"},"id":{"type":"integer"},"name":{"type":"string"}}}`)}
+	before := string(in.HTTP.Body.Schema)
+	out := Prepare(in, Options{Fixed: []string{"api_key"}})
+
+	if !hasIssue(out, model.IssueBodyNested) {
+		t.Fatal("expected the body to be nested")
+	}
+	key := find(t, out, "api_key")
+	if !key.Hidden || key.Bind.In != model.InBody || key.Bind.Upstream != "api_key" {
+		t.Errorf("api_key = %+v, want a hidden body param", key)
+	}
+	assertJSON(t, "input schema", InputSchema(out), `{
+		"type":"object",
+		"properties":{
+			"id":{"type":"string"},
+			"body_id":{"type":"string"},
+			"body":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"name":{"type":"string"}}}
+		},
+		"required":["id","body"],
+		"additionalProperties":false
+	}`)
+	if string(in.HTTP.Body.Schema) != before {
+		t.Error("input body schema mutated")
+	}
+	again := Prepare(in, Options{Fixed: []string{"api_key"}})
+	if !reflect.DeepEqual(again, out) {
+		t.Error("a second Prepare of the same tool differs")
+	}
+}
