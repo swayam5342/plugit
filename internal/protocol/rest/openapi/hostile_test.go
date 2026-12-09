@@ -135,15 +135,19 @@ var hostileCases = map[string]func(t *testing.T, data []byte){
 	},
 	"fixed-body-nested.yaml": func(t *testing.T, data []byte) {
 		m := mustParseQuickly(t, data)
-		tl := schema.Prepare(*tool(t, m, "PUT /things/{id}"), schema.Options{Fixed: []string{"api_key"}})
+		fixed := []string{"api_key", "zz_key"}
+		tl := schema.Prepare(*tool(t, m, "PUT /things/{id}"), schema.Options{Fixed: fixed})
 		if !hasIssue(&tl, model.IssueBodyNested, "") {
 			t.Fatalf("body not nested; the fixture no longer reaches the fallback: %+v", tl.Params)
 		}
-		if in := schema.InputSchema(tl); strings.Contains(string(in), "api_key") {
-			t.Errorf("fixed field in the input schema: %s", in)
-		}
-		if k := param(t, &tl, "api_key"); !k.Hidden || k.Bind.In != model.InBody {
-			t.Errorf("api_key = %+v, want a hidden body param", k)
+		in := schema.InputSchema(tl)
+		for _, n := range fixed {
+			if strings.Contains(string(in), n) {
+				t.Errorf("fixed field %s in the input schema: %s", n, in)
+			}
+			if k := param(t, &tl, n); !k.Hidden || k.Bind.In != model.InBody {
+				t.Errorf("%s = %+v, want a hidden body param", n, k)
+			}
 		}
 	},
 	"traversal.yaml": func(t *testing.T, data []byte) {

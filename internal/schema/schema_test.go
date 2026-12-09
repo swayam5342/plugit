@@ -276,17 +276,21 @@ func TestNestedBodyKeepsFixedFieldsHidden(t *testing.T) {
 			p("id", model.InPath, true, `{"type":"string"}`),
 			p("body_id", model.InQuery, false, `{"type":"string"}`),
 		},
-		HTTP: body(true, `{"type":"object","required":["api_key","id"],
-			"properties":{"api_key":{"type":"string"},"id":{"type":"integer"},"name":{"type":"string"}}}`)}
+		HTTP: body(true, `{"type":"object","required":["api_key","id","zz_key"],
+			"properties":{"api_key":{"type":"string"},"id":{"type":"integer"},"name":{"type":"string"},"zz_key":{"type":"string"}}}`)}
 	before := string(in.HTTP.Body.Schema)
-	out := Prepare(in, Options{Fixed: []string{"api_key"}})
+	fixed := Options{Fixed: []string{"api_key", "zz_key"}}
+	out := Prepare(in, fixed)
 
 	if !hasIssue(out, model.IssueBodyNested) {
 		t.Fatal("expected the body to be nested")
 	}
-	key := find(t, out, "api_key")
-	if !key.Hidden || key.Bind.In != model.InBody || key.Bind.Upstream != "api_key" {
-		t.Errorf("api_key = %+v, want a hidden body param", key)
+	// zz_key sorts after the colliding id: it must still be collected.
+	for _, n := range []string{"api_key", "zz_key"} {
+		key := find(t, out, n)
+		if !key.Hidden || key.Bind.In != model.InBody || key.Bind.Upstream != n {
+			t.Errorf("%s = %+v, want a hidden body param", n, key)
+		}
 	}
 	assertJSON(t, "input schema", InputSchema(out), `{
 		"type":"object",
@@ -301,7 +305,7 @@ func TestNestedBodyKeepsFixedFieldsHidden(t *testing.T) {
 	if string(in.HTTP.Body.Schema) != before {
 		t.Error("input body schema mutated")
 	}
-	again := Prepare(in, Options{Fixed: []string{"api_key"}})
+	again := Prepare(in, fixed)
 	if !reflect.DeepEqual(again, out) {
 		t.Error("a second Prepare of the same tool differs")
 	}
