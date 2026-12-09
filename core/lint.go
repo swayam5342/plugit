@@ -33,19 +33,24 @@ type LintInput struct {
 
 // Finding is one lint problem. Severity is "error", "warn" or "info".
 type Finding struct {
-	Rule, Severity, Toolset string
-	Tool                    model.OpKey
-	Name, Message           string
+	Rule     string      `json:"rule"`
+	Severity string      `json:"severity"`
+	Toolset  string      `json:"toolset,omitempty"`
+	Tool     model.OpKey `json:"tool,omitempty"`
+	Name     string      `json:"name,omitempty"`
+	Message  string      `json:"message"`
 }
 
 // Lint checks the API and every toolset for quality and safety problems
-// (rules L001–L020), most severe first. Ignored findings are left out.
-func Lint(in LintInput) []Finding {
+// (rules L001–L020), most severe first. Ignored findings are left out and
+// counted in ignored. A toolset's findings carry its name in Toolset; the
+// API's own findings have none.
+func Lint(in LintInput) (findings []Finding, ignored int) {
 	sel := make(map[string]curate.Selection, len(in.Selection))
 	for name, s := range in.Selection {
 		sel[name] = s.curate()
 	}
-	fs := lint.Run(lint.Input{
+	fs, ignored := lint.RunCounting(lint.Input{
 		Tools: in.Tools, Selection: sel, Prefix: in.Prefix, Mode: policy.Mode(cmp.Or(in.Mode, string(policy.ReadOnly))),
 		HasCredential: in.HasCredential, Endpoint: in.Endpoint, AllowInsecure: in.AllowInsecure,
 		Ignore: in.Ignore, Hidden: in.Hidden, Unsupported: in.Unsupported,
@@ -54,7 +59,7 @@ func Lint(in LintInput) []Finding {
 	for i, f := range fs {
 		out[i] = Finding{Rule: f.Rule, Severity: f.Severity.String(), Toolset: f.Toolset, Tool: f.Tool, Name: f.Name, Message: f.Message}
 	}
-	return out
+	return out, ignored
 }
 
 // EstimateTokens estimates what the selected tools cost in the model's
@@ -64,15 +69,35 @@ func Lint(in LintInput) []Finding {
 func EstimateTokens(sel Selected, hidden []string) int {
 	n := 0
 	for _, st := range sel.tools {
-		n += tokens.Tool(schema.Prepare(st.Tool, schema.Options{Fixed: hidden}))
+		n += EstimateToolTokens(st.Tool, hidden)
 	}
 	return n
 }
 
+// EstimateToolTokens is EstimateTokens for one tool (one of
+// Selected.Tools, for its final name and description).
+func EstimateToolTokens(t model.Tool, hidden []string) int {
+	return tokens.Tool(Prepare(t, hidden))
+}
+
+// FormatTokens shows a token estimate: "≈840", "≈1.2k", "≈12k".
+func FormatTokens(n int) string { return tokens.Format(n) }
+
 // InputSchema is the JSON Schema of a tool's arguments, as a server lists
 // it; hidden lists the fixed and credential parameter names, left out.
 func InputSchema(t model.Tool, hidden []string) json.RawMessage {
-	return schema.InputSchema(schema.Prepare(t, schema.Options{Fixed: hidden}))
+	return schema.InputSchema(Prepare(t, hidden))
+}
+
+// Prepare returns t with the parameter list a server works from, to show
+// it: final names, a JSON body's fields flattened into parameters, auth and
+// hop-by-hop headers dropped, the hidden names (fixed and credential
+// parameters) marked Hidden, and any issue that adds. It is idempotent:
+// a prepared tool (with the same hidden names) comes back unchanged, so it
+// may go back into a manifest. A tool whose parameters already carry body
+// bindings is treated as prepared: its body isn't flattened again.
+func Prepare(t model.Tool, hidden []string) model.Tool {
+	return schema.Prepare(t, schema.Options{Fixed: hidden})
 }
 
 // OpChange is one operation that differs between two manifests: What says
@@ -98,6 +123,12 @@ type ManifestDiff struct {
 	ServersBefore, ServersAfter []string
 	ServersChanged              bool
 	FieldErrors                 []FieldError
+}
+
+// Empty reports whether nothing changed: no operation added, removed or
+// changed, the same servers, and no response-field errors.
+func (d ManifestDiff) Empty() bool {
+	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0 && !d.ServersChanged && len(d.FieldErrors) == 0
 }
 
 // Diff compares the manifest in use with a newly loaded one.

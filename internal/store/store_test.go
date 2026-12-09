@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/mcpserver"
+	"github.com/swayam5342/plugit/core"
 )
 
 var t0 = time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC)
@@ -207,13 +207,13 @@ func TestRecorder(t *testing.T) {
 	rec := NewRecorder(db, 8, func(err error) { failures = append(failures, err) })
 	start := time.Now()
 	for range 2000 {
-		rec.Record(mcpserver.CallRecord{Time: t0, API: "pets", Tool: "x", Outcome: mcpserver.OutcomeOK})
+		rec.Record(core.CallRecord{Time: t0, API: "pets", Tool: "x", Outcome: "ok"})
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("Record blocked for %v", d)
 	}
 	rec.Close()
-	rec.Record(mcpserver.CallRecord{Time: t0, API: "pets", Tool: "late", Outcome: mcpserver.OutcomeOK})
+	rec.Record(core.CallRecord{Time: t0, API: "pets", Tool: "late", Outcome: "ok"})
 	got, _ := db.List(t.Context(), Filter{Limit: 5000})
 	if int64(len(got))+rec.Dropped() != 2000 {
 		t.Errorf("stored %d + dropped %d != 2000", len(got), rec.Dropped())
@@ -251,14 +251,14 @@ func TestOldDBMovedAside(t *testing.T) {
 	}
 }
 
-// The background Recorder is what serve hands mcpserver: it takes a
+// The background Recorder is what serve hands its server: it takes a
 // CallRecord and stores it as a Call with the same fields.
 func TestStoreImplementsRecorder(t *testing.T) {
 	db, _ := open(t)
-	var rec mcpserver.Recorder = NewRecorder(db, 8, nil)
-	in := mcpserver.CallRecord{
+	var rec core.Recorder = NewRecorder(db, 8, nil)
+	in := core.CallRecord{
 		Time: t0, API: "pets", Toolset: "default", Tool: "listPets", Op: "GET /pets",
-		Outcome: mcpserver.OutcomeUpstreamError, Code: "HTTP 500", Duration: 3 * time.Millisecond, Bytes: 17,
+		Outcome: "upstream_error", Code: "HTTP 500", Duration: 3 * time.Millisecond, Bytes: 17,
 		Args: json.RawMessage(`{"limit":5}`), Preview: "preview", Error: "boom",
 	}
 	rec.Record(in)

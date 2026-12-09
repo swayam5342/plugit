@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -17,14 +15,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/schema"
 	"github.com/swayam5342/plugit/internal/secrets"
 	"github.com/swayam5342/plugit/internal/tui"
 )
@@ -72,7 +64,7 @@ confirmation ask for it on the terminal (or pass --yes).`,
 					stderr:   cmd.ErrOrStderr(),
 					resolver: secrets.NewResolver(),
 					keyring:  secrets.OSKeyring{},
-					parse:    isolate.Parse,
+					parse:    core.Load,
 					info:     info,
 				},
 				out: cmd.OutOrStdout(),
@@ -100,39 +92,46 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 	if err != nil {
 		return err
 	}
-	st, err := findTool(a.tools, toolName, a.toolset)
+	// Build the server once, as serve would, so a setup error shows before
+	// any call and its warnings show once; calls then log nothing more.
+	srv, err := newServer(ctx, a)
 	if err != nil {
 		return err
 	}
-	t := st.Tool
+	_ = srv.Close()
+	a.server.Logger = nil
+	raw, err := findTool(a.server.Selected.Tools(), toolName, a.toolset)
+	if err != nil {
+		return err
+	}
+	t := core.Prepare(raw, a.hidden)
 
-	dec := policy.Check(t.Safety, a.cfg.PolicyMode(), st.Override)
-	if dec.Decision == policy.Deny {
-		return fmt.Errorf("%s: denied by policy: %s (see policy.mode and the toolset's policy overrides in plugit.yaml)", t.Name, dec.Reason)
+	decision, reason := core.Decide(t.Safety, a.cfg.PolicyMode(), a.cfg.Toolsets[a.toolset].Tools[string(t.Key)].Policy)
+	if decision == "deny" {
+		return fmt.Errorf("%s: denied by policy: %s (see policy.mode and the toolset's policy overrides in plugit.yaml)", t.Name, reason)
 	}
 	if d.form != nil && len(f.args) == 0 {
 		confirm := ""
-		if dec.Decision == policy.Confirm && !f.yes {
+		if decision == "confirm" && !f.yes {
 			confirm = "This tool needs confirmation"
-			if r := dec.Reason; r != "" {
-				confirm = strings.ToUpper(r[:1]) + r[1:]
+			if reason != "" {
+				confirm = strings.ToUpper(reason[:1]) + reason[1:]
 			}
 		}
-		return d.form(ctx, tui.TryInput{API: a.cfg.Name, Tool: t, Mode: a.cfg.PolicyMode(), Confirm: confirm,
-			Describe: protoDescribe(model.Protocol(a.cfg.Protocol)),
-			Send:     func(ctx context.Context, values map[string]string) tui.TryResult { return formSend(ctx, a, st, values) }})
+		// The form asks for the confirmation itself before it sends.
+		return d.form(ctx, tui.TryInput{API: a.cfg.Name, Tool: raw, Hidden: a.hidden, Mode: a.cfg.PolicyMode(), Confirm: confirm,
+			Describe: core.Describe,
+			Send:     func(ctx context.Context, values map[string]string) tui.TryResult { return formSend(ctx, a, t, values) }})
 	}
 
-	switch dec.Decision {
-	case policy.Allow:
-	case policy.Confirm:
+	if decision == "confirm" {
 		ok := f.yes
 		if !ok && d.confirm == nil {
-			return fmt.Errorf("%s: %s and needs confirmation: run it from a terminal, or pass --yes", t.Name, dec.Reason)
+			return fmt.Errorf("%s: %s and needs confirmation: run it from a terminal, or pass --yes", t.Name, reason)
 		}
 		if !ok {
-			badge, target := describeFor(model.Protocol(a.cfg.Protocol), t)
-			if ok, err = d.confirm(fmt.Sprintf("%s (%s %s) %s. Make this call?", t.Name, badge, target, dec.Reason)); err != nil {
+			badge, target := core.Describe(t)
+			if ok, err = d.confirm(fmt.Sprintf("%s (%s %s) %s. Make this call?", t.Name, badge, target, reason)); err != nil {
 				return err
 			}
 		}
@@ -141,7 +140,7 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 		}
 	}
 
-	r, err := callTool(ctx, a, st, f.args, d.out)
+	r, err := callTool(ctx, a, t, f.args, d.out)
 	if err != nil {
 		return err
 	}
@@ -154,32 +153,29 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 	return nil
 }
 
-// callTool validates name=value arguments and makes the call, writing the
-// redacted request to reqOut. Policy has already been checked.
-func callTool(ctx context.Context, a *active, st mcpserver.Tool, kv []string, reqOut io.Writer) (invoke.Result, error) {
-	t := st.Tool
+// callTool turns name=value arguments into a call of t (prepared) and makes
+// it, writing the redacted request to reqOut. Policy has already been
+// checked, and a confirmation asked for, so the call is Confirmed.
+func callTool(ctx context.Context, a *active, t model.Tool, kv []string, reqOut io.Writer) (core.Result, error) {
 	args, err := parseTryArgs(t, kv)
 	if err != nil {
-		return invoke.Result{}, fmt.Errorf("%s: %w", t.Name, err)
+		return core.Result{}, fmt.Errorf("%s: %w", t.Name, err)
 	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return invoke.Result{}, fmt.Errorf("%s: %w", t.Name, err)
+	printed := false
+	var werr error
+	r, err := core.Invoke(ctx, a.server, t.Name, args, core.InvokeOptions{Confirmed: true, Trace: func(req core.Request) {
+		printed = true
+		if werr == nil {
+			werr = printRequest(reqOut, req)
+		}
+	}})
+	if err != nil && r == (core.Result{}) {
+		return r, err // the zero Result: refused before trying the call (Invoke's contract)
 	}
-	if err := schema.NewValidator(t).Validate(raw); err != nil {
-		return invoke.Result{}, errors.New(a.red.String(t.Name + ": " + err.Error()))
+	if werr != nil {
+		return r, werr
 	}
-	decoded, err := schema.DecodeArgs(raw)
-	if err != nil {
-		return invoke.Result{}, fmt.Errorf("%s: %w", t.Name, err)
-	}
-	rec := &printingDoer{next: a.doer, out: reqOut, red: a.red}
-	ir := invoke.Perform(ctx, invoke.Deps{
-		Proto: a.proto, Doer: rec, Cred: a.cred,
-		Endpoint: a.endpoint, Redactor: a.red,
-	}, t, decoded, st.Fields)
-	r := ir
-	if !rec.printed {
+	if !printed {
 		if _, err := fmt.Fprintln(reqOut, "→ (no request sent)"); err != nil {
 			return r, err
 		}
@@ -189,28 +185,28 @@ func callTool(ctx context.Context, a *active, st mcpserver.Tool, kv []string, re
 
 // formSend is the Try it screen's Send: field values as typed become
 // name=value arguments, exactly as with --arg.
-func formSend(ctx context.Context, a *active, st mcpserver.Tool, values map[string]string) tui.TryResult {
+func formSend(ctx context.Context, a *active, t model.Tool, values map[string]string) tui.TryResult {
 	kv := make([]string, 0, len(values))
 	for _, k := range slices.Sorted(maps.Keys(values)) {
 		kv = append(kv, k+"="+values[k])
 	}
 	var req bytes.Buffer
-	r, err := callTool(ctx, a, st, kv, &req)
+	r, err := callTool(ctx, a, t, kv, &req)
 	if err != nil {
-		return tui.TryResult{Request: a.red.String(req.String()), Err: a.red.String(err.Error())}
+		return tui.TryResult{Request: a.redact(req.String()), Err: a.redact(err.Error())}
 	}
 	return tui.TryResult{Request: req.String(), Status: r.Status, Response: r.Text, IsError: r.IsError}
 }
 
-func findTool(tools []mcpserver.Tool, name, toolset string) (mcpserver.Tool, error) {
-	for _, st := range tools {
-		if st.Tool.Name == name || string(st.Tool.Key) == name {
-			return st, nil
+func findTool(tools []model.Tool, name, toolset string) (model.Tool, error) {
+	for _, t := range tools {
+		if t.Name == name || string(t.Key) == name {
+			return t, nil
 		}
 	}
 	names := make([]string, 0, len(tools))
-	for _, st := range tools {
-		names = append(names, st.Tool.Name)
+	for _, t := range tools {
+		names = append(names, t.Name)
 	}
 	slices.Sort(names)
 	shown := names[:min(len(names), 20)]
@@ -218,7 +214,7 @@ func findTool(tools []mcpserver.Tool, name, toolset string) (mcpserver.Tool, err
 	if len(names) > len(shown) {
 		more = fmt.Sprintf(" and %d more", len(names)-len(shown))
 	}
-	return mcpserver.Tool{}, fmt.Errorf("no tool %q in toolset %s (tools: %s%s)", name, toolset, strings.Join(shown, ", "), more)
+	return model.Tool{}, fmt.Errorf("no tool %q in toolset %s (tools: %s%s)", name, toolset, strings.Join(shown, ", "), more)
 }
 
 // parseTryArgs turns --arg name=value into arguments. Values for parameters
@@ -264,38 +260,22 @@ func isStringParam(t model.Tool, name string) bool {
 	return false
 }
 
-type printingDoer struct {
-	next    httpx.Doer
-	out     io.Writer
-	red     *redact.Redactor
-	printed bool
-}
-
-func (p *printingDoer) Do(req *http.Request) (*http.Response, error) {
-	p.printed = true
+// printRequest writes req (already redacted) as try shows it: the method
+// and URL, the headers, and the body up to maxShownBody bytes.
+func printRequest(w io.Writer, req core.Request) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "→ %s %s\n", req.Method, p.red.URL(req.URL))
-	h := p.red.Header(req.Header)
-	for _, k := range slices.Sorted(maps.Keys(h)) {
-		for _, v := range h[k] {
+	fmt.Fprintf(&b, "→ %s %s\n", req.Method, req.URL)
+	for _, k := range slices.Sorted(maps.Keys(req.Header)) {
+		for _, v := range req.Header[k] {
 			fmt.Fprintf(&b, "  %s: %s\n", k, v)
 		}
 	}
-	if req.GetBody != nil {
-		if body, err := req.GetBody(); err == nil {
-			data, _ := io.ReadAll(io.LimitReader(body, maxShownBody+1))
-			_ = body.Close()
-			if len(data) > 0 {
-				shown := p.red.Bytes(data[:min(len(data), maxShownBody)])
-				fmt.Fprintf(&b, "\n%s\n", bytes.TrimRight(shown, "\n"))
-				if len(data) > maxShownBody {
-					b.WriteString("[body truncated]\n")
-				}
-			}
+	if data := req.Body; len(data) > 0 {
+		fmt.Fprintf(&b, "\n%s\n", bytes.TrimRight(data[:min(len(data), maxShownBody)], "\n"))
+		if len(data) > maxShownBody {
+			b.WriteString("[body truncated]\n")
 		}
 	}
-	if _, err := io.WriteString(p.out, tui.SafeText(b.String())); err != nil {
-		return nil, err
-	}
-	return p.next.Do(req)
+	_, err := io.WriteString(w, tui.SafeText(b.String()))
+	return err
 }

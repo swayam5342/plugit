@@ -11,11 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 func addEnv(t *testing.T) (config.Paths, addDeps, *bytes.Buffer) {
@@ -26,14 +24,14 @@ func addEnv(t *testing.T) (config.Paths, addDeps, *bytes.Buffer) {
 		paths:   p,
 		out:     out,
 		stderr:  &bytes.Buffer{},
-		parse:   isolate.Parse,
+		parse:   core.Load,
 		info:    BuildInfo{Version: "v0.0.0-test"},
 		confirm: yes,
 	}, out
 }
 
 func addSettingsFor(spec string, mut func(*addSettings)) addSettings {
-	s := addSettings{name: "pets", spec: spec, mode: policy.ReadOnly, maxTools: defaultMaxTools}
+	s := addSettings{name: "pets", spec: spec, mode: "read-only", maxTools: defaultMaxTools}
 	if mut != nil {
 		mut(&s)
 	}
@@ -62,7 +60,7 @@ func TestAddSavesPickerMode(t *testing.T) {
 	pick := pickKeys(&in, "GET /pets", "POST /pets")
 	d.pick = func(ctx context.Context, got pickInput) (pickResult, error) {
 		r, err := pick(ctx, got)
-		r.mode = policy.ConfirmWrites
+		r.mode = "confirm-writes"
 		return r, err
 	}
 	d.confirm = func(string) (bool, error) { return true, nil }
@@ -70,14 +68,14 @@ func TestAddSavesPickerMode(t *testing.T) {
 	if err := addAPI(t.Context(), addSettingsFor(specPath, nil), d); err != nil {
 		t.Fatal(err)
 	}
-	if in.mode != policy.ReadOnly {
+	if in.mode != "read-only" {
 		t.Errorf("picker started in %q, want the --mode default read-only", in.mode)
 	}
 	cfg, err := config.LoadAPI(p, "pets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Policy.Mode != string(policy.ConfirmWrites) {
+	if cfg.Policy.Mode != "confirm-writes" {
 		t.Errorf("saved policy.mode = %q, want confirm-writes", cfg.Policy.Mode)
 	}
 }
@@ -108,7 +106,7 @@ func TestAddWithPicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Endpoint != up.URL || cfg.Prefix != "pp" || cfg.PolicyMode() != policy.ReadOnly || cfg.Source.URL != specPath {
+	if cfg.Endpoint != up.URL || cfg.Prefix != "pp" || cfg.PolicyMode() != "read-only" || cfg.Source.URL != specPath {
 		t.Errorf("config = %+v", cfg)
 	}
 	if len(cfg.Source.SHA256) != 64 {
@@ -129,7 +127,7 @@ func TestAddWithPicker(t *testing.T) {
 		}
 	}
 
-	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, ingest.Request) (*model.Manifest, error) {
+	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
 		t.Error("serve re-parsed right after add")
 		return nil, fmt.Errorf("unexpected")
 	}))
@@ -372,10 +370,10 @@ func TestCacheHitAfterAdd(t *testing.T) {
 			p, d, _ := addEnv(t)
 			s := addSettingsFor(tc.spec, nil)
 			tc.mut(&s, &d)
-			var last ingest.Request
-			d.parse = func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+			var last core.LoadOptions
+			d.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
 				last = req
-				return isolate.Parse(ctx, data, req)
+				return core.Load(ctx, data, req)
 			}
 			if err := addAPI(t.Context(), s, d); err != nil {
 				t.Fatalf("add: %v", err)
@@ -384,16 +382,16 @@ func TestCacheHitAfterAdd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := last.Canonical()
+			got, err := last.CacheKey()
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := cfg.ParseRequest().Canonical()
+			want, err := cfg.ParseRequest().CacheKey()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(got, want) {
-				t.Errorf("add's last parse request = %s\nwant cfg.ParseRequest() = %s", got, want)
+			if got != want {
+				t.Errorf("add's last parse request key = %s\nwant cfg.ParseRequest()'s = %s", got, want)
 			}
 			var parses atomic.Int32
 			m, err := loadManifest(t.Context(), p, cfg, runDeps{parse: countingParse(&parses), info: d.info}, slog.New(slog.DiscardHandler))

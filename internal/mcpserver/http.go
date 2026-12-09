@@ -57,21 +57,22 @@ func ListenAddr(s string) (string, error) {
 	return net.JoinHostPort(ip.String(), port), nil
 }
 
-// HTTPHandler serves cfg's tools over Streamable HTTP at /mcp, guarded as
-// SPEC T15 requires: every request needs "Authorization: Bearer <token>"
-// (compared in constant time), a browser Origin must be a loopback origin,
-// cross-site browser requests are refused, and the Host must be loopback
-// (DNS rebinding; the SDK checks this too). It returns New's error when cfg
-// is incomplete.
+// HTTPHandler serves cfg's tools over Streamable HTTP at /mcp, behind
+// Guard. It returns New's error when cfg is incomplete.
 func HTTPHandler(cfg Config, token string, logger *slog.Logger) (http.Handler, error) {
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
 	srv, err := New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	mcpHandler := StreamableHandler(srv, logger)
+	return Guard(StreamableHandler(srv, logger), token), nil
+}
+
+// Guard serves mcpHandler at /mcp, guarded as SPEC T15 requires: every
+// request needs "Authorization: Bearer <token>" (compared in constant time),
+// a browser Origin must be a loopback origin, cross-site browser requests
+// are refused, and the Host must be loopback (DNS rebinding; the SDK checks
+// this too). An empty token refuses every request.
+func Guard(mcpHandler http.Handler, token string) http.Handler {
 	want := []byte("Bearer " + token)
 	mux := http.NewServeMux()
 	mux.Handle(HTTPPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +94,7 @@ func HTTPHandler(cfg Config, token string, logger *slog.Logger) (http.Handler, e
 		}
 		mcpHandler.ServeHTTP(w, r)
 	}))
-	return mux, nil
+	return mux
 }
 
 // StreamableHandler is srv's bare Streamable HTTP endpoint: the session idle
@@ -128,18 +129,14 @@ func loopbackOrigin(origin string) bool {
 	return loopbackHost(u.Host)
 }
 
-// ServeHTTP listens on addr (see ListenAddr) and serves until ctx is done.
-// ready, if set, gets the endpoint URL once listening.
-func ServeHTTP(ctx context.Context, cfg Config, addr, token string, ready func(endpoint string)) error {
+// ServeHTTP listens on addr (see ListenAddr) and serves mcpHandler behind
+// Guard with token until ctx is done. ready, if set, gets the endpoint URL
+// once listening.
+func ServeHTTP(ctx context.Context, mcpHandler http.Handler, addr, token string, logger *slog.Logger, ready func(endpoint string)) error {
 	if token == "" {
 		return errors.New("the HTTP transport needs a token")
 	}
 	addr, err := ListenAddr(addr)
-	if err != nil {
-		return err
-	}
-	logger := cfg.Logger
-	handler, err := HTTPHandler(cfg, token, logger)
 	if err != nil {
 		return err
 	}
@@ -148,7 +145,7 @@ func ServeHTTP(ctx context.Context, cfg Config, addr, token string, ready func(e
 		return fmt.Errorf("listening on %s: %w", addr, err)
 	}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           Guard(mcpHandler, token),
 		ReadHeaderTimeout: httpHeaderTimeout,
 		IdleTimeout:       httpIdleTimeout,
 		ErrorLog:          slog.NewLogLogger(cmpLogger(logger).Handler(), slog.LevelWarn),

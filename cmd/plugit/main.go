@@ -5,8 +5,8 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/cli"
-	"github.com/swayam5342/plugit/internal/isolate"
 )
 
 // go build -ldflags "-X main.version=v0.1.0 -X main.commit=abc1234 -X main.date=2026-11-12T00:00:00Z"
@@ -18,8 +18,8 @@ var (
 
 func main() {
 	// First, before anything else runs: a parse child only parses.
-	if isolate.IsParseChild() {
-		os.Exit(isolate.RunParseChild())
+	if core.IsParseChild() {
+		os.Exit(core.RunParseChild())
 	}
 	info := cli.BuildInfo{Version: version, Commit: commit, Date: date}
 	if bi, ok := debug.ReadBuildInfo(); ok {

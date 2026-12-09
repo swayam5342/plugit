@@ -51,11 +51,7 @@ type ParseRunner struct {
 // ErrUnsupportedSpec, ErrParseTimeout, ErrParserCrashed or ErrNoChildHook
 // where they apply.
 func Load(ctx context.Context, data []byte, o LoadOptions) (*model.Manifest, error) {
-	req := ingest.Request{Format: o.Format, Options: ingest.Options{
-		Prefix: o.Prefix, AllowUnsafePaths: o.AllowUnsafePaths,
-		SelectionDepth: o.SelectionDepth, MaxFields: o.MaxFields, ResponseFields: o.ResponseFields,
-		Endpoint: o.Endpoint,
-	}}
+	req := o.request()
 	var m *model.Manifest
 	var err error
 	if o.Trusted {

@@ -18,7 +18,6 @@ import (
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/curate"
 	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/invoke"
 	"github.com/swayam5342/plugit/internal/jsonpick"
 	"github.com/swayam5342/plugit/internal/mcpserver"
 	"github.com/swayam5342/plugit/internal/policy"
@@ -54,6 +53,7 @@ type Server struct {
 	mcp    *mcp.Server
 	http   http.Handler
 	client upstream
+	logger *slog.Logger
 	ctx    context.Context
 	cancel context.CancelFunc
 	once   sync.Once
@@ -73,7 +73,7 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 		return nil, err
 	}
 	sctx, cancel := context.WithCancel(ctx)
-	s := &Server{mcp: srv, http: mcpserver.StreamableHandler(srv, mc.Logger), client: client, ctx: sctx, cancel: cancel}
+	s := &Server{mcp: srv, http: mcpserver.StreamableHandler(srv, mc.Logger), client: client, logger: mc.Logger, ctx: sctx, cancel: cancel}
 	context.AfterFunc(sctx, s.shutdown)
 	return s, nil
 }
@@ -131,6 +131,27 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+// ListenAddr checks and normalizes a ServeLoopback address: it must be on
+// loopback ("127.0.0.1:8931", "[::1]:8931"); ":8931" and "8931" mean
+// 127.0.0.1:8931, and "localhost" is 127.0.0.1.
+func ListenAddr(addr string) (string, error) { return mcpserver.ListenAddr(addr) }
+
+// ServeLoopback serves MCP over Streamable HTTP at http://addr/mcp until ctx
+// is done or the server stops, guarded for a local client: addr must be
+// loopback (ListenAddr), every request needs "Authorization: Bearer
+// <token>" (a non-empty token, compared in constant time), and a request
+// with a non-loopback Host or browser Origin, or a cross-site one, is
+// refused. ready, when set, gets the endpoint URL once listening.
+func (s *Server) ServeLoopback(ctx context.Context, addr, token string, ready func(url string)) error {
+	if s.ctx.Err() != nil {
+		return http.ErrServerClosed
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
+	return mcpserver.ServeHTTP(ctx, s.Handler(), addr, token, s.logger, ready)
+}
+
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
@@ -166,6 +187,10 @@ func build(ctx context.Context, cfg ServerConfig) (mcpserver.Config, upstream, e
 	if err != nil {
 		return mc, nil, err
 	}
+	// Fixed params are checked before any secret is resolved, as config does.
+	if err := checkFixed(cfg.Fixed); err != nil {
+		return mc, nil, err
+	}
 	var cred Credential
 	if cfg.Credentials != nil {
 		if cred, err = cfg.Credentials.Credential(ctx); err != nil {
@@ -176,21 +201,16 @@ func build(ctx context.Context, cfg ServerConfig) (mcpserver.Config, upstream, e
 	if err != nil {
 		return mc, nil, err
 	}
-	if err := checkFixed(cfg.Fixed); err != nil {
-		return mc, nil, err
-	}
-	sends := cred.Type != "" && cred.Type != "none"
+	sends := sendsCredential(cred)
 	var fixedSecrets []string
 	for _, f := range cfg.Fixed {
 		hidden = append(hidden, f.Name)
 		if f.Secret && f.Value != "" {
 			sends = true
 			fixedSecrets = append(fixedSecrets, f.Value)
-			if tok := redact.SchemeToken(f.Value); tok != "" {
-				fixedSecrets = append(fixedSecrets, tok)
-			}
 		}
 	}
+	fixedSecrets = withSchemeTokens(fixedSecrets)
 	if sends && !cfg.Network.AllowInsecure {
 		if err := checkCredentialTransport(endpoint, "endpoint"); err != nil {
 			return mc, nil, err
@@ -226,8 +246,7 @@ func build(ctx context.Context, cfg ServerConfig) (mcpserver.Config, upstream, e
 		log = &mcpserver.CallLog{Recorder: recorder{cfg.Recorder}, API: cfg.API, Toolset: cfg.Toolset,
 			Args: mcpserver.LogArgs(cmp.Or(cfg.LogArgs, string(mcpserver.LogArgsRedacted))), Preview: cfg.LogPreview}
 	}
-	ic := invoke.Credential{Type: cred.Type, Header: cred.Header, Param: cred.Param, Secret: cred.Secret,
-		Token: cred.Token, Unauthorized: cred.Unauthorized, Extra: cred.Extra}
+	ic := cred.invoke()
 	client := clients{api: httpx.NewClient(netOpts), more: cred.release}
 	return mcpserver.Config{
 		Name: cfg.Name, Version: cfg.Version, Tools: tools, Mode: mode, Cred: ic, Endpoint: endpoint, Proto: proto,
@@ -293,7 +312,7 @@ func overrideDocs(m *model.Manifest, toolset string, sel []curate.Selected) (map
 	}
 	if len(problems) > 0 {
 		slices.Sort(problems)
-		return nil, fmt.Errorf("toolset %q: response fields that don't compile against the schema (%s)", toolset, strings.Join(problems, "; "))
+		return nil, fmt.Errorf("toolset %q: %w (%s)", toolset, ErrResponseFields, strings.Join(problems, "; "))
 	}
 	docs := map[model.OpKey]string{}
 	for key, doc := range m.GraphQL.OverrideDocs[toolset] {

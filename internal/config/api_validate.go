@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -11,12 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/formats"
-	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/naming"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/schema"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -41,7 +36,7 @@ func checkAuthType(proto model.Protocol, t string) error {
 		names[i] = string(at)
 	}
 	return fmt.Errorf("%q: needs a newer plugit (this one knows %s and %s)",
-		naming.CleanText(t, 40), strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
+		core.CleanText(t, 40), strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
 }
 
 var (
@@ -85,9 +80,9 @@ func (c *API) Validate() error {
 		bad("source.sha256", "must be 64 lowercase hex characters")
 	}
 	if c.Source.Format != "" {
-		if names := formats.NamesFor(proto); !slices.Contains(names, c.Source.Format) {
+		if names := core.FormatNames(proto); !slices.Contains(names, c.Source.Format) {
 			bad("source.format", "%q is not a %s format (use %s)",
-				naming.CleanText(c.Source.Format, 40), proto, strings.Join(names, " or "))
+				core.CleanText(c.Source.Format, 40), proto, strings.Join(names, " or "))
 		}
 	}
 	if err := validateEndpoint(c.Endpoint); err != nil {
@@ -105,7 +100,7 @@ func (c *API) Validate() error {
 			bad(field+".name", "must be a non-empty name without spaces or control characters")
 		case seen[strings.ToLower(f.Name)]:
 			bad(field+".name", "%q is listed twice", f.Name)
-		case f.In == "header" && (!headerNameRe.MatchString(f.Name) || schema.IsForbiddenHeader(f.Name)):
+		case f.In == "header" && (!headerNameRe.MatchString(f.Name) || core.IsForbiddenHeader(f.Name)):
 			bad(field+".name", "%q can't be a fixed header (auth and hop-by-hop headers are set by plugit)", f.Name)
 		}
 		seen[strings.ToLower(f.Name)] = true
@@ -132,22 +127,22 @@ func (c *API) Validate() error {
 		}
 	}
 
-	if _, err := policy.ParseMode(c.Policy.Mode); err != nil {
+	if err := core.CheckMode(c.Policy.Mode); err != nil {
 		wrap("policy.mode", err)
 	}
 	if c.Policy.RateLimit != "" {
-		if _, err := policy.ParseRate(c.Policy.RateLimit); err != nil {
-			bad("policy.rate_limit", "%q: %v", naming.CleanText(c.Policy.RateLimit, 40), err)
+		if err := core.CheckRate(c.Policy.RateLimit); err != nil {
+			bad("policy.rate_limit", "%q: %v", core.CleanText(c.Policy.RateLimit, 40), err)
 		}
 	}
 
 	switch c.Log.Args {
 	case LogArgsNone, LogArgsRedacted, LogArgsFull:
 	default:
-		bad("log.args", "%q: use none, redacted or full", naming.CleanText(string(c.Log.Args), 40))
+		bad("log.args", "%q: use none, redacted or full", core.CleanText(string(c.Log.Args), 40))
 	}
 	if c.Log.Retention != "" && !validRetention(c.Log.Retention) {
-		bad("log.retention", "%q: use days (30d) or a duration (72h)", naming.CleanText(c.Log.Retention, 40))
+		bad("log.retention", "%q: use days (30d) or a duration (72h)", core.CleanText(c.Log.Retention, 40))
 	}
 	if msg := checkLintRules(c.Lint.Ignore); msg != "" {
 		bad("lint.ignore", "%s", msg)
@@ -210,7 +205,7 @@ func (c *API) validateAuth(proto model.Protocol, bad func(string, string, ...any
 		}
 	case AuthHeader:
 		if !headerNameRe.MatchString(a.Header) ||
-			(schema.IsForbiddenHeader(a.Header) && !strings.EqualFold(a.Header, "Authorization")) {
+			(core.IsForbiddenHeader(a.Header) && !strings.EqualFold(a.Header, "Authorization")) {
 			bad("auth.header", "must be a valid header name other than an auth or hop-by-hop header like Host or Cookie")
 		}
 		if a.Param != "" {
@@ -239,32 +234,32 @@ func (c *API) validateAuth(proto model.Protocol, bad func(string, string, ...any
 }
 
 func (c *API) validateToolset(name string, ts Toolset, bad func(string, string, ...any), wrap func(string, error)) {
-	field := "toolsets." + naming.CleanText(name, 64)
+	field := "toolsets." + core.CleanText(name, 64)
 	proto := model.Protocol(c.Protocol)
 	if !model.KnownProtocol(proto) {
 		proto = model.REST
 	}
 	if !apiNameRe.MatchString(name) {
-		bad("toolsets", "toolset name %q: use lowercase letters, digits, '-' or '_'", naming.CleanText(name, 64))
+		bad("toolsets", "toolset name %q: use lowercase letters, digits, '-' or '_'", core.CleanText(name, 64))
 	}
 	for key, o := range ts.Tools {
 		k := model.OpKey(key)
-		kf := field + ".tools[" + naming.CleanText(key, 120) + "]"
+		kf := field + ".tools[" + core.CleanText(key, 120) + "]"
 		if !model.KeyValid(proto, k) || (proto == model.REST && key != k.Method()+" "+k.Path()) {
 			bad(kf, "not a valid %s tool key (REST keys look like \"GET /pets/{id}\")", proto)
 		}
-		if o.Name != "" && !naming.ValidToolName(o.Name) {
-			bad(kf+".name", "use 1-%d letters, digits, '_' or '-'", naming.MaxNameLen)
+		if o.Name != "" && !core.ValidToolName(o.Name) {
+			bad(kf+".name", "use 1-%d letters, digits, '_' or '-'", core.MaxNameLen)
 		}
-		if _, err := policy.ParseOverride(o.Policy); err != nil {
+		if err := core.CheckPolicy(o.Policy); err != nil {
 			wrap(kf+".policy", err)
 		}
 		if o.RateLimit != "" {
-			if _, err := policy.ParseRate(o.RateLimit); err != nil {
-				bad(kf+".rate_limit", "%q: %v", naming.CleanText(o.RateLimit, 40), err)
+			if err := core.CheckRate(o.RateLimit); err != nil {
+				bad(kf+".rate_limit", "%q: %v", core.CleanText(o.RateLimit, 40), err)
 			}
 		}
-		if _, err := jsonpick.Parse(o.ResponseFields); err != nil {
+		if err := core.ValidateResponseFields(o.ResponseFields); err != nil {
 			wrap(kf+".response_fields", err)
 		}
 		if msg := checkLintRules(o.LintIgnore); msg != "" {
@@ -276,12 +271,12 @@ func (c *API) validateToolset(name string, ts Toolset, bad func(string, string, 
 	}
 	for _, m := range ts.Methods {
 		if !toolMethods[strings.ToUpper(m)] {
-			bad(field+".methods", "%q is not an HTTP method plugit serves", naming.CleanText(m, 20))
+			bad(field+".methods", "%q is not an HTTP method plugit serves", core.CleanText(m, 20))
 		}
 	}
 	for _, s := range ts.Safety {
 		if _, ok := model.ParseSafety(s); !ok {
-			bad(field+".safety", "%q: use read-only, write or destructive", naming.CleanText(s, 20))
+			bad(field+".safety", "%q: use read-only, write or destructive", core.CleanText(s, 20))
 		}
 	}
 	for _, tag := range ts.IncludeTags {
@@ -327,7 +322,7 @@ func (c *API) validateOAuth(bad func(string, string, ...any), wrap func(string, 
 		}
 		return false
 	default:
-		bad("auth.flow", "%q: use client_credentials or device_code", naming.CleanText(a.Flow, 40))
+		bad("auth.flow", "%q: use client_credentials or device_code", core.CleanText(a.Flow, 40))
 		return false
 	}
 }
@@ -339,12 +334,8 @@ func validateOAuthURL(raw string) error {
 	if err := validateEndpoint(raw); err != nil {
 		return err
 	}
-	u, _ := url.Parse(raw)
-	if u.Scheme == "http" {
-		host := u.Hostname()
-		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
-			return errors.New("must be https (plain http is only allowed to localhost)")
-		}
+	if core.InsecureEndpoint(raw) {
+		return errors.New("must be https (plain http is only allowed to localhost)")
 	}
 	return nil
 }
@@ -388,12 +379,7 @@ func (c *API) hasCredential() bool {
 // credential is sent (SPEC T8), unless allowInsecure is on. The URL is never
 // echoed.
 func CheckCredentialTransport(baseURL string, allowInsecure bool) error {
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "http" || allowInsecure {
-		return nil
-	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback()) {
+	if allowInsecure || !core.InsecureEndpoint(baseURL) {
 		return nil
 	}
 	return errors.New("must be https when a credential is configured: plain http would send it unencrypted " +
@@ -408,7 +394,7 @@ func checkLintRules(rules []string) string {
 	for _, r := range rules {
 		switch {
 		case !lintRuleRe.MatchString(r):
-			return fmt.Sprintf("%q is not a lint rule: use IDs like L017", naming.CleanText(r, 20))
+			return fmt.Sprintf("%q is not a lint rule: use IDs like L017", core.CleanText(r, 20))
 		case seen[r]:
 			return r + " is listed twice"
 		}

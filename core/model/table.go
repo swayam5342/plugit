@@ -70,7 +70,7 @@ func KnownProtocol(p Protocol) bool {
 
 // Protocols lists every protocol the P3 table defines, sorted by name. The
 // slice is fresh on each call. Callers that must handle each protocol (the
-// CLI's resolveProto and describeFor switches, and the test that keeps them
+// core's resolveProto and Describe switches, and the test that keeps them
 // exhaustive) iterate this rather than keeping their own list.
 func Protocols() []Protocol { return slices.Sorted(maps.Keys(protoTable)) }
 

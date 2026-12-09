@@ -12,16 +12,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/naming"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/schema"
 	"github.com/swayam5342/plugit/internal/secrets"
-	"github.com/swayam5342/plugit/internal/spec"
 )
 
 // introspectionQuery is graphql-js's standard introspection query with
@@ -135,8 +130,12 @@ func introspectEndpoint(source, endpointFlag string) (*url.URL, error) {
 // endpoint (plugit add --introspect), so sync introspects again instead of
 // downloading source.url as a spec file.
 func reintrospects(cfg *config.API) bool {
-	return cfg.Source.Format == graphql.FormatIntrospection && cfg.Source.URL == cfg.Endpoint
+	return cfg.Source.Format == formatIntrospection && cfg.Source.URL == cfg.Endpoint
 }
+
+// formatIntrospection is the LoadOptions.Format of a GraphQL introspection
+// result (one of core.FormatNames(model.GraphQL)).
+const formatIntrospection = "graphql-introspection"
 
 // introspectAPI introspects cfg's pinned endpoint with cfg's credential and
 // fixed headers (the only fixed params an introspection request carries),
@@ -167,16 +166,12 @@ func introspectAPI(ctx context.Context, p config.Paths, cfg *config.API, d runDe
 	if d.keyring == nil {
 		d.keyring = secrets.OSKeyring{}
 	}
-	cred, _, err := buildCredential(&draft, d.resolver, d, p, logger)
+	r, err := resolveAPI(&draft, d.resolver, d, p, logger)
 	if err != nil {
 		return nil, "", err
 	}
-	fx, _, err := buildFixedTarget(&draft, d.resolver)
-	if err != nil {
-		return nil, "", err
-	}
-	fx.userAgent = "plugit/" + d.info.withDefaults().Version
-	raw, err = introspect(ctx, endpoint, cred, fx, cfg.Network.AllowPrivate, introspectionDisabledHint)
+	raw, err = introspect(ctx, endpoint, r, "plugit/"+d.info.withDefaults().Version,
+		core.NetworkOptions{AllowPrivate: cfg.Network.AllowPrivate, AllowInsecure: cfg.Network.AllowInsecure}, introspectionDisabledHint)
 	if err != nil {
 		return nil, "", err
 	}
@@ -186,17 +181,17 @@ func introspectAPI(ctx context.Context, p config.Paths, cfg *config.API, d runDe
 
 // introspect POSTs the standard introspection query to the pinned endpoint
 // and returns the raw result, unparsed (it is parsed in the isolate child).
-// The request goes through httpx with the spec loader's limits (size and
-// time caps, the SSRF guard, allowPrivate honored, same-origin redirects
-// only). invoke.Fetch attaches cred only to the endpoint's origin (T8);
-// fx's header items are set as the GraphQL protocol sets fixed headers. A
-// non-2xx status or a result over the cap is an error. So is a result that
-// carries the credential or a secret fixed value in any encoded form (T11):
-// it would become the snapshot, the manifest and tool descriptions, so
-// invoke.Fetch refuses it and nothing is saved. hint is what to do when the
-// endpoint won't answer (introspectionDisabledHint or runIntrospectionHint),
-// chosen by the calling command.
-func introspect(ctx context.Context, endpoint *url.URL, cred invoke.Credential, fx resolvedFixed, allowPrivate bool, hint string) ([]byte, error) {
+// core.Fetch sends it through the hardened client with the spec loader's
+// limits (size and time caps, the SSRF guard, net.AllowPrivate honored,
+// same-origin redirects only) and attaches r's credential only to the
+// endpoint's origin (T8); r's fixed headers are set as the GraphQL protocol
+// sets them. A non-2xx status or a result over the cap is an error. So is a
+// result that carries the credential or a secret fixed value in any encoded
+// form (T11): it would become the snapshot, the manifest and tool
+// descriptions, so core.Fetch refuses it and nothing is saved. hint is what
+// to do when the endpoint won't answer (introspectionDisabledHint or
+// runIntrospectionHint), chosen by the calling command.
+func introspect(ctx context.Context, endpoint *url.URL, r resolved, userAgent string, net core.NetworkOptions, hint string) ([]byte, error) {
 	where := safeLocation(endpoint.String())
 	body, err := json.Marshal(map[string]string{"query": introspectionQuery})
 	if err != nil {
@@ -206,27 +201,31 @@ func introspect(ctx context.Context, endpoint *url.URL, cred invoke.Credential, 
 	if err != nil {
 		return nil, fmt.Errorf("introspecting %s: %w", where, err)
 	}
-	for _, it := range fx.items {
-		if it.In != "header" {
+	var fixedSecrets []string
+	for _, f := range r.fixed {
+		if f.In != "header" {
 			continue
 		}
-		if schema.IsForbiddenHeader(it.Name) || naming.HasControl(it.Value) {
-			return nil, fmt.Errorf("introspecting %s: fixed header %q can't be sent", where, it.Name)
+		if core.IsForbiddenHeader(f.Name) || strings.ContainsFunc(f.Value, isControl) {
+			return nil, fmt.Errorf("introspecting %s: fixed header %q can't be sent", where, f.Name)
 		}
-		req.Header.Set(it.Name, it.Value)
+		req.Header.Set(f.Name, f.Value)
+		if f.Secret {
+			fixedSecrets = append(fixedSecrets, f.Value)
+		}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/graphql-response+json, application/json")
-	if fx.userAgent != "" {
-		req.Header.Set("User-Agent", fx.userAgent)
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
 	}
 
-	client := httpx.NewClient(httpx.Options{AllowPrivate: allowPrivate, Timeout: spec.DefaultTimeout, MaxResponseBytes: config.MaxSnapshotBytes})
-	red := redact.New(redact.Options{Secrets: fx.secretValues()})
-	data, truncated, status, err := invoke.Fetch(ctx, invoke.Deps{Doer: client, Cred: cred, Endpoint: endpoint, Redactor: red}, req)
+	net.Timeout, net.MaxResponseBytes = introspectTimeout, config.MaxSnapshotBytes
+	data, truncated, status, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: endpoint.String(), Credentials: r.creds,
+		Secrets: fixedSecrets, Network: net})
 	switch {
-	case errors.Is(err, invoke.ErrSecretInResponse):
-		return nil, fmt.Errorf("introspecting %s: %w; refusing to save it or build tools from it", where, invoke.ErrSecretInResponse)
+	case errors.Is(err, core.ErrSecretInResponse):
+		return nil, fmt.Errorf("introspecting %s: %w; refusing to save it or build tools from it", where, core.ErrSecretInResponse)
 	case err != nil:
 		return nil, fmt.Errorf("introspecting %s: %w", where, err)
 	case status < 200 || status > 299:
@@ -234,7 +233,7 @@ func introspect(ctx context.Context, endpoint *url.URL, cred invoke.Credential, 
 		// (Apollo answers HTTP 400); its messages are kept.
 		if msgs, ok := introspectionErrors(data); ok && !truncated {
 			return nil, fmt.Errorf("introspecting %s: HTTP %d %s: the endpoint answered with GraphQL errors and no schema: %s; %s",
-				where, status, http.StatusText(status), red.With(cred.SecretValues()...).String(msgs), hint)
+				where, status, http.StatusText(status), core.Redact(msgs, r.secrets), hint)
 		}
 		return nil, fmt.Errorf("introspecting %s: HTTP %d %s (%s)", where, status, http.StatusText(status), hint)
 	case truncated:
@@ -243,13 +242,19 @@ func introspect(ctx context.Context, endpoint *url.URL, cred invoke.Credential, 
 		return nil, fmt.Errorf("introspecting %s: empty response", where)
 	}
 	if msgs, ok := introspectionErrors(data); ok {
-		// Fetch has already refused a body carrying a secret in play; String
+		// Fetch has already refused a body carrying a secret in play; Redact
 		// also masks known token formats.
 		return nil, fmt.Errorf("introspecting %s: the endpoint answered with GraphQL errors and no schema: %s; %s",
-			where, red.With(cred.SecretValues()...).String(msgs), hint)
+			where, core.Redact(msgs, r.secrets), hint)
 	}
 	return data, nil
 }
+
+// introspectTimeout is the introspection request's timeout: the spec
+// loader's default (FetchSpec with a zero NetworkOptions.Timeout), as it
+// fetches what becomes the spec. core doesn't export that default, so keep
+// the two in step by hand.
+const introspectTimeout = 15 * time.Second
 
 // introspectionDisabledHint and runIntrospectionHint say what to do when an
 // endpoint won't answer the introspection query, for add and sync, and for
@@ -267,7 +272,7 @@ const (
 
 // introspectionErrors reports whether body is a GraphQL errors envelope with
 // no data.__schema (how servers answer when introspection is turned off),
-// and returns its first messages, cleaned (naming.CleanText), capped and
+// and returns its first messages, cleaned (core.CleanText), capped and
 // quoted, for the error. A body with a schema, or that isn't such an
 // envelope, is left to the isolate child to parse and judge.
 //
@@ -302,7 +307,7 @@ func introspectionErrors(body []byte) (string, bool) {
 		if json.Unmarshal(raw, &e) != nil {
 			continue
 		}
-		if m := naming.CleanText(e.Message, maxEnvelopeMessageRune); m != "" {
+		if m := core.CleanText(e.Message, maxEnvelopeMessageRune); m != "" {
 			msgs = append(msgs, `"`+m+`"`)
 		}
 	}

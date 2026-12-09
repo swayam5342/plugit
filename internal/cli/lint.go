@@ -12,21 +12,19 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/lint"
 )
 
-// InputFrom maps cfg to lint's neutral Input: tools as parsed, hidden the
+// InputFrom maps cfg to lint's neutral input: tools as parsed, hidden the
 // parameters plugit fills itself, uns the manifest's unsupported operations.
-func InputFrom(cfg config.API, tools []model.Tool, hidden []string, uns []model.UnsupportedOp) lint.Input {
-	sel := make(map[string]curate.Selection, len(cfg.Toolsets))
+func InputFrom(cfg config.API, tools []model.Tool, hidden []string, uns []model.UnsupportedOp) core.LintInput {
+	sel := make(map[string]core.Selection, len(cfg.Toolsets))
 	for name, ts := range cfg.Toolsets {
 		sel[name] = ts.Selection()
 	}
-	return lint.Input{
+	return core.LintInput{
 		Tools: tools, Selection: sel, Prefix: cfg.Prefix, Mode: cfg.PolicyMode(),
 		HasCredential: sendsSecrets(cfg), Endpoint: cfg.Endpoint, AllowInsecure: cfg.Network.AllowInsecure,
 		Ignore: cfg.Lint.Ignore, Hidden: hidden, Unsupported: uns,
@@ -89,7 +87,7 @@ Exit codes: 0 clean or warnings only, 1 errors found, 2 usage error.`,
 			if err != nil {
 				return err
 			}
-			s.out, s.stderr, s.parse, s.info = cmd.OutOrStdout(), cmd.ErrOrStderr(), isolate.Parse, info
+			s.out, s.stderr, s.parse, s.info = cmd.OutOrStdout(), cmd.ErrOrStderr(), core.Load, info
 			return lintAPI(cmd.Context(), p, args[0], s)
 		},
 	}
@@ -100,9 +98,31 @@ Exit codes: 0 clean or warnings only, 1 errors found, 2 usage error.`,
 
 type lintReport struct {
 	API      string         `json:"api"`
-	Findings []lint.Finding `json:"findings"`
-	Summary  lint.Summary   `json:"summary"`
+	Findings []core.Finding `json:"findings"`
+	Summary  lintSummary    `json:"summary"`
 	Ignored  int            `json:"ignored"`
+}
+
+// lintSummary counts findings by severity.
+type lintSummary struct {
+	Errors   int `json:"errors"`
+	Warnings int `json:"warnings"`
+	Infos    int `json:"infos"`
+}
+
+func summarize(fs []core.Finding) lintSummary {
+	var s lintSummary
+	for _, f := range fs {
+		switch f.Severity {
+		case "error":
+			s.Errors++
+		case "warn":
+			s.Warnings++
+		default:
+			s.Infos++
+		}
+	}
+	return s
 }
 
 func lintAPI(ctx context.Context, p config.Paths, name string, s lintSettings) error {
@@ -121,17 +141,17 @@ func lintAPI(ctx context.Context, p config.Paths, name string, s lintSettings) e
 	if err != nil {
 		return err
 	}
-	fs, ignored := lint.RunCounting(InputFrom(*cfg, m.Tools, hiddenParams(cfg.Auth, cfg.Fixed), m.Unsupported))
+	fs, ignored := core.Lint(InputFrom(*cfg, m.Tools, hiddenParams(cfg.Auth, cfg.Fixed), m.Unsupported))
 	if s.toolset != "" {
-		fs = slices.DeleteFunc(fs, func(f lint.Finding) bool { return f.Toolset != "" && f.Toolset != s.toolset })
+		fs = slices.DeleteFunc(fs, func(f core.Finding) bool { return f.Toolset != "" && f.Toolset != s.toolset })
 	}
-	sum := lint.Summarize(fs)
+	sum := summarize(fs)
 
 	if s.asJSON {
 		enc := json.NewEncoder(s.out)
 		enc.SetIndent("", "  ")
 		if fs == nil {
-			fs = []lint.Finding{}
+			fs = []core.Finding{}
 		}
 		if err := enc.Encode(lintReport{API: name, Findings: fs, Summary: sum, Ignored: ignored}); err != nil {
 			return err
@@ -145,8 +165,8 @@ func lintAPI(ctx context.Context, p config.Paths, name string, s lintSettings) e
 	return nil
 }
 
-func printFindings(w io.Writer, name string, fs []lint.Finding, sum lint.Summary, ignored int) error {
-	marks := map[lint.Severity]string{lint.Error: "✗", lint.Warn: "!", lint.Info: "·"}
+func printFindings(w io.Writer, name string, fs []core.Finding, sum lintSummary, ignored int) error {
+	marks := map[string]string{"error": "✗", "warn": "!", "info": "·"}
 	for _, f := range fs {
 		where := ""
 		if f.Toolset != "" {

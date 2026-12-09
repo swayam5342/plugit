@@ -46,7 +46,8 @@ func IsForbiddenHeader(name string) bool {
 }
 
 // Prepare returns a copy of t with its final parameter list. t is not
-// modified.
+// modified. It is idempotent: preparing a prepared tool with the same
+// Options returns it unchanged.
 func Prepare(t model.Tool, opts Options) model.Tool {
 	out := t
 	out.Params = nil
@@ -82,11 +83,27 @@ func Prepare(t model.Tool, opts Options) model.Tool {
 			continue
 		}
 		p.Hidden = false
+		switch p.Bind.In { // a prepared tool's body: named as bodyParams names it
+		case model.InBodyRoot:
+			p.Name = ns.claimExact("body", "body_payload")
+			continue
+		case model.InBody:
+			if name, ok := ns.claimBodyField(sanitize(p.Bind.Upstream)); ok {
+				p.Name = name
+				continue
+			}
+		}
 		p.Name = ns.claim(sanitize(p.Bind.Upstream), p.Bind.In)
 	}
 	out.Params = kept
 
-	if t.HTTP != nil && t.HTTP.Body != nil {
+	// A prepared tool's body is already flattened: doing it again would
+	// collide with the renamed fields and nest the body, hidden fields and
+	// all, as one visible argument.
+	flattened := slices.ContainsFunc(t.Params, func(p model.Param) bool {
+		return p.Bind.In == model.InBody || p.Bind.In == model.InBodyRoot
+	})
+	if t.HTTP != nil && t.HTTP.Body != nil && !flattened {
 		out.Params = append(out.Params, bodyParams(&out, fx, ns)...)
 	}
 	return out

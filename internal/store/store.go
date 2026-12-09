@@ -25,8 +25,8 @@ import (
 	// Registers the pure-Go "sqlite" database/sql driver.
 	_ "modernc.org/sqlite"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/mcpserver"
 )
 
 // SchemaVersion is the call log's schema version (PRAGMA user_version). It
@@ -384,8 +384,8 @@ func (r *Recorder) loop() {
 }
 
 // Record queues one call without blocking; it makes *Recorder the
-// mcpserver.Recorder serve hands its server. After Close it does nothing.
-func (r *Recorder) Record(rec mcpserver.CallRecord) {
+// core.Recorder serve hands its server. After Close it does nothing.
+func (r *Recorder) Record(rec core.CallRecord) {
 	c := Call{
 		Time: rec.Time, API: rec.API, Toolset: rec.Toolset, Tool: rec.Tool, Op: rec.Op,
 		Outcome: Outcome(rec.Outcome), Code: rec.Code, Duration: rec.Duration, Bytes: rec.Bytes,

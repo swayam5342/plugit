@@ -7,37 +7,28 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/swayam5342/plugit/internal/invoke"
-
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/protocol"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/schema"
 )
 
+// active is a saved API's toolset, ready to serve: the server config with
+// every secret resolved, and what try needs to show calls.
 type active struct {
-	cfg      *config.API
-	toolset  string
-	tools    []mcpserver.Tool
-	cred     invoke.Credential
-	endpoint *url.URL
-	proto    protocol.Protocol
-	red      *redact.Redactor
-	doer     httpx.Doer
+	cfg     *config.API
+	toolset string
+	server  core.ServerConfig
+	hidden  []string // credential and fixed parameter names, hidden from the model
+	secrets []string // the resolved secret values, masked in what try shows
 }
+
+// redact masks a's secrets in text plugit shows.
+func (a *active) redact(s string) string { return core.Redact(s, a.secrets) }
 
 // loadActive loads plugit.yaml, the manifest (from cache when fresh), the
 // toolset and the credentials. Shared by serve and try.
@@ -57,147 +48,43 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 	if err != nil {
 		return nil, err
 	}
-	sel, err := curate.Apply(m.Tools, ts.Selection(), cfg.Prefix)
+	sel, err := core.Select(m, ts.Selection(), cfg.Prefix)
 	if err != nil {
 		return nil, fmt.Errorf("toolset %q: %w", tsName, err)
 	}
-	if len(sel.Missing) > 0 {
-		keys := make([]string, 0, len(sel.Missing))
-		for _, k := range sel.Missing {
+	if missing := sel.Missing(); len(missing) > 0 {
+		keys := make([]string, 0, len(missing))
+		for _, k := range missing {
 			keys = append(keys, string(k))
 		}
 		logger.Warn("toolset lists operations the spec no longer has", "toolset", tsName, "missing", strings.Join(keys, ", "))
 	}
-	if len(sel.Tools) == 0 {
+	if len(sel.Tools()) == 0 {
 		return nil, fmt.Errorf("toolset %q selects no tools: add operations with `plugit edit %s`", tsName, cfg.Name)
-	}
-
-	baseURL, err := url.Parse(cfg.Endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("endpoint: %w", err)
 	}
 	// Refuse an unbuilt protocol before any secret is resolved: no keyring
 	// prompt and no missing-secret error ahead of "needs a newer plugit".
-	if _, err := resolveProto(m.Protocol, resolvedFixed{}, baseURL); err != nil {
+	if err := core.CheckProtocol(m.Protocol); err != nil {
 		return nil, err
 	}
-	cred, credHidden, err := buildCredential(cfg, d.resolver, d, s.paths, logger)
+	r, err := resolveAPI(cfg, d.resolver, d, s.paths, logger)
 	if err != nil {
 		return nil, err
-	}
-	fx, fixedHidden, err := buildFixedTarget(cfg, d.resolver)
-	if err != nil {
-		return nil, err
-	}
-	fx.userAgent = "plugit/" + d.info.withDefaults().Version
-	hidden := append(credHidden, fixedHidden...)
-	proto, err := resolveProto(m.Protocol, fx, baseURL)
-	if err != nil {
-		return nil, err
-	}
-	gql := m.Protocol == model.GraphQL
-	docs, err := overrideDocs(m, tsName, sel.Tools, cfg.Name)
-	if err != nil {
-		return nil, err
-	}
-	tools := make([]mcpserver.Tool, 0, len(sel.Tools))
-	for _, st := range sel.Tools {
-		t := st.Tool
-		if doc, ok := docs[t.Key]; ok && t.GraphQL != nil {
-			t.GraphQL = overrideOp(*t.GraphQL, doc, m.GraphQL.OverrideSelections[tsName], t.Key)
-		}
-		mt := mcpserver.Tool{Tool: schema.Prepare(t, schema.Options{Fixed: hidden}), Override: st.Override}
-		if r, err := policy.ParseRate(ts.Tools[string(t.Key)].RateLimit); err == nil {
-			mt.Limit = policy.NewLimiter(r, nil)
-		}
-		// GraphQL response_fields are compiled into the document (the server
-		// returns only those fields), so no picker filters the result.
-		if p, err := jsonpick.Parse(ts.Tools[string(t.Key)].ResponseFields); err == nil && !gql {
-			mt.Fields = p
-		}
-		tools = append(tools, mt)
-	}
-	if gql {
-		if err := checkFixedVariables(tools, fx, logger); err != nil {
-			return nil, err
-		}
 	}
 	return &active{
-		cfg:      cfg,
-		toolset:  tsName,
-		tools:    tools,
-		cred:     cred,
-		endpoint: baseURL,
-		proto:    proto,
-		red: redact.New(redact.Options{
-			Secrets:           append(cred.SecretValues(), fx.secretValues()...),
-			SecretHeaders:     hidden,
-			SecretQueryParams: hidden,
-		}),
-		doer: httpx.NewClient(httpx.Options{
-			AllowPrivate:     cfg.Network.AllowPrivate,
-			Timeout:          cfg.Network.Timeout,
-			MaxResponseBytes: cfg.Network.MaxResponseBytes,
-		}),
+		cfg:     cfg,
+		toolset: tsName,
+		server: core.ServerConfig{
+			Name: "plugit-" + cfg.Name, Version: d.info.withDefaults().Version, API: cfg.Name, Toolset: tsName,
+			Manifest: m, Selected: sel, Mode: cfg.PolicyMode(), Endpoint: cfg.Endpoint,
+			Credentials: r.creds, Fixed: r.fixed,
+			Network: core.NetworkOptions{AllowPrivate: cfg.Network.AllowPrivate, AllowInsecure: cfg.Network.AllowInsecure,
+				Timeout: cfg.Network.Timeout, MaxResponseBytes: cfg.Network.MaxResponseBytes},
+			RateLimit: cfg.Policy.RateLimit, LogArgs: string(cfg.Log.Args), LogPreview: cfg.Log.ResponsePreview, Logger: logger,
+		},
+		hidden:  r.hidden,
+		secrets: r.secrets,
 	}, nil
-}
-
-// overrideDocs returns the toolset's compiled response_fields documents for
-// the selected tools (GraphQL; nil for any other manifest). A selected tool
-// whose response_fields didn't compile against the schema is a load error
-// naming the toolset, the tool and the path (SPEC P7): the server would
-// reject the document anyway.
-func overrideDocs(m *model.Manifest, toolset string, sel []curate.Selected, api string) (map[model.OpKey]string, error) {
-	if m.GraphQL == nil {
-		return nil, nil
-	}
-	var problems []string
-	for _, st := range sel {
-		if msg, ok := m.GraphQL.OverrideErrors[toolset][string(st.Tool.Key)]; ok {
-			problems = append(problems, fmt.Sprintf("%s: %s", st.Tool.Key, msg))
-		}
-	}
-	if len(problems) > 0 {
-		slices.Sort(problems)
-		return nil, fmt.Errorf("toolset %q: response_fields that don't compile against the schema (%s); fix them with `plugit edit %s --toolset %s`",
-			toolset, strings.Join(problems, "; "), api, toolset)
-	}
-	docs := map[model.OpKey]string{}
-	for key, doc := range m.GraphQL.OverrideDocs[toolset] {
-		docs[model.OpKey(key)] = doc
-	}
-	return docs, nil
-}
-
-// checkFixedVariables checks the GraphQL fixed variables against the
-// selected tools: one whose variable is an input object or a list is refused
-// (a fixed value is a single scalar), and a tool that doesn't declare some of
-// them gets one warning naming them, since they aren't sent with it.
-func checkFixedVariables(tools []mcpserver.Tool, fx resolvedFixed, logger *slog.Logger) error {
-	for _, mt := range tools {
-		var missing []string
-		for _, it := range fx.items {
-			if it.In == "header" {
-				continue
-			}
-			i := slices.IndexFunc(mt.Tool.Params, func(p model.Param) bool {
-				return p.Bind.In == model.InVariable && p.Bind.Upstream == it.Name
-			})
-			if i < 0 {
-				missing = append(missing, it.Name)
-				continue
-			}
-			if typ := graphql.SchemaType(mt.Tool.Params[i].Schema); typ == "object" || typ == "array" {
-				return fmt.Errorf("fixed variable %q: tool %s declares it as an %s, and a fixed value can only set a scalar; remove it from fixed",
-					it.Name, mt.Tool.Key, typ)
-			}
-		}
-		if len(missing) > 0 {
-			logger.Warn("tool does not declare these fixed variables, so they are not sent with it",
-				"tool", string(mt.Tool.Key), "fixed_variables", strings.Join(missing, ", "))
-		}
-	}
-	return nil
 }
 
 // loadManifest returns the parsed spec snapshot, from manifest.json when it
@@ -270,17 +157,4 @@ func parserID(info BuildInfo) string {
 		}
 	}
 	return id
-}
-
-// overrideOp returns op serving the override document doc. Selection must
-// describe the document served, so it is replaced by the override's
-// selection, when the manifest records one (sels holds the toolset's
-// selections by tool key). A cache written before selections were recorded
-// has none; the default selection is kept then rather than cleared.
-func overrideOp(op model.GraphQLOp, doc string, sels map[string][]string, key model.OpKey) *model.GraphQLOp {
-	op.Document = doc
-	if sel, ok := sels[string(key)]; ok {
-		op.Selection = sel
-	}
-	return &op
 }

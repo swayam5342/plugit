@@ -102,8 +102,18 @@ func TestSurface(t *testing.T) {
 		Now: time.Now, Logger: nil,
 	}
 	var res core.Result
-	if res, err = core.Invoke(ctx, cfg, "pet", map[string]any{"petId": 7}); err != nil || res.IsError || !strings.Contains(res.Text, `"id": 7`) || strings.Contains(res.Text, "rex") || res.Code == "" {
+	var traced []core.Request
+	trace := func(r core.Request) { traced = append(traced, r) }
+	if res, err = core.Invoke(ctx, cfg, "pet", map[string]any{"petId": 7}, core.InvokeOptions{Confirmed: false, Trace: trace}); err != nil || res.IsError ||
+		!strings.Contains(res.Text, `"id": 7`) || strings.Contains(res.Text, "rex") || res.Code == "" || res.Status != http.StatusOK {
 		t.Fatalf("Invoke = %+v, %v", res, err)
+	}
+	if len(traced) != 1 || traced[0].Method != http.MethodGet || !strings.Contains(traced[0].URL, "/pet/7") ||
+		strings.Contains(traced[0].Header.Get("X-Api-Key"), "test-token-123") || traced[0].Body != nil {
+		t.Errorf("Trace = %+v", traced)
+	}
+	if d, why := core.Decide(model.Write, "confirm-writes", ""); d != "confirm" || why == "" {
+		t.Errorf("Decide = %q %q", d, why)
 	}
 
 	var srv *core.Server
@@ -121,17 +131,23 @@ func TestSurface(t *testing.T) {
 		t.Error(err)
 	}
 
-	oauth := core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "",
+	oauth := core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device",
 		ClientID: "client", ClientSecret: "", Scopes: nil, Store: embedderStore{}, Network: core.NetworkOptions{}, Logger: nil})
-	if c, err := oauth.Credential(ctx); err != nil || c.Token == nil || c.Unauthorized == nil {
+	c, err := oauth.Credential(ctx)
+	if err != nil || c.Token == nil || c.Unauthorized == nil {
 		t.Errorf("OAuthCredentials = %+v, %v", c, err)
 	}
+	c.Close()
 
 	tool := sel.Tools()[0]
 	var f core.Finding
-	for _, f = range core.Lint(core.LintInput{Tools: m.Tools, Selection: map[string]core.Selection{"default": {Tools: map[model.OpKey]core.Override{key: {}}}},
+	findings, ignored := core.Lint(core.LintInput{Tools: m.Tools, Selection: map[string]core.Selection{"default": {Tools: map[model.OpKey]core.Override{key: {}}}},
 		Prefix: "", Mode: "", HasCredential: true, Endpoint: api.URL, AllowInsecure: false, Ignore: nil, Hidden: []string{"tenant"},
-		Unsupported: m.Unsupported}) {
+		Unsupported: m.Unsupported})
+	if ignored != 0 {
+		t.Errorf("Lint ignored %d findings with nothing ignored", ignored)
+	}
+	for _, f = range findings {
 		if f.Rule == "" || f.Severity == "" || f.Message == "" {
 			t.Errorf("a finding without rule, severity or message: %+v", f)
 		}
@@ -162,15 +178,161 @@ func TestSurface(t *testing.T) {
 
 	for _, e := range []error{core.ErrUnsupportedFormat, core.ErrInvalidSpec, core.ErrUnsupportedSpec, core.ErrParseTimeout,
 		core.ErrParserCrashed, core.ErrNoChildHook, core.ErrProtocolUnsupported, core.ErrRefreshSave,
-		core.ErrPrivateAddress, core.ErrRedirectBlocked, core.ErrTooManyRedirects, model.ErrProtocolUnsupported} {
+		core.ErrPrivateAddress, core.ErrRedirectBlocked, core.ErrTooManyRedirects, core.ErrInvalidPolicy, core.ErrNoRefreshToken, model.ErrProtocolUnsupported} {
 		if e == nil || !errors.Is(e, e) {
 			t.Errorf("sentinel %v", e)
 		}
 	}
+	surfaceChecks(t)
 	surfaceModel(t)
+	surfaceApp(t, cfg)
+}
+
+// surfaceApp is how a command-line app uses the rest: it fetches a spec,
+// introspects with a credential, serves on loopback, signs in with the
+// device flow and redacts what it shows.
+func surfaceApp(t *testing.T, cfg core.ServerConfig) {
+	ctx := t.Context()
+	if err := core.CheckProtocol(model.REST); err != nil || !errors.Is(core.CheckProtocol(model.GRPC), core.ErrProtocolUnsupported) {
+		t.Errorf("CheckProtocol: %v", err)
+	}
+	if !core.InsecureEndpoint("http://api.example.test") || core.InsecureEndpoint("http://127.0.0.1:8080") {
+		t.Error("InsecureEndpoint")
+	}
+	if got := core.Redact("key test-token-123", []string{"test-token-123"}); strings.Contains(got, "test-token-123") {
+		t.Errorf("Redact = %q", got)
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"openapi":"3.0.3"}`)
+	}))
+	t.Cleanup(api.Close)
+	if data, sum, err := core.FetchSpec(ctx, api.URL, core.NetworkOptions{AllowPrivate: true}); err != nil || len(data) == 0 || len(sum) != 64 {
+		t.Errorf("FetchSpec = %q %q %v", data, sum, err)
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, api.URL, strings.NewReader(`{}`))
+	body, truncated, status, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: api.URL, Credentials: embedderCreds{},
+		Secrets: []string{"test-token-456"}, Network: core.NetworkOptions{AllowPrivate: true}})
+	if err != nil || truncated || status != http.StatusOK || len(body) == 0 || errors.Is(err, core.ErrSecretInResponse) {
+		t.Errorf("Fetch = %q %v %d %v", body, truncated, status, err)
+	}
+
+	// A GraphQL toolset whose response_fields didn't compile can't be served.
+	gm := &model.Manifest{Protocol: model.GraphQL, Tools: []model.Tool{{Key: "query u", Name: "u", Safety: model.ReadOnly,
+		GraphQL: &model.GraphQLOp{Operation: "query", Field: "u", Document: "query PlugIt_u { u { a } }"}}},
+		GraphQL: &model.GraphQLSchema{OverrideErrors: map[string]map[string]string{"ts": {"query u": `no field "b"`}}}}
+	gsel, err := core.Select(gm, core.Selection{Tools: map[model.OpKey]core.Override{"query u": {}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.NewServer(ctx, core.ServerConfig{Name: "g", Manifest: gm, Toolset: "ts", Selected: gsel,
+		Endpoint: "https://api.example.test/graphql"}); !errors.Is(err, core.ErrResponseFields) || !strings.Contains(err.Error(), "query u") {
+		t.Errorf("NewServer with broken response_fields: %v", err)
+	}
+
+	srv, err := core.NewServer(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	addr, err := core.ListenAddr(":0")
+	if err != nil || !strings.HasPrefix(addr, "127.0.0.1:") {
+		t.Fatalf("ListenAddr = %q %v", addr, err)
+	}
+	serveCtx, stop := context.WithCancel(ctx)
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.ServeLoopback(serveCtx, addr, "a-long-enough-local-token-000000", func(u string) { ready <- u })
+	}()
+	select {
+	case u := <-ready:
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(`{}`))
+		resp, err := http.DefaultClient.Do(req) // #nosec G107 -- the test's own loopback server
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("ServeLoopback without the token: %v %v", resp, err)
+		}
+	case err := <-done:
+		t.Fatalf("ServeLoopback: %v", err)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Errorf("ServeLoopback after cancel: %v", err)
+	}
+
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/device" {
+			_, _ = io.WriteString(w, `{"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"https://auth.example.test/activate","expires_in":60,"interval":1}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"access_token":"a","token_type":"Bearer","expires_in":60,"refresh_token":"test-token-789"}`)
+	}))
+	t.Cleanup(auth.Close)
+	var dev *core.DeviceSignIn
+	dev, err = core.StartDeviceSignIn(ctx, core.OAuthConfig{Flow: "device_code", TokenURL: auth.URL + "/token", DeviceURL: auth.URL + "/device",
+		ClientID: "cli", Network: core.NetworkOptions{AllowPrivate: true}})
+	if err != nil || dev.UserCode != "ABCD-EFGH" || dev.VerificationURI == "" || dev.VerificationURIComplete != "" || dev.ExpiresIn != time.Minute {
+		t.Fatalf("StartDeviceSignIn = %+v, %v", dev, err)
+	}
+	if refresh, err := dev.Wait(ctx, func(context.Context, time.Duration) error { return nil }); err != nil || refresh != "test-token-789" {
+		t.Errorf("Wait = %q, %v", refresh, err)
+	}
+}
+
+// surfaceChecks is how an app validates its own settings file.
+func surfaceChecks(t *testing.T) {
+	if err := core.CheckMode("yolo"); !errors.Is(err, core.ErrInvalidPolicy) {
+		t.Errorf("CheckMode = %v", err)
+	}
+	if core.CheckMode("full") != nil || core.CheckPolicy("deny") != nil || core.CheckPolicy("never") == nil {
+		t.Error("CheckMode/CheckPolicy")
+	}
+	if core.CheckRate("5/min") != nil || core.CheckRate("lots") == nil {
+		t.Error("CheckRate")
+	}
+	if core.ValidateResponseFields([]string{"items[*].id"}) != nil || core.ValidateResponseFields([]string{""}) == nil {
+		t.Error("ValidateResponseFields")
+	}
+	if !core.ValidToolName("list_pets") || core.ValidToolName(strings.Repeat("x", core.MaxNameLen+1)) {
+		t.Error("ValidToolName")
+	}
+	if got := core.CleanText("a\x1b[31m <b>b</b>", 40); got != "a[31m b" {
+		t.Errorf("CleanText = %q", got)
+	}
+	if !core.IsForbiddenHeader("Cookie") || core.IsForbiddenHeader("X-Api-Key") {
+		t.Error("IsForbiddenHeader")
+	}
+	if got := core.FormatNames(model.GraphQL); len(got) != 2 {
+		t.Errorf("FormatNames(graphql) = %v", got)
+	}
+	tool := model.Tool{Key: "GET /pets", Name: "pets", Safety: model.Write,
+		Params: []model.Param{{Name: "key", Bind: model.Binding{Upstream: "key", In: model.InQuery}}}}
+	if p := core.Prepare(tool, []string{"key"}); len(p.Params) != 1 || !p.Params[0].Hidden {
+		t.Errorf("Prepare = %+v", p.Params)
+	}
+	if n := core.EstimateToolTokens(tool, nil); n <= 0 || !strings.HasPrefix(core.FormatTokens(n), "≈") {
+		t.Errorf("EstimateToolTokens = %d (%s)", n, core.FormatTokens(n))
+	}
+	if core.ModeLists(tool.Safety, "read-only") || !core.ModeLists(tool.Safety, "full") {
+		t.Error("ModeLists")
+	}
+	if len([]rune(core.CleanText(strings.Repeat("x", 2*core.MaxDescription), core.MaxDescription))) != core.MaxDescription {
+		t.Error("MaxDescription")
+	}
+	a, errA := core.LoadOptions{Prefix: "a"}.CacheKey()
+	b, errB := core.LoadOptions{Prefix: "b"}.CacheKey()
+	if errA != nil || errB != nil || a == b {
+		t.Errorf("CacheKey: %q %v, %q %v", a, errA, b, errB)
+	}
 }
 
 func diffParts(d core.ManifestDiff) ([]core.OpChange, []core.FieldError) {
+	if d.Empty() != (len(d.Added)+len(d.Removed)+len(d.Changed)+len(d.FieldErrors) == 0 && !d.ServersChanged) {
+		panic("ManifestDiff.Empty")
+	}
 	return append(append(d.Added, d.Removed...), d.Changed...), d.FieldErrors
 }
 

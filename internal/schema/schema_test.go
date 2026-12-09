@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/swayam5342/plugit/core/model"
@@ -283,5 +284,34 @@ func TestMustJSON(t *testing.T) {
 				t.Errorf("MustJSON = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// Preparing a prepared tool changes nothing: the body is flattened once.
+// Flattening it again would make a renamed field (body_name) collide and
+// nest the whole body, hidden fields included, as one visible argument.
+func TestPrepareIsIdempotent(t *testing.T) {
+	fixed := Options{Fixed: []string{"api_key", "X-Token", "secret"}}
+	collide := model.Tool{Key: "POST /pets",
+		Params: []model.Param{p("name", model.InQuery, false, `{}`), p("api_key", model.InQuery, false, `{}`), p("X-Token", model.InHeader, false, `{}`)},
+		HTTP:   body(true, `{"type":"object","properties":{"name":{"type":"string"},"secret":{"type":"string"}}}`)}
+	for name, tl := range map[string]model.Tool{
+		"body field renamed, hidden body field": collide,
+		"nested body":                           {Key: "PUT /pets/{id}", Params: []model.Param{p("id", model.InPath, true, `{}`)}, HTTP: body(true, `{"type":"object","properties":{"id":{},"body_id":{}}}`)},
+		"body fields differing in case":         {Key: "POST /a", HTTP: body(true, `{"type":"object","properties":{"Name":{},"name":{}}}`)},
+		"body fields equal after sanitizing":    {Key: "POST /b", HTTP: body(true, `{"type":"object","properties":{"a b":{},"a_b":{}}}`)},
+		"array body":                            {Key: "POST /batch", HTTP: body(true, `{"type":"array","items":{"type":"string"}}`)},
+		"no body":                               {Key: "GET /pets", Params: []model.Param{p("api_key", model.InQuery, false, `{}`)}},
+		"degraded body":                         {Key: "POST /x", HTTP: body(false, `{}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			once := Prepare(tl, fixed)
+			if twice := Prepare(once, fixed); !reflect.DeepEqual(twice, once) {
+				t.Errorf("Prepare twice:\n got %+v\nwant %+v", twice.Params, once.Params)
+			}
+		})
+	}
+	if s := string(InputSchema(Prepare(Prepare(collide, fixed), fixed))); strings.Contains(s, "secret") || strings.Contains(s, "api_key") {
+		t.Errorf("a twice-prepared tool shows a hidden name: %s", s)
 	}
 }

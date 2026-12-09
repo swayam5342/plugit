@@ -84,13 +84,7 @@ linters:
             - "**/internal/store/**"
             - "**/internal/clients/**"
             - "**/internal/oauthstore/**"
-            - "!**/internal/cli/**"
-            - "!**/internal/tui/**"
-            - "!**/internal/config/**"
-            - "!**/internal/secrets/**"
-            - "!**/internal/store/**"
-            - "!**/internal/clients/**"
-            - "!**/internal/oauthstore/**"
+            - "**/cmd/plugit/**"
           deny:
             - pkg: github.com/swayam5342/plugit/internal/naming
               desc: app code reaches library packages only through core (core-split Task 2.9)

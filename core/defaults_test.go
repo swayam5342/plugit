@@ -47,10 +47,10 @@ func TestZeroValueOptionsAreSafe(t *testing.T) {
 		if mc.Mode != policy.ReadOnly {
 			t.Errorf("zero Mode = %q, want read-only", mc.Mode)
 		}
-		if _, err := Invoke(t.Context(), server("https://api.example.test"), write.Name, nil); err == nil || !strings.Contains(err.Error(), "denied") {
+		if _, err := Invoke(t.Context(), server("https://api.example.test"), write.Name, nil, InvokeOptions{}); err == nil || !strings.Contains(err.Error(), "denied") {
 			t.Errorf("a write tool with zero Mode: err = %v, want denied", err)
 		}
-		if _, err := Invoke(t.Context(), server("http://127.0.0.1:9"), tool.Name, nil); !errors.Is(err, ErrPrivateAddress) {
+		if _, err := Invoke(t.Context(), server("http://127.0.0.1:9"), tool.Name, nil, InvokeOptions{}); !errors.Is(err, ErrPrivateAddress) {
 			t.Errorf("a loopback endpoint with zero Network: err = %v, want ErrPrivateAddress", err)
 		}
 	})
@@ -62,6 +62,15 @@ func TestZeroValueOptionsAreSafe(t *testing.T) {
 			{Flow: "client_credentials", TokenURL: "http://auth.example.test/token", ClientID: "c", ClientSecret: "test-secret-123"},
 			{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "http://auth.example.test/device", ClientID: "c"},
 			{Flow: "client_credentials", ClientID: "c"},
+			// config's other OAuth refusals (api_validate.go validateOAuth)
+			{Flow: "implicit", TokenURL: "https://auth.example.test/token", ClientID: "c"},
+			{Flow: "client_credentials", TokenURL: "https://auth.example.test/token"},
+			{Flow: "client_credentials", TokenURL: "https://auth.example.test/token", ClientID: "a client"},
+			{Flow: "client_credentials", TokenURL: "https://auth.example.test/token", ClientID: strings.Repeat("c", 257)},
+			{Flow: "client_credentials", TokenURL: "https://auth.example.test/token", ClientID: "c", Scopes: []string{"read write"}},
+			{Flow: "client_credentials", TokenURL: "https://auth.example.test/token", ClientID: "c", Scopes: []string{""}},
+			{Flow: "client_credentials", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device", ClientID: "c"},
+			{Flow: "device_code", TokenURL: "https://auth.example.test/token", ClientID: "c"},
 		} {
 			for _, insecure := range []bool{false, true} {
 				o.Network.AllowInsecure = insecure
@@ -79,6 +88,12 @@ func TestZeroValueOptionsAreSafe(t *testing.T) {
 			if _, _, err := build(t.Context(), cfg); err != nil {
 				t.Errorf("OAuth TokenURL %s: %v", tokenURL, err)
 			}
+		}
+		cfg := server("https://api.example.test")
+		cfg.Credentials = OAuthCredentials(OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token",
+			DeviceURL: "https://auth.example.test/device", ClientID: "c", Scopes: []string{"read", "offline_access"}})
+		if _, _, err := build(t.Context(), cfg); err != nil {
+			t.Errorf("a device_code config that config accepts: %v", err)
 		}
 	})
 	t.Run("ParseRunner", func(t *testing.T) {

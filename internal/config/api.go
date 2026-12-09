@@ -5,9 +5,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 // CurrentVersion is the plugit.yaml schema version this build reads and
@@ -170,13 +169,13 @@ type Toolset struct {
 	Methods     []string                `yaml:"methods,omitempty"`
 }
 
-// Selection is the toolset as curate's neutral Selection.
-func (t Toolset) Selection() curate.Selection {
-	sel := curate.Selection{IncludeTags: t.IncludeTags, Methods: t.Methods, Safety: t.Safety}
+// Selection is the toolset as the facade's Selection.
+func (t Toolset) Selection() core.Selection {
+	sel := core.Selection{IncludeTags: t.IncludeTags, Methods: t.Methods, Safety: t.Safety}
 	if len(t.Tools) > 0 {
-		sel.Tools = make(map[model.OpKey]curate.Override, len(t.Tools))
+		sel.Tools = make(map[model.OpKey]core.Override, len(t.Tools))
 		for k, o := range t.Tools {
-			sel.Tools[model.OpKey(k)] = curate.Override(o) // stops compiling if the two field lists drift
+			sel.Tools[model.OpKey(k)] = core.Override(o) // stops compiling if the two field lists drift
 		}
 	}
 	return sel
@@ -206,7 +205,7 @@ type Lint struct {
 func (l Lint) IsZero() bool { return len(l.Ignore) == 0 }
 
 // PolicyMode is the validated policy mode.
-func (c *API) PolicyMode() policy.Mode { return policy.Mode(c.Policy.Mode) }
+func (c *API) PolicyMode() string { return c.Policy.Mode }
 
 // DefaultRetention is how long the call log keeps an API's calls when
 // log.retention is unset (SPEC §3.6).

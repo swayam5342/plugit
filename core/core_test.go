@@ -25,6 +25,7 @@ import (
 	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/isolate"
 	"github.com/swayam5342/plugit/internal/oauth"
+	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/protocol/graphql"
 	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
 )
@@ -404,7 +405,7 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 	sel := selectAll(t, m)
 	invoke := func(endpoint string, net core.NetworkOptions, cred core.CredentialSource) error {
 		_, err := core.Invoke(ctx, core.ServerConfig{Manifest: m, Selected: sel, Endpoint: endpoint, Network: net, Credentials: cred},
-			"getPetById", map[string]any{"petId": 1})
+			"getPetById", map[string]any{"petId": 1}, core.InvokeOptions{})
 		return err
 	}
 	plain, _ := upstream(t, nil)
@@ -463,8 +464,13 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 		}},
 		{"refresh save", core.ErrRefreshSave, oauth.ErrRefreshSave, func() error {
 			return invoke("https://api.example.test", core.NetworkOptions{},
-				core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", ClientID: "c", Store: refusingStore{}}))
+				core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device", ClientID: "c", Store: refusingStore{}}))
 		}},
+		{"no refresh token", core.ErrNoRefreshToken, oauth.ErrNoRefreshToken, func() error {
+			return invoke("https://api.example.test", core.NetworkOptions{},
+				core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device", ClientID: "c"}))
+		}},
+		{"invalid policy", core.ErrInvalidPolicy, policy.ErrInvalid, func() error { return core.CheckMode("yolo") }},
 		{"private address", core.ErrPrivateAddress, httpx.ErrBlockedAddress, func() error {
 			return invoke(plain.URL, core.NetworkOptions{}, nil)
 		}},

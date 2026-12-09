@@ -7,9 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/tokens"
+	"github.com/swayam5342/plugit/core"
 )
 
 type seg struct {
@@ -83,7 +81,7 @@ func (p *Picker) rowSegs(r row, cursor bool) []seg {
 	}
 
 	t := p.tools[r.tool]
-	offered := policy.Lists(t.Safety, p.policyMode)
+	offered := core.ModeLists(t.Safety, p.policyMode)
 	on := p.selected[t.Key]
 	box := seg{"○ ", th.Dim}
 	if on {
@@ -104,7 +102,7 @@ func (p *Picker) rowSegs(r row, cursor bool) []seg {
 		{fmt.Sprintf("%-*s", p.nameWidth, safe(p.displayName(t))), name},
 	}
 	if n, ok := p.toolTokens[t.Key]; ok && on {
-		ss = append(ss, seg{"  " + tokens.Format(n), th.Dim})
+		ss = append(ss, seg{"  " + core.FormatTokens(n), th.Dim})
 	}
 	if o := p.over[t.Key]; o.Name != "" || o.Description != "" {
 		ss = append(ss, seg{"  ✎", th.Accent})
@@ -120,10 +118,10 @@ func (p *Picker) rowSegs(r row, cursor bool) []seg {
 		ss = append(ss, seg{fmt.Sprintf("  %d %s", n, unit), th.Accent})
 	}
 	if !offered {
-		ss = append(ss, seg{"  not offered in " + string(p.policyMode), th.Warn})
+		ss = append(ss, seg{"  not offered in " + p.policyMode, th.Warn})
 	}
-	if sev, ok := p.lintWorst[t.Key]; ok && on && sev > lint.Info {
-		if sev == lint.Error {
+	if sev, ok := p.lintWorst[t.Key]; ok && on && severityRank(sev) > severityRank("info") {
+		if sev == "error" {
 			ss = append(ss, seg{"  ✗ lint", th.Err})
 		} else {
 			ss = append(ss, seg{"  ! lint", th.Warn})
@@ -147,7 +145,7 @@ func (p *Picker) footerText() string {
 	if p.count == 1 {
 		unit = "tool"
 	}
-	f := fmt.Sprintf("%d %s · %s tokens · %d write", p.count, unit, tokens.Format(p.budget), p.writes)
+	f := fmt.Sprintf("%d %s · %s tokens · %d write", p.count, unit, core.FormatTokens(p.budget), p.writes)
 	if off := p.count - p.offered; off > 0 {
 		f += fmt.Sprintf(" · %d not offered", off)
 	}

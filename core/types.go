@@ -11,9 +11,7 @@ import (
 
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/oauth"
 	"github.com/swayam5342/plugit/internal/policy"
 )
 
@@ -104,6 +102,16 @@ type Credential struct {
 	release func() // closes what the source opened (an OAuth token client)
 }
 
+// Close releases what the source opened for c (an OAuth token client's
+// connections). NewServer, Invoke and Fetch close the credentials they get;
+// a caller that calls CredentialSource.Credential itself closes it when
+// done. It is safe on any Credential.
+func (c Credential) Close() {
+	if c.release != nil {
+		c.release()
+	}
+}
+
 // CredentialSource supplies the server's credential. NewServer and Invoke
 // call it once.
 type CredentialSource interface {
@@ -128,38 +136,6 @@ type OAuthConfig struct {
 	Store                                             RefreshStore
 	Network                                           NetworkOptions
 	Logger                                            *slog.Logger
-}
-
-// OAuthCredentials is a CredentialSource of OAuth access tokens: each call
-// gets a cached token, fetching a new one when it is about to expire, and a
-// 401 drops it. The client secret and tokens are redacted. TokenURL (and
-// DeviceURL, when set) must be https, or http to loopback, whatever
-// Network.AllowInsecure says (as config requires). Each NewServer and each Invoke gets its own source,
-// so every Invoke fetches a fresh token (and the device flow rotates the
-// refresh token).
-func OAuthCredentials(cfg OAuthConfig) CredentialSource { return oauthSource{cfg} }
-
-type oauthSource struct{ cfg OAuthConfig }
-
-func (o oauthSource) Credential(context.Context) (Credential, error) {
-	opts, err := httpOptions(o.cfg.Network)
-	if err != nil {
-		return Credential{}, fmt.Errorf("oauth: %w", err)
-	}
-	for _, u := range []struct{ raw, what string }{{o.cfg.TokenURL, "OAuth TokenURL"}, {o.cfg.DeviceURL, "OAuth DeviceURL"}} {
-		if u.raw == "" && u.what == "OAuth DeviceURL" {
-			continue
-		}
-		if err := checkOAuthURL(u.raw, u.what); err != nil {
-			return Credential{}, err
-		}
-	}
-	c := oauth.Config{Flow: oauth.Flow(o.cfg.Flow), TokenURL: o.cfg.TokenURL, DeviceURL: o.cfg.DeviceURL,
-		ClientID: o.cfg.ClientID, ClientSecret: o.cfg.ClientSecret, Scopes: o.cfg.Scopes}
-	client := httpx.NewClient(opts)
-	src := oauth.NewSource(c, client, o.cfg.Store, nil, o.cfg.Logger)
-	return Credential{Type: "bearer", Token: src.Token, Unauthorized: src.Invalidate, Extra: []string{o.cfg.ClientSecret},
-		release: client.CloseIdleConnections}, nil
 }
 
 // NetworkOptions are the upstream network settings. The zero value is the

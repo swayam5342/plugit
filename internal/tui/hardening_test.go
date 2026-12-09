@@ -11,10 +11,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/store"
 )
 
@@ -59,11 +58,11 @@ func TestParamTypeIsSanitized(t *testing.T) {
 			if got := paramType(tool.Params[0]); strings.ContainsAny(got, "\x1b\a") {
 				t.Errorf("paramType = %q", got)
 			}
-			p := NewPicker(PickerInput{API: "pets", Tools: []model.Tool{tool}, Mode: policy.ReadOnly})
+			p := NewPicker(PickerInput{API: "pets", Tools: []model.Tool{tool}, Mode: "read-only"})
 			p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 			press(p, "down", "i")
 			assertNoOSC(t, "tool detail", p.View().Content)
-			m := NewTryIt(TryInput{Tool: tool, Mode: policy.ReadOnly})
+			m := NewTryIt(TryInput{Tool: tool, Mode: "read-only"})
 			assertNoOSC(t, "try it", m.View().Content)
 		})
 	}
@@ -72,14 +71,14 @@ func TestParamTypeIsSanitized(t *testing.T) {
 func TestViewsSanitizeValidatedValues(t *testing.T) {
 	tool := tl("GET"+osc, "/pets", "pp_listPets", "pets")
 	ts := config.Toolset{Tools: map[string]config.ToolOverride{string(tool.Key): {Policy: "deny" + osc}}}
-	p := NewPicker(PickerInput{API: "pets", Tools: []model.Tool{tool}, Mode: policy.ReadOnly, Selected: ts})
+	p := NewPicker(PickerInput{API: "pets", Tools: []model.Tool{tool}, Mode: "read-only", Selected: ts})
 	p.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	press(p, "down")
 	assertNoOSC(t, "picker", p.View().Content)
 	press(p, "i")
 	assertNoOSC(t, "tool detail", p.View().Content)
 
-	assertNoOSC(t, "try it", NewTryIt(TryInput{Tool: tool, Mode: policy.ReadOnly}).View().Content)
+	assertNoOSC(t, "try it", NewTryIt(TryInput{Tool: tool, Mode: "read-only"}).View().Content)
 
 	in := NewInspector(InspectorInput{Title: "pets"})
 	in.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
@@ -88,7 +87,7 @@ func TestViewsSanitizeValidatedValues(t *testing.T) {
 	assertNoOSC(t, "inspector", in.View().Content)
 
 	s := NewSyncScreen(SyncInput{API: "pets"})
-	s.in.Diff.Added = []curate.OpChange{{Key: model.OpKey("GET" + osc + " /pets"), New: &tool}}
+	s.in.Diff.Added = []core.OpChange{{Key: model.OpKey("GET" + osc + " /pets"), New: &tool}}
 	s.in.Diff.Listed = map[model.OpKey][]string{s.in.Diff.Added[0].Key: {"default" + osc}}
 	s.in.Diff.Changed = s.in.Diff.Added
 	s.in.Diff.Removed = s.in.Diff.Added
@@ -100,7 +99,7 @@ func TestDetailShowsEditedMode(t *testing.T) {
 	p := newTest()
 	press(p, "down", "m", "i")
 	head := strings.Join(strings.Split(p.View().Content, "\n")[:3], "\n")
-	if !strings.Contains(head, string(policy.ConfirmWrites)) {
+	if !strings.Contains(head, "confirm-writes") {
 		t.Errorf("detail header should show confirm-writes:\n%s", head)
 	}
 }

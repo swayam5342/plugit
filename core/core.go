@@ -24,11 +24,15 @@
 package core
 
 import (
+	"errors"
+
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/ingest"
+	"github.com/swayam5342/plugit/internal/invoke"
 	"github.com/swayam5342/plugit/internal/isolate"
 	"github.com/swayam5342/plugit/internal/oauth"
+	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
 )
 
@@ -64,6 +68,10 @@ var (
 	// ErrRefreshSave: a RefreshStore wraps it when the OAuth grant succeeded
 	// and only saving the rotated refresh token failed.
 	ErrRefreshSave = oauth.ErrRefreshSave
+	// ErrNoRefreshToken: no OAuth refresh token is stored (OAuthConfig.Store
+	// is nil, or a RefreshStore wraps it when it holds none): the device-flow
+	// sign-in hasn't run.
+	ErrNoRefreshToken = oauth.ErrNoRefreshToken
 	// ErrPrivateAddress: a call was refused because the upstream resolved to
 	// a private or reserved address (NetworkOptions.AllowPrivate allows
 	// private ones; cloud metadata and the like are always refused).
@@ -72,4 +80,14 @@ var (
 	ErrRedirectBlocked = httpx.ErrRedirectBlocked
 	// ErrTooManyRedirects: the upstream redirected too many times.
 	ErrTooManyRedirects = httpx.ErrTooManyRedirects
+	// ErrInvalidPolicy: CheckMode or CheckPolicy refused a value.
+	ErrInvalidPolicy = policy.ErrInvalid
+	// ErrSecretInResponse: Fetch refused a body that carries the credential
+	// or a secret.
+	ErrSecretInResponse = invoke.ErrSecretInResponse
+	// ErrResponseFields: NewServer (or Invoke) refused a toolset because a
+	// selected GraphQL tool's response_fields didn't compile against the
+	// schema (model.GraphQLSchema.OverrideErrors). The error names the
+	// toolset and each tool with why.
+	ErrResponseFields = errors.New("response_fields that don't compile against the schema")
 )

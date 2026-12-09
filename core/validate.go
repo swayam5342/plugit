@@ -84,14 +84,29 @@ func parseEndpoint(raw, what string) (*url.URL, error) {
 	return u, nil
 }
 
+// InsecureEndpoint reports whether a credential sent to raw would cross the
+// network unencrypted: raw is a plain-http URL whose host isn't localhost or
+// a loopback IP. NewServer, Invoke and Fetch refuse to send credentials
+// there unless NetworkOptions.AllowInsecure; OAuth URLs never may be. An
+// unparsable URL is false (the endpoint checks refuse it).
+func InsecureEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && plainHTTPRemote(u)
+}
+
+func plainHTTPRemote(u *url.URL) bool {
+	if u.Scheme != "http" {
+		return false
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback())
+}
+
 // checkCredentialTransport refuses plain http to a remote host when a
 // credential is sent (SPEC T8); http to loopback is allowed.
 func checkCredentialTransport(u *url.URL, what string) error {
-	if u.Scheme != "http" {
-		return nil
-	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback()) {
+	if !plainHTTPRemote(u) {
 		return nil
 	}
 	return fmt.Errorf("the %s must be https when a credential is sent: plain http would send it unencrypted "+
@@ -106,11 +121,19 @@ func checkOAuthURL(raw, what string) error {
 	if err != nil {
 		return err
 	}
-	if u.Scheme == "http" {
-		host := u.Hostname()
-		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
-			return fmt.Errorf("the %s must be https (plain http is only allowed to localhost)", what)
-		}
+	if plainHTTPRemote(u) {
+		return fmt.Errorf("the %s must be https (plain http is only allowed to localhost)", what)
+	}
+	return nil
+}
+
+// checkNetwork refuses NetworkOptions limits config refuses.
+func checkNetwork(o NetworkOptions) error {
+	if o.Timeout < 0 || o.Timeout > maxTimeout {
+		return fmt.Errorf("NetworkOptions: Timeout must be between 0 (the default) and %v", maxTimeout)
+	}
+	if o.MaxResponseBytes < 0 || o.MaxResponseBytes > maxResponseBytes {
+		return fmt.Errorf("NetworkOptions: MaxResponseBytes must be between 0 (the default) and %d", maxResponseBytes)
 	}
 	return nil
 }
@@ -118,11 +141,8 @@ func checkOAuthURL(raw, what string) error {
 // httpOptions resolves NetworkOptions to the hardened client's settings,
 // with the safe defaults for zero fields.
 func httpOptions(o NetworkOptions) (httpx.Options, error) {
-	if o.Timeout < 0 || o.Timeout > maxTimeout {
-		return httpx.Options{}, fmt.Errorf("NetworkOptions: Timeout must be between 0 (the default) and %v", maxTimeout)
-	}
-	if o.MaxResponseBytes < 0 || o.MaxResponseBytes > maxResponseBytes {
-		return httpx.Options{}, fmt.Errorf("NetworkOptions: MaxResponseBytes must be between 0 (the default) and %d", maxResponseBytes)
+	if err := checkNetwork(o); err != nil {
+		return httpx.Options{}, err
 	}
 	return httpx.Options{
 		AllowPrivate:     o.AllowPrivate,

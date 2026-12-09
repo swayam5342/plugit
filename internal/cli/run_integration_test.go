@@ -19,16 +19,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
 // The test binary doubles as the spec-parse child, so these tests use the
-// real isolate.Parse path (re-executing os.Executable()).
+// real core.Load path (re-executing os.Executable()).
 func TestMain(m *testing.M) {
-	if isolate.IsParseChild() {
-		os.Exit(isolate.RunParseChild())
+	if core.IsParseChild() {
+		os.Exit(core.RunParseChild())
 	}
 	os.Exit(m.Run())
 }
@@ -97,36 +96,41 @@ func newUpstream(t *testing.T) *upstream {
 }
 
 func settings(specPath string, mut func(*runSettings)) runSettings {
-	s := runSettings{spec: specPath, mode: policy.ReadOnly, maxTools: defaultMaxTools, timeout: 5 * time.Second}
+	s := runSettings{spec: specPath, mode: "read-only", maxTools: defaultMaxTools, timeout: 5 * time.Second}
 	if mut != nil {
 		mut(&s)
 	}
 	return s
 }
 
-func deps(transport mcp.Transport, stderr io.Writer, env map[string]string) runDeps {
+// deps are runDeps for a test: stdin is a pipe nobody writes to, so a serve
+// that gets that far waits for its context, and stdout is discarded.
+func deps(stderr io.Writer, env map[string]string) runDeps {
+	stdin, _ := io.Pipe()
 	return runDeps{
-		transport: transport,
-		stderr:    stderr,
-		resolver:  &secrets.Resolver{LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }},
-		parse:     isolate.Parse,
-		info:      BuildInfo{Version: "v0.0.0-test"},
+		stdin:    stdin,
+		stdout:   io.Discard,
+		stderr:   stderr,
+		resolver: &secrets.Resolver{LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }},
+		parse:    core.Load,
+		info:     BuildInfo{Version: "v0.0.0-test"},
 	}
 }
 
 // startRun serves in the background and returns a connected client.
 func startRun(t *testing.T, s runSettings, env map[string]string) (*mcp.ClientSession, *syncBuf) {
 	t.Helper()
-	return startServer(t, func(ctx context.Context, d runDeps) error { return runServe(ctx, s, d) }, deps(nil, nil, env))
+	return startServer(t, func(ctx context.Context, d runDeps) error { return runServe(ctx, s, d) }, deps(nil, env))
 }
 
-// startServer runs serve in the background on an in-memory transport and
-// returns a connected client. d's transport and stderr are replaced.
+// startServer runs serve in the background on stdio pipes and returns a
+// connected client. d's stdin, stdout and stderr are replaced.
 func startServer(t *testing.T, serve func(context.Context, runDeps) error, d runDeps) (*mcp.ClientSession, *syncBuf) {
 	t.Helper()
-	st, ct := mcp.NewInMemoryTransports()
+	serverIn, clientOut := io.Pipe()
+	clientIn, serverOut := io.Pipe()
 	stderr := &syncBuf{}
-	d.transport, d.stderr = st, stderr
+	d.stdin, d.stdout, d.stderr = serverIn, serverOut, stderr
 	ctx, cancel := context.WithCancel(t.Context())
 	errCh := make(chan error, 1)
 	go func() { errCh <- serve(ctx, d) }()
@@ -143,7 +147,7 @@ func startServer(t *testing.T, serve func(context.Context, runDeps) error, d run
 	})
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, ct, nil)
+	cs, err := client.Connect(ctx, &mcp.IOTransport{Reader: clientIn, Writer: clientOut}, nil)
 	if err != nil {
 		select {
 		case serveErr := <-errCh:
@@ -276,6 +280,10 @@ func TestRunSetupFailures(t *testing.T) {
 			s.baseURL = "https://api.example.test"
 			s.headers = []string{"X-Api-Key=env:NOT_SET"}
 		}, nil, []string{"NOT_SET", "not set"}, secrets.ErrNotFound},
+		"forbidden --header": {attackerSpec, func(s *runSettings) {
+			s.baseURL = "https://api.example.test"
+			s.headers = []string{"Cookie=env:PETS_KEY"}
+		}, map[string]string{"PETS_KEY": runSecret}, []string{"--header Cookie"}, nil},
 		"literal secret on the command line": {attackerSpec, func(s *runSettings) {
 			s.baseURL = "https://api.example.test"
 			s.headers = []string{"X-Api-Key=literal:" + runSecret}
@@ -283,10 +291,9 @@ func TestRunSetupFailures(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			st, _ := mcp.NewInMemoryTransports()
 			stderr := &syncBuf{}
 			start := time.Now()
-			err := runServe(t.Context(), settings(writeSpec(t, tc.spec), tc.mut), deps(st, stderr, tc.env))
+			err := runServe(t.Context(), settings(writeSpec(t, tc.spec), tc.mut), deps(stderr, tc.env))
 			if err == nil {
 				t.Fatal("expected a setup error")
 			}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/swayam5342/plugit/internal/isolate"
+	"github.com/swayam5342/plugit/core"
 )
 
 // serve --http: the Streamable HTTP transport on loopback with a bearer
@@ -25,7 +25,7 @@ func TestServeHTTP(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		urls := make(chan string, 1)
 		done := make(chan error, 1)
-		d := serveDeps(isolate.Parse)
+		d := serveDeps(core.Load)
 		d.stderr = stderr
 		go func() {
 			done <- serveAPI(ctx, serveSettings{paths: p, name: "pets", http: "127.0.0.1:0", newToken: newToken,
@@ -106,7 +106,7 @@ func TestServeHTTP(t *testing.T) {
 
 func TestServeHTTPRefusesNonLoopback(t *testing.T) {
 	p := setupAPI(t, "https://pets.example.test")
-	d := serveDeps(isolate.Parse)
+	d := serveDeps(core.Load)
 	d.stderr = &bytes.Buffer{}
 	err := serveAPI(t.Context(), serveSettings{paths: p, name: "pets", http: "0.0.0.0:8931"}, d)
 	if err == nil || !strings.Contains(err.Error(), "loopback") {

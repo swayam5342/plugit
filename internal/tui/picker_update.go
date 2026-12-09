@@ -7,10 +7,9 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/naming"
 )
 
 // Init implements tea.Model.
@@ -216,7 +215,7 @@ func (p *Picker) startInput(m mode, prompt, value string) {
 	p.input = textinput.New()
 	p.inputLabel = prompt
 	p.input.Prompt = ""
-	p.input.CharLimit = naming.DefaultMaxDescription
+	p.input.CharLimit = core.MaxDescription
 	p.input.SetValue(value)
 	p.input.CursorEnd()
 	p.input.Focus()
@@ -260,12 +259,12 @@ func (p *Picker) commitInput() tea.Cmd {
 		o := p.over[k]
 		switch p.mode {
 		case modeRename:
-			if v != "" && !naming.ValidToolName(v) {
-				p.status = fmt.Sprintf("names use 1-%d letters, digits, '_' or '-'", naming.MaxNameLen)
+			if v != "" && !core.ValidToolName(v) {
+				p.status = fmt.Sprintf("names use 1-%d letters, digits, '_' or '-'", core.MaxNameLen)
 				return nil
 			}
-			if p.in.Prefix != "" && len(p.in.Prefix)+1+len(v) > naming.MaxNameLen {
-				p.status = fmt.Sprintf("too long with the %q prefix (max %d characters)", p.in.Prefix, naming.MaxNameLen)
+			if p.in.Prefix != "" && len(p.in.Prefix)+1+len(v) > core.MaxNameLen {
+				p.status = fmt.Sprintf("too long with the %q prefix (max %d characters)", p.in.Prefix, core.MaxNameLen)
 				return nil
 			}
 			o.Name = v
@@ -276,7 +275,7 @@ func (p *Picker) commitInput() tea.Cmd {
 					fields = append(fields, f)
 				}
 			}
-			if _, err := jsonpick.Parse(fields); err != nil {
+			if err := core.ValidateResponseFields(fields); err != nil {
 				p.status = err.Error()
 				return nil
 			}

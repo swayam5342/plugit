@@ -101,7 +101,7 @@ func checkFixedVariables(tools []mcpserver.Tool, fixed []Fixed, logger *slog.Log
 				continue
 			}
 			if typ := graphql.SchemaType(mt.Tool.Params[i].Schema); typ == "object" || typ == "array" {
-				return fmt.Errorf("fixed variable %q: tool %s declares it as an %s, and a fixed value can only set a scalar",
+				return fmt.Errorf("fixed variable %q: tool %s declares it as an %s, and a fixed value can only set a scalar; remove it from fixed",
 					f.Name, mt.Tool.Key, typ)
 			}
 		}

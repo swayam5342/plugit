@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -14,11 +13,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/mcpserver"
 	"github.com/swayam5342/plugit/internal/secrets"
 	"github.com/swayam5342/plugit/internal/store"
 )
@@ -97,14 +94,14 @@ func writeSnapshot(t *testing.T, p config.Paths, content string) {
 
 // countingParse wraps the real child-process parser and counts calls.
 func countingParse(n *atomic.Int32) parseFunc {
-	return func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+	return func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
 		n.Add(1)
-		return isolate.Parse(ctx, data, req)
+		return core.Load(ctx, data, req)
 	}
 }
 
 func serveDeps(parse parseFunc) runDeps {
-	d := deps(nil, nil, map[string]string{"PETS_KEY": runSecret})
+	d := deps(nil, map[string]string{"PETS_KEY": runSecret})
 	d.parse = parse
 	return d
 }
@@ -174,7 +171,7 @@ func TestServeUsesManifestCache(t *testing.T) {
 		t.Fatalf("cold start parsed %d times", parses.Load())
 	}
 
-	noParse := func(context.Context, []byte, ingest.Request) (*model.Manifest, error) {
+	noParse := func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
 		t.Error("warm start re-parsed the spec")
 		return nil, errors.New("unexpected parse")
 	}
@@ -213,7 +210,7 @@ func TestServeRecoversFromCorruptCache(t *testing.T) {
 func TestServeToolset(t *testing.T) {
 	up := newUpstream(t)
 	p := setupAPI(t, up.URL)
-	cs, _ := startServe(t, serveSettings{paths: p, name: "pets", toolset: "denied"}, serveDeps(isolate.Parse))
+	cs, _ := startServe(t, serveSettings{paths: p, name: "pets", toolset: "denied"}, serveDeps(core.Load))
 	if got := toolNames(t, cs); !slices.Equal(got, []string{"pp_getPet"}) {
 		t.Errorf("tools = %v", got)
 	}
@@ -252,9 +249,8 @@ func TestServeSetupFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := setupAPI(t, up.URL)
 			s := serveSettings{paths: p, name: "pets"}
-			d := serveDeps(isolate.Parse)
-			st, _ := mcp.NewInMemoryTransports()
-			d.transport, d.stderr = st, &syncBuf{}
+			d := serveDeps(core.Load)
+			d.stderr = &syncBuf{}
 			tc.mut(t, p, &s, &d)
 			err := serveAPI(t.Context(), s, d)
 			if err == nil {
@@ -275,10 +271,10 @@ func TestServeSetupFailures(t *testing.T) {
 	}
 }
 
-// A fixed param declared with in: cookie must resolve to model.InCookie,
-// not be silently collapsed to the query string, where a secret would leak
-// into access/proxy logs. Config accepts cookie via the P3 table.
-func TestBuildTargetFixedCookieLocation(t *testing.T) {
+// A fixed param declared with in: cookie must reach core as a cookie, not be
+// silently collapsed to the query string, where a secret would leak into
+// access/proxy logs. Config accepts cookie via the P3 table.
+func TestResolveAPIFixedCookieLocation(t *testing.T) {
 	cfg := &config.API{Name: "pets", Protocol: "rest",
 		Auth: config.Auth{Type: config.AuthNone},
 		Fixed: []config.Fixed{
@@ -290,15 +286,15 @@ func TestBuildTargetFixedCookieLocation(t *testing.T) {
 		}
 		return "", false
 	}}}
-	u, _ := url.Parse("https://api.example.test")
-	fx, _, err := buildFixedTarget(cfg, d.resolver)
+	r, err := resolveAPI(cfg, d.resolver, d, config.NewPaths(t.TempDir()), nil)
 	if err != nil {
-		t.Fatalf("buildFixedTarget: %v", err)
+		t.Fatalf("resolveAPI: %v", err)
 	}
-	fx.userAgent = "ua"
-	tg := restTargetFrom(fx, u)
-	if len(tg.Fixed) != 1 || tg.Fixed[0].In != model.InCookie {
-		t.Errorf("fixed cookie location = %+v, want In=InCookie", tg.Fixed)
+	if len(r.fixed) != 1 || r.fixed[0].In != "cookie" || !r.fixed[0].Secret || r.fixed[0].Value != "s3cr3t" {
+		t.Errorf("fixed = %+v, want the secret cookie", r.fixed)
+	}
+	if !slices.Equal(r.secrets, []string{"s3cr3t"}) || !slices.Equal(r.hidden, []string{"sid"}) {
+		t.Errorf("secrets = %q, hidden = %q", r.secrets, r.hidden)
 	}
 }
 
@@ -316,7 +312,7 @@ func TestServeRecordsCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(isolate.Parse))
+	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(core.Load))
 	if r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "pp_list_pets", Arguments: map[string]any{"limit": 2}}); err != nil || r.IsError {
 		t.Fatalf("call: %v %s", err, resultText(r))
 	}
@@ -347,7 +343,7 @@ func TestServeRateLimits(t *testing.T) {
 	if err := config.WriteFileAtomic(cfgPath, []byte(y)); err != nil {
 		t.Fatal(err)
 	}
-	cs, stderr := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(isolate.Parse))
+	cs, stderr := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(core.Load))
 	call := func(name string, args map[string]any) *mcp.CallToolResult {
 		t.Helper()
 		r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -375,9 +371,8 @@ func TestServeRateLimits(t *testing.T) {
 	}
 }
 
-// A configured credential resolves to a protocol-neutral invoke.Credential,
-// and its hidden name is reported; oauth2 resolves to a bearer token source
-// whose client secret is redacted.
+// A configured credential resolves to a protocol-neutral core.Credential,
+// and its hidden name and secret value are reported.
 func TestBuildCredential(t *testing.T) {
 	d := runDeps{resolver: &secrets.Resolver{LookupEnv: func(k string) (string, bool) {
 		if k == "PETS_KEY" {
@@ -387,26 +382,35 @@ func TestBuildCredential(t *testing.T) {
 	}}}
 	cfg := &config.API{Name: "pets", Protocol: "rest",
 		Auth: config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: "env:PETS_KEY"}}
-	cred, hidden, err := buildCredential(cfg, d.resolver, d, config.NewPaths(t.TempDir()), nil)
+	src, hidden, secretValues, err := buildCredential(cfg, d.resolver, d, config.NewPaths(t.TempDir()), nil)
 	if err != nil {
 		t.Fatalf("buildCredential: %v", err)
 	}
-	if cred.Type != "header" || cred.Header != "X-Api-Key" || cred.Secret != "test-token-123" {
-		t.Errorf("cred = %+v", cred)
+	cred, err := src.Credential(t.Context())
+	if err != nil || cred.Type != "header" || cred.Header != "X-Api-Key" || cred.Secret != "test-token-123" {
+		t.Errorf("cred = %+v, %v", cred, err)
 	}
-	if len(hidden) != 1 || hidden[0] != "X-Api-Key" {
-		t.Errorf("hidden = %v", hidden)
+	if len(hidden) != 1 || hidden[0] != "X-Api-Key" || !slices.Equal(secretValues, []string{"test-token-123"}) {
+		t.Errorf("hidden = %v, secrets = %q", hidden, secretValues)
 	}
 }
 
-// openCallLog converts config.LogArgs to mcpserver.LogArgs by string, so
-// the two must spell every value the same.
+// loadActive passes config.LogArgs to core by string, so core must accept
+// every value config does.
 func TestLogArgsMatchConfig(t *testing.T) {
-	for c, m := range map[config.LogArgs]mcpserver.LogArgs{
-		config.LogArgsNone: mcpserver.LogArgsNone, config.LogArgsRedacted: mcpserver.LogArgsRedacted, config.LogArgsFull: mcpserver.LogArgsFull,
-	} {
-		if string(c) != string(m) {
-			t.Errorf("config %q != mcpserver %q", c, m)
+	m := &model.Manifest{Protocol: model.REST, Tools: []model.Tool{{Key: "GET /pets", Name: "list", Safety: model.ReadOnly,
+		HTTP: &model.HTTPOp{Method: "GET", Path: "/pets"}}}}
+	sel, err := core.Select(m, core.Selection{Tools: map[model.OpKey]core.Override{"GET /pets": {}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []config.LogArgs{config.LogArgsNone, config.LogArgsRedacted, config.LogArgsFull} {
+		srv, err := core.NewServer(t.Context(), core.ServerConfig{Name: "t", Manifest: m, Selected: sel,
+			Endpoint: "https://api.example.test", LogArgs: string(c)})
+		if err != nil {
+			t.Errorf("core refuses config log.args %q: %v", c, err)
+			continue
 		}
+		_ = srv.Close()
 	}
 }

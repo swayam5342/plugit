@@ -7,8 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 type theme struct {
@@ -67,15 +65,15 @@ func (t theme) method(m string) lipgloss.Style {
 }
 
 // pill is the policy mode as a coloured label.
-func (t theme) pill(m policy.Mode) string {
+func (t theme) pill(m string) string {
 	bg := t.green
 	switch m {
-	case policy.ConfirmWrites:
+	case "confirm-writes":
 		bg = t.yellow
-	case policy.Full:
+	case "full":
 		bg = t.red
 	}
-	return lipgloss.NewStyle().Bold(true).Foreground(t.onPill).Background(bg).Padding(0, 1).Render(string(m))
+	return lipgloss.NewStyle().Bold(true).Foreground(t.onPill).Background(bg).Padding(0, 1).Render(m)
 }
 
 // policy colours a per-tool policy override.

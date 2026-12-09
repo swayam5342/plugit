@@ -8,13 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 func lintDeps(out *bytes.Buffer) lintSettings {
-	return lintSettings{out: out, stderr: &bytes.Buffer{}, parse: isolate.Parse}
+	return lintSettings{out: out, stderr: &bytes.Buffer{}, parse: core.Load}
 }
 
 func TestLintClean(t *testing.T) {
@@ -170,7 +169,7 @@ func TestInputFrom(t *testing.T) {
 		Toolsets: map[string]config.Toolset{"default": {Tools: map[string]config.ToolOverride{"GET /x": {LintIgnore: []string{"L007"}}}}},
 	}
 	in := InputFrom(base, nil, []string{"api_key"}, nil)
-	if in.Endpoint != base.Endpoint || in.Prefix != "pp" || in.Mode != policy.ConfirmWrites || !in.AllowInsecure ||
+	if in.Endpoint != base.Endpoint || in.Prefix != "pp" || in.Mode != "confirm-writes" || !in.AllowInsecure ||
 		!slices.Equal(in.Ignore, []string{"L016"}) || !slices.Equal(in.Hidden, []string{"api_key"}) ||
 		!slices.Equal(in.Selection["default"].Tools["GET /x"].LintIgnore, []string{"L007"}) {
 		t.Errorf("InputFrom = %+v", in)

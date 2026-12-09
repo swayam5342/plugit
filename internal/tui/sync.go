@@ -10,14 +10,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/curate"
 )
 
 // SyncDiff is a manifest diff joined with the config's toolsets: the app's
 // view of what a sync changes.
 type SyncDiff struct {
-	curate.ManifestDiff
+	core.ManifestDiff
 	// Listed names, per key, the toolsets that list it, sorted.
 	Listed map[model.OpKey][]string
 	// AutoSelected names, per added key, the toolsets that serve it at once

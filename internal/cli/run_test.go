@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/swayam5342/plugit/core/model"
-	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -22,7 +21,7 @@ func TestRunSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.mode != policy.ReadOnly || s.maxTools != 40 || s.timeout != 30*time.Second || s.allowPrivate || s.allowInsecure {
+	if s.mode != "read-only" || s.maxTools != 40 || s.timeout != 30*time.Second || s.allowPrivate || s.allowInsecure {
 		t.Errorf("defaults = %+v", s)
 	}
 }
@@ -38,7 +37,7 @@ func TestRunSettingsPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s.spec != "from-env.json" || s.baseURL != "https://env.example.test" || s.prefix != "envp" ||
-		s.mode != policy.Full || s.maxTools != 7 || s.timeout != 5*time.Second || !s.allowPrivate || !s.allowInsecure || !slices.Equal(s.tags, []string{"a", "b"}) {
+		s.mode != "full" || s.maxTools != 7 || s.timeout != 5*time.Second || !s.allowPrivate || !s.allowInsecure || !slices.Equal(s.tags, []string{"a", "b"}) {
 		t.Errorf("env settings = %+v", s)
 	}
 
@@ -47,7 +46,7 @@ func TestRunSettingsPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.spec != "flag.json" || s.baseURL != "https://flag.example.test" || s.mode != policy.ReadOnly || s.maxTools != 3 || !slices.Equal(s.tags, []string{"c"}) {
+	if s.spec != "flag.json" || s.baseURL != "https://flag.example.test" || s.mode != "read-only" || s.maxTools != 3 || !slices.Equal(s.tags, []string{"c"}) {
 		t.Errorf("flag settings = %+v", s)
 	}
 	if s.prefix != "envp" {
@@ -61,16 +60,22 @@ func TestRunSettingsErrors(t *testing.T) {
 		set map[string]bool
 		e   map[string]string
 	}{
-		"no spec":        {runFlags{}, nil, nil},
-		"bad mode":       {runFlags{spec: "x", mode: "yolo"}, map[string]bool{"mode": true}, nil},
-		"bad env mode":   {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_MODE": "readonly"}},
-		"bad max tools":  {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_MAX_TOOLS": "lots"}},
-		"bad timeout":    {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_TIMEOUT": "soon"}},
-		"zero max tools": {runFlags{spec: "x", maxTools: 0}, map[string]bool{"max-tools": true}, nil},
+		"no spec":                  {runFlags{}, nil, nil},
+		"bad mode":                 {runFlags{spec: "x", mode: "yolo"}, map[string]bool{"mode": true}, nil},
+		"bad env mode":             {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_MODE": "readonly"}},
+		"bad max tools":            {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_MAX_TOOLS": "lots"}},
+		"bad timeout":              {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_TIMEOUT": "soon"}},
+		"zero max tools":           {runFlags{spec: "x", maxTools: 0}, map[string]bool{"max-tools": true}, nil},
+		"timeout over the cap":     {runFlags{spec: "x", timeout: 11 * time.Minute}, map[string]bool{"timeout": true}, nil},
+		"env timeout over the cap": {runFlags{spec: "x"}, nil, map[string]string{"PLUGIT_TIMEOUT": "1h"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := resolveRunSettings(tc.f, tc.set, env(tc.e)); err == nil {
-				t.Error("expected an error")
+			_, err := resolveRunSettings(tc.f, tc.set, env(tc.e))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if strings.Contains(name, "timeout over") && !strings.Contains(err.Error(), "--timeout") {
+				t.Errorf("err = %v, want it to name --timeout", err)
 			}
 		})
 	}
@@ -190,16 +195,16 @@ func TestSelectTools(t *testing.T) {
 	}
 	tests := []struct {
 		name                 string
-		mode                 policy.Mode
+		mode                 string
 		tags, methods, paths []string
 		want                 []string
 	}{
-		{"read-only default", policy.ReadOnly, nil, nil, nil, []string{"GET /pets", "GET /pets/{id}", "GET /store/inventory", "GET /user/login"}},
-		{"tags case-insensitive", policy.Full, []string{"store"}, nil, nil, []string{"GET /store/inventory", "DELETE /store/order/{id}"}},
-		{"methods", policy.Full, nil, []string{"post", "DELETE"}, nil, []string{"POST /pets", "DELETE /store/order/{id}"}},
-		{"path prefix", policy.ReadOnly, nil, nil, []string{"/pets"}, []string{"GET /pets", "GET /pets/{id}"}},
-		{"path glob", policy.ReadOnly, nil, nil, []string{"/pets/*"}, []string{"GET /pets/{id}"}},
-		{"mode still applies", policy.ReadOnly, nil, []string{"POST"}, nil, nil},
+		{"read-only default", "read-only", nil, nil, nil, []string{"GET /pets", "GET /pets/{id}", "GET /store/inventory", "GET /user/login"}},
+		{"tags case-insensitive", "full", []string{"store"}, nil, nil, []string{"GET /store/inventory", "DELETE /store/order/{id}"}},
+		{"methods", "full", nil, []string{"post", "DELETE"}, nil, []string{"POST /pets", "DELETE /store/order/{id}"}},
+		{"path prefix", "read-only", nil, nil, []string{"/pets"}, []string{"GET /pets", "GET /pets/{id}"}},
+		{"path glob", "read-only", nil, nil, []string{"/pets/*"}, []string{"GET /pets/{id}"}},
+		{"mode still applies", "read-only", nil, []string{"POST"}, nil, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -272,5 +277,19 @@ func TestRunHelpListsTheEnvVarsItReads(t *testing.T) {
 		if !read[k] {
 			t.Errorf("--help lists %s, but run never reads it", k)
 		}
+	}
+}
+
+// --header can't carry an auth or hop-by-hop header (plugit sets those);
+// Authorization is the credential header, so it's allowed.
+func TestHeaderFlagRefusesForbiddenHeaders(t *testing.T) {
+	for _, name := range []string{"Cookie", "host", "Proxy-Authorization", "X-Forwarded-For"} {
+		_, err := runHeaderFlags([]string{name + "=env:X"})
+		if err == nil || !strings.Contains(err.Error(), "--header "+name) {
+			t.Errorf("--header %s: err = %v, want a --header refusal naming it", name, err)
+		}
+	}
+	if _, err := runHeaderFlags([]string{"Authorization=env:X"}); err != nil {
+		t.Errorf("--header Authorization: %v", err)
 	}
 }
