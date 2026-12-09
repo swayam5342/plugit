@@ -71,11 +71,7 @@ func HTTPHandler(cfg Config, token string, logger *slog.Logger) (http.Handler, e
 	if err != nil {
 		return nil, err
 	}
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
-		Logger:              logger,
-		SessionTimeout:      httpSessionIdle,
-		MaxRequestBodyBytes: maxHTTPBody,
-	})
+	mcpHandler := StreamableHandler(srv, logger)
 	want := []byte("Bearer " + token)
 	mux := http.NewServeMux()
 	mux.Handle(HTTPPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +94,17 @@ func HTTPHandler(cfg Config, token string, logger *slog.Logger) (http.Handler, e
 		mcpHandler.ServeHTTP(w, r)
 	}))
 	return mux, nil
+}
+
+// StreamableHandler is srv's bare Streamable HTTP endpoint: the session idle
+// timeout and request body cap, and no access control (HTTPHandler adds the
+// SPEC T15 guards; an embedder brings its own).
+func StreamableHandler(srv *mcp.Server, logger *slog.Logger) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		Logger:              cmpLogger(logger),
+		SessionTimeout:      httpSessionIdle,
+		MaxRequestBodyBytes: maxHTTPBody,
+	})
 }
 
 func loopbackHost(hostport string) bool {

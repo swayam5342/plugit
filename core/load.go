@@ -1,0 +1,116 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/swayam5342/plugit/core/model"
+	"github.com/swayam5342/plugit/internal/formats"
+	"github.com/swayam5342/plugit/internal/ingest"
+	"github.com/swayam5342/plugit/internal/isolate"
+	"github.com/swayam5342/plugit/internal/protocol/graphql"
+)
+
+// LoadOptions configure Load. The zero value detects the format and parses
+// in the isolated child.
+type LoadOptions struct {
+	Format           string // "openapi", "postman", "graphql-sdl", "graphql-introspection"; "" detects
+	Prefix           string // tool-name prefix
+	AllowUnsafePaths bool   // accept REST paths with spaces, ".." or backslashes
+	// GraphQL: selection depth and field budget of the generated documents
+	// (zero is the default, 2 and 100), and response fields to compile into
+	// them: toolset name → tool key → fields (see Override.ResponseFields).
+	SelectionDepth, MaxFields int
+	ResponseFields            map[string]map[string][]string
+	Endpoint                  string // the API's endpoint, recorded in the manifest
+	// Trusted parses in this process, ONLY for input you trust: a parser
+	// panic on a parser goroutine would crash the program. The default
+	// (false) parses in the child.
+	Trusted bool
+	Runner  *ParseRunner // how the child is started; nil is the default
+}
+
+// ParseRunner starts the parse child: Exe (this program when "") with Args
+// (the hook's argument when nil), an environment of only Env, at most
+// Timeout (30 s when zero) and MaxOutput bytes of output (256 MiB when
+// zero). Exe must run the hook first in main.
+type ParseRunner struct {
+	Exe       string
+	Args, Env []string
+	Timeout   time.Duration
+	MaxOutput int64
+}
+
+// Load parses an API description (OpenAPI 3.x, Swagger 2.0, a Postman
+// collection, a GraphQL SDL schema or introspection result) into a manifest.
+// The input is untrusted: it is parsed in a child process (see the package
+// doc) unless o.Trusted. Errors wrap ErrUnsupportedFormat, ErrInvalidSpec,
+// ErrUnsupportedSpec, ErrParseTimeout, ErrParserCrashed or ErrNoChildHook
+// where they apply.
+func Load(ctx context.Context, data []byte, o LoadOptions) (*model.Manifest, error) {
+	req := ingest.Request{Format: o.Format, Options: ingest.Options{
+		Prefix: o.Prefix, AllowUnsafePaths: o.AllowUnsafePaths,
+		SelectionDepth: o.SelectionDepth, MaxFields: o.MaxFields, ResponseFields: o.ResponseFields,
+		Endpoint: o.Endpoint,
+	}}
+	var m *model.Manifest
+	var err error
+	if o.Trusted {
+		m, err = parseInProcess(data, req)
+	} else {
+		var r *isolate.Runner
+		if r, err = runner(o.Runner); err == nil {
+			m, err = r.Parse(ctx, data, req)
+		}
+	}
+	if err != nil {
+		return nil, markUnsupported(err)
+	}
+	return m, nil
+}
+
+func runner(p *ParseRunner) (*isolate.Runner, error) {
+	var pr ParseRunner
+	if p != nil {
+		pr = *p
+	}
+	if pr.Exe == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, fmt.Errorf("locating this program: %w", err)
+		}
+		pr.Exe = exe
+	}
+	if pr.Args == nil {
+		pr.Args = []string{isolate.ChildArg}
+	}
+	return &isolate.Runner{Exe: pr.Exe, Args: pr.Args, Env: pr.Env, Timeout: pr.Timeout, MaxOutput: pr.MaxOutput}, nil
+}
+
+// parseInProcess is the child's parse, here. A panic on this goroutine
+// becomes ErrParserCrashed; one on a parser's own goroutine can't be caught.
+func parseInProcess(data []byte, req ingest.Request) (m *model.Manifest, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			m, err = nil, fmt.Errorf("%w: %v", ErrParserCrashed, r)
+		}
+	}()
+	return ingest.Dispatch(formats.Ordered(), data, req)
+}
+
+// markUnsupported makes a GraphQL refusal match ErrUnsupportedSpec too, so
+// callers branch on one sentinel for both protocols.
+func markUnsupported(err error) error {
+	if errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, ErrUnsupportedSpec) {
+		return marked{err: err, also: ErrUnsupportedSpec}
+	}
+	return err
+}
+
+type marked struct{ err, also error }
+
+func (e marked) Error() string   { return e.err.Error() }
+func (e marked) Unwrap() []error { return []error{e.err, e.also} }

@@ -1,0 +1,75 @@
+// Package core turns an API description into a curated, safe MCP server: it
+// is the library behind the plugit command, for programs that embed it.
+//
+// v0: the API is unstable and may change in any release.
+//
+// Every program that calls Load must run the parse-child hook first in main,
+// before anything else: Load re-executes the program to parse untrusted input
+// in a child process (a parser panic or hang can't take the host down).
+//
+//	func main() {
+//		if core.IsParseChild() {
+//			os.Exit(core.RunParseChild())
+//		}
+//		…
+//	}
+//
+// A program that skips it fails with ErrNoChildHook instead of parsing.
+//
+// The zero value of every options struct is the safe default: Load parses in
+// the child, a server is read-only, private network addresses are refused,
+// credentials are never sent over plain http to a remote host, and upstream
+// calls time out after 30 s with a 1 MiB response cap. Every relaxation is an
+// explicit field.
+package core
+
+import (
+	"github.com/swayam5342/plugit/core/model"
+	"github.com/swayam5342/plugit/internal/httpx"
+	"github.com/swayam5342/plugit/internal/ingest"
+	"github.com/swayam5342/plugit/internal/isolate"
+	"github.com/swayam5342/plugit/internal/oauth"
+	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
+)
+
+// IsParseChild reports whether this process was started by Load as a parse
+// child. Call it first in main; see the package doc.
+func IsParseChild() bool { return isolate.IsParseChild() }
+
+// RunParseChild runs the parse child on the process's stdin and stdout and
+// returns its exit code, for os.Exit. Call it only when IsParseChild is true.
+func RunParseChild() int { return isolate.RunParseChild() }
+
+// Errors callers branch on with errors.Is. Each is its internal counterpart's
+// value, so errors.Is matches across the boundary.
+var (
+	// ErrUnsupportedFormat: no format matched the input, or LoadOptions.Format
+	// names none.
+	ErrUnsupportedFormat = ingest.ErrUnsupportedFormat
+	// ErrInvalidSpec: the input is a recognized format but malformed.
+	ErrInvalidSpec = openapi.ErrInvalidSpec
+	// ErrUnsupportedSpec: the input's version or kind isn't supported (an
+	// OpenAPI version, or a GraphQL schema that can't be served). Load marks
+	// both protocols' refusals with it.
+	ErrUnsupportedSpec = openapi.ErrUnsupportedSpec
+	// ErrParseTimeout: the parse child ran out of time.
+	ErrParseTimeout = isolate.ErrParseTimeout
+	// ErrParserCrashed: the parse child crashed or its output was unusable.
+	ErrParserCrashed = isolate.ErrParserCrashed
+	// ErrNoChildHook: the program didn't run the parse-child hook in main.
+	ErrNoChildHook = isolate.ErrNoChildHook
+	// ErrProtocolUnsupported: the manifest's protocol can't be served by this
+	// build.
+	ErrProtocolUnsupported = model.ErrProtocolUnsupported
+	// ErrRefreshSave: a RefreshStore wraps it when the OAuth grant succeeded
+	// and only saving the rotated refresh token failed.
+	ErrRefreshSave = oauth.ErrRefreshSave
+	// ErrPrivateAddress: a call was refused because the upstream resolved to
+	// a private or reserved address (NetworkOptions.AllowPrivate allows
+	// private ones; cloud metadata and the like are always refused).
+	ErrPrivateAddress = httpx.ErrBlockedAddress
+	// ErrRedirectBlocked: the upstream redirected to another origin.
+	ErrRedirectBlocked = httpx.ErrRedirectBlocked
+	// ErrTooManyRedirects: the upstream redirected too many times.
+	ErrTooManyRedirects = httpx.ErrTooManyRedirects
+)

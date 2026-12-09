@@ -71,6 +71,62 @@ linters:
               desc: library code never imports the app
             - pkg: github.com/zalando/go-keyring
               desc: the keyring is reached only through the app's RefreshStore implementation
+        # Temporary (core split, Tasks 2.8–2.10): the app reaches the library
+        # only through the core facade. Every app package is excluded until
+        # Task 2.9 switches it (remove its "!" line then); Task 2.10 deletes the
+        # rule, once core/internal makes the compiler enforce it.
+        app-uses-facade:
+          files:
+            - "**/internal/cli/**"
+            - "**/internal/tui/**"
+            - "**/internal/config/**"
+            - "**/internal/secrets/**"
+            - "**/internal/store/**"
+            - "**/internal/clients/**"
+            - "**/internal/oauthstore/**"
+            - "!**/internal/cli/**"
+            - "!**/internal/tui/**"
+            - "!**/internal/config/**"
+            - "!**/internal/secrets/**"
+            - "!**/internal/store/**"
+            - "!**/internal/clients/**"
+            - "!**/internal/oauthstore/**"
+          deny:
+            - pkg: github.com/swayam5342/plugit/internal/naming
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/schema
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/policy
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/tokens
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/jsonpick
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/httpx
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/redact
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/spec
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/ingest
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/formats
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/isolate
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/protocol
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/invoke
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            # "$" matches exactly: a prefix would also deny the app's own oauthstore.
+            - pkg: github.com/swayam5342/plugit/internal/oauth$
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/mcpserver
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/curate
+              desc: app code reaches library packages only through core (core-split Task 2.9)
+            - pkg: github.com/swayam5342/plugit/internal/lint
+              desc: app code reaches library packages only through core (core-split Task 2.9)
         # A protocol never opens a connection or makes the call itself.
         # (The raw "net" dialer is banned by forbidigo + internal/protocol/boundary_test.go;
         # it is not denied here because `net` would prefix-match net/http, which
