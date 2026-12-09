@@ -112,12 +112,15 @@ real value in the MCP client's env block. When any credential is configured,
 // header other than the Authorization credential: plugit sets those.
 func runHeaderFlags(in []string) ([]credFlag, error) {
 	headers, err := parseHeaderFlags(in)
+	if err != nil {
+		return nil, err
+	}
 	for _, h := range headers {
 		if core.IsForbiddenHeader(h.name) && !strings.EqualFold(h.name, "Authorization") {
 			return nil, fmt.Errorf("--header %s: plugit sets auth and hop-by-hop headers itself; send Authorization or the API's own header", h.name)
 		}
 	}
-	return headers, err
+	return headers, nil
 }
 
 // runServe loads, selects and serves. It returns before serving on any

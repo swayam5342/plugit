@@ -44,17 +44,19 @@ func IsParseChild() bool { return isolate.IsParseChild() }
 // returns its exit code, for os.Exit. Call it only when IsParseChild is true.
 func RunParseChild() int { return isolate.RunParseChild() }
 
-// Errors callers branch on with errors.Is. Each is its internal counterpart's
-// value, so errors.Is matches across the boundary.
+// Errors callers branch on with errors.Is. Each but ErrResponseFields is an
+// internal sentinel's value, so errors.Is matches across the boundary; Load
+// also marks GraphQL's refusals with ErrUnsupportedSpec.
 var (
 	// ErrUnsupportedFormat: no format matched the input, or LoadOptions.Format
 	// names none.
 	ErrUnsupportedFormat = ingest.ErrUnsupportedFormat
-	// ErrInvalidSpec: the input is a recognized format but malformed.
-	ErrInvalidSpec = openapi.ErrInvalidSpec
-	// ErrUnsupportedSpec: the input's version or kind isn't supported (an
-	// OpenAPI version, or a GraphQL schema that can't be served). Load marks
-	// both protocols' refusals with it.
+	// ErrInvalidSpec: the input is a recognized format but malformed (a
+	// syntax error, a $ref cycle, a GraphQL schema that doesn't validate).
+	ErrInvalidSpec = ingest.ErrInvalidSpec
+	// ErrUnsupportedSpec: a well-formed input whose version or kind isn't
+	// supported (an OpenAPI version, or a GraphQL schema that can't be
+	// served). Load marks both protocols' refusals with it.
 	ErrUnsupportedSpec = openapi.ErrUnsupportedSpec
 	// ErrParseTimeout: the parse child ran out of time.
 	ErrParseTimeout = isolate.ErrParseTimeout

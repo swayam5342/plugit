@@ -184,10 +184,11 @@ func TestTrimBOM(t *testing.T) {
 	}
 }
 
-// TestNoUtilsPackage keeps internal/utils folded away: its helpers live with
-// their owners (schema.MustJSON, naming.HasControl, ingest.TrimBOM).
+// TestNoUtilsPackage keeps core/internal/utils folded away: its helpers live
+// with their owners (schema.MustJSON, naming.HasControl, ingest.TrimBOM).
+// (archtest's TestAppImportsOnlyCore refuses an internal/utils in the app.)
 func TestNoUtilsPackage(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("..", "utils")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("internal/utils exists (stat err %v): fold new helpers into the package that owns them", err)
+		t.Errorf("core/internal/utils exists (stat err %v): fold new helpers into the package that owns them", err)
 	}
 }

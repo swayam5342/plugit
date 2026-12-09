@@ -61,6 +61,11 @@ Tests keep the boundary honest:
   packages and `cmd/plugit` imports from this module only `core`,
   `core/model` and other app packages, and `internal/` holds nothing but app
   packages and `archtest`.
+- `internal/archtest` (`TestLibraryImportsNoApp`): no file under `core/` or
+  `examples/`, tests included, imports an app package or the keyring
+  library, and `examples/` imports from this module only `core` and
+  `core/model`. (Go's `internal` rule doesn't stop `core` from importing
+  the app's `internal/` packages.)
 - `core` (`TestFacadeExportsNoInternalTypes`): no exported signature of
   `core` mentions a library type or an MCP SDK type.
 - `core` (`TestSurfaceCoversEveryExport`): `core/surface_test.go` is written
@@ -247,14 +252,15 @@ app can check its own settings first and name the bad field.
 
 ### Errors
 
-Branch on these with `errors.Is`. Each is its internal counterpart's value,
-so `errors.Is` matches errors from anywhere in the library.
+Branch on these with `errors.Is`. Each but `ErrResponseFields` is an
+internal sentinel's value, so `errors.Is` matches errors from anywhere in the
+library; `Load` also marks GraphQL's refusals with `ErrUnsupportedSpec`.
 
 | Error | Meaning |
 |---|---|
 | `ErrUnsupportedFormat` | No format matched the input, or `LoadOptions.Format` names none |
-| `ErrInvalidSpec` | The input is a recognized format but malformed |
-| `ErrUnsupportedSpec` | The input's version or kind isn't supported (both REST and GraphQL refusals match it) |
+| `ErrInvalidSpec` | The input is a recognized format but malformed (a syntax error, a `$ref` cycle, a GraphQL schema that doesn't validate) |
+| `ErrUnsupportedSpec` | A well-formed input whose version or kind isn't supported (both REST and GraphQL refusals match it) |
 | `ErrParseTimeout` | The parse child ran out of time |
 | `ErrParserCrashed` | The parse child crashed, or its output was unusable |
 | `ErrNoChildHook` | The program didn't run the parse-child hook in `main` |
@@ -350,7 +356,10 @@ What the child gets:
 
 - An empty environment (on Windows, `SystemRoot` only), so environment-held
   secrets never reach the code that handles untrusted input.
-  `ParseRunner.Env` adds variables explicitly.
+  `ParseRunner.Env` adds variables explicitly, and `PLUGIT_PARSE_CHILD=1`
+  marks the child. A host whose own environment carries
+  `PLUGIT_PARSE_CHILD` takes itself for a child: every `Load` fails closed
+  with `ErrNoChildHook`.
 - At most 30 s and 256 MiB of output by default (`ParseRunner.Timeout`,
   `ParseRunner.MaxOutput`). Running out of time is `ErrParseTimeout`; a
   crash or unusable output is `ErrParserCrashed`.
@@ -362,7 +371,7 @@ crash your program.
 
 ## 4. The security model for embedders
 
-PlugIt's threat model (T1–T20) is written for the plugit app. Most of it is
+PlugIt's threat model is written for the plugit app. Most of it is
 enforced inside `core`, so an embedder gets it without doing anything. This
 section says what core does, and what is left to you.
 
@@ -393,7 +402,11 @@ variables.
 ### `Server.Handler()` has no access control
 
 `Server.Handler` serves MCP to whoever reaches it. It does no
-authentication, no TLS, and has no Host, Origin or loopback check. Anyone
+authentication, no TLS, and has no Origin check. The MCP SDK's DNS-rebinding
+check stays on: a request that arrives on a loopback listener with a
+non-loopback Host is refused (403), so a reverse proxy on the same host must
+forward a loopback Host (`localhost`, `127.0.0.1` or `::1`), or the server
+must listen on a non-loopback address. Anyone
 who can send it a request can call every listed tool with the server's
 credential. Before anything other than your own process can reach it, put it
 behind something that authenticates callers and terminates TLS, and, with
@@ -431,9 +444,8 @@ manifest is plain data: a server never parses a schema.
 
 `core` is v0. **There is no compatibility guarantee**: any release may
 change or remove anything in `core` and `core/model`. Breaking changes are
-noted in the release notes. A v1 freeze, with rules for what may change and
-how, will follow the compatibility contract in SPEC §8.1. Until then, pin
-the version you build against.
+noted in the release notes. A v1 freeze will define what may change and
+how. Until then, pin the version you build against.
 
 ## 6. Adding a format or a protocol
 
@@ -482,8 +494,10 @@ the version you build against.
    `invoke`, `secrets`, `os/exec`, `net/rpc`, `net/smtp` and the keyring
    library, and uses of `net.Dial*`, `tls.Dial*`, `http.Client`,
    `http.DefaultClient`, `http.Transport`, `http.Get` and the like, and
-   `os.Getenv`. `golangci-lint` (depguard and forbidigo) enforces the same
-   on `**/core/internal/protocol/**`. Don't weaken either to make a protocol
+   `os.Getenv`. That test is the full check: `golangci-lint` enforces only
+   a subset at lint time (depguard denies `httpx` and `secrets` imports
+   under `core/internal/protocol/`, and forbidigo the dialer and client
+   constructors outside `httpx`). Don't weaken either to make a protocol
    fit.
 4. **Wire it into the one switch**, `core/protocol.go`: `resolveProto`
    (serving) and `Describe` (display). There is no registry of protocols.

@@ -63,23 +63,17 @@ func testTool(name, desc string) model.Tool {
 	}
 }
 
-func TestToolAndTotal(t *testing.T) {
+func TestTool(t *testing.T) {
 	a := testTool("listPets", "List all pets.")
 	b := testTool("listPetsWithAMuchLongerName", strings.Repeat("A much longer description. ", 30))
 	if Tool(b) <= Tool(a) {
 		t.Errorf("Tool(b)=%d should exceed Tool(a)=%d", Tool(b), Tool(a))
-	}
-	if Total([]model.Tool{a, b}) != Tool(a)+Tool(b) {
-		t.Error("Total is not the sum of Tool")
 	}
 	h := a
 	h.Params = append([]model.Param(nil), a.Params...)
 	h.Params[0].Hidden = true
 	if Tool(h) >= Tool(a) {
 		t.Errorf("hidden param still counted: %d >= %d", Tool(h), Tool(a))
-	}
-	if Total(nil) != 0 {
-		t.Error("no tools, some tokens")
 	}
 }
 

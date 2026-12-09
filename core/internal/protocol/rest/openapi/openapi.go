@@ -25,6 +25,7 @@ import (
 	"github.com/pb33f/libopenapi/datamodel"
 	"github.com/pb33f/libopenapi/utils"
 
+	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/naming"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/restutil"
 	"github.com/swayam5342/plugit/core/model"
@@ -43,7 +44,7 @@ var (
 	ErrRefTooDeep      = errors.New("$ref chain too deep")
 	ErrRefCycle        = errors.New("$ref cycle")
 	ErrParserPanic     = errors.New("spec parser failed")
-	ErrInvalidSpec     = errors.New("invalid spec")
+	ErrInvalidSpec     = ingest.ErrInvalidSpec
 )
 
 // Options configures Parse. It is the options type the REST parsers share.

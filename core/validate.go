@@ -78,7 +78,7 @@ func parseEndpoint(raw, what string) (*url.URL, error) {
 		return nil, fmt.Errorf("the %s must be an absolute http(s) URL", what)
 	case u.User != nil:
 		return nil, fmt.Errorf("the %s must not contain credentials", what)
-	case u.RawQuery != "" || u.Fragment != "":
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 		return nil, fmt.Errorf("the %s must not have a query or fragment", what)
 	}
 	return u, nil

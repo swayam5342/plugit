@@ -24,8 +24,8 @@ import (
 )
 
 // scanRoots are the trees the guard checks, relative to the module root:
-// internal (the app, and the library until Task 2.10) and core (the public
-// facade, core/model and core/internal). They don't overlap, so no package
+// internal (the app) and core (the public facade, core/model and
+// core/internal). They don't overlap, so no package
 // or registry is read twice. A root that doesn't exist yet is skipped.
 var scanRoots = []string{"internal", "core"}
 

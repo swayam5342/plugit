@@ -242,6 +242,23 @@ func TestParseTimeout(t *testing.T) {
 	}
 }
 
+// A cancelled parse (Ctrl-C) is a context error, not a missing hook or a
+// crash: before the child starts, and while it runs without having written
+// anything.
+func TestParseCancelled(t *testing.T) {
+	pre, cancel := context.WithCancel(t.Context())
+	cancel()
+	mid, cancelMid := context.WithCancel(t.Context())
+	defer cancelMid()
+	time.AfterFunc(300*time.Millisecond, cancelMid)
+	for name, ctx := range map[string]context.Context{"before the start": pre, "while it runs": mid} {
+		_, err := runner("hang").Parse(ctx, []byte(spec), ingest.Request{})
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNoChildHook) || errors.Is(err, ErrParserCrashed) {
+			t.Errorf("%s: err = %v, want context.Canceled", name, err)
+		}
+	}
+}
+
 func TestChildGetsNoParentEnvironment(t *testing.T) {
 	t.Setenv("PLUGIT_SECRET_FOR_TEST", "test-token-123")
 	t.Setenv("GITHUB_TOKEN", "test-token-456")

@@ -62,12 +62,12 @@ func registeredSites(t *testing.T, root string) (sites map[string]string, proble
 const appRegistry = "internal/cli/" + registryName
 
 // ownsKey reports whether the registry at reg (from the module root) may
-// hold key: one of its own package's functions, or an app package's in
-// appRegistry.
+// hold key: one of its own package's functions, or an app package's
+// (appPkgs) in appRegistry.
 func ownsKey(reg, key string) bool {
 	file, _, _ := strings.Cut(key, ":")
 	dir := path.Dir(file)
-	return dir == path.Dir(reg) || reg == appRegistry && slices.Contains([]string{"internal/cli", "internal/config", "internal/tui"}, dir)
+	return dir == path.Dir(reg) || reg == appRegistry && slices.ContainsFunc(appPkgs, func(p string) bool { return dir == "internal/"+p })
 }
 
 // registryKeys is the keys of the protocolSites map literal in path.
@@ -111,7 +111,7 @@ func registryKeys(t *testing.T, path string) []string {
 
 // Registry keys come from every protocol_sites_test.go under the scan roots.
 // A key must be in its own package's registry (internal/cli's may also hold
-// config's and tui's) and in only one.
+// any app package's) and in only one.
 func TestGuardReadsEveryRegistry(t *testing.T) {
 	root := t.TempDir()
 	reg := func(dir string, keys ...string) {
@@ -141,5 +141,22 @@ func TestGuardReadsEveryRegistry(t *testing.T) {
 		"internal/a/a.go:A is in both internal/a/protocol_sites_test.go and internal/d/protocol_sites_test.go",
 	}; !slices.Equal(problems, want) {
 		t.Errorf("problems = %q, want %q", problems, want)
+	}
+}
+
+// The app's one registry may hold any app package's key (appPkgs), never a
+// library key: that belongs in its own package's registry.
+func TestAppRegistryHoldsOnlyAppKeys(t *testing.T) {
+	for key, ok := range map[string]bool{
+		"internal/cli/c.go:C":        true,
+		"internal/store/s.go:S":      true,
+		"internal/oauthstore/o.go:O": true,
+		"core/internal/lint/l.go:L":  false,
+		"core/f.go:F":                false,
+		"internal/archtest/a.go:A":   false,
+	} {
+		if got := ownsKey(appRegistry, key); got != ok {
+			t.Errorf("ownsKey(%s, %q) = %v, want %v", appRegistry, key, got, ok)
+		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/swayam5342/plugit/core/internal/formats"
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/isolate"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
@@ -36,7 +35,9 @@ type LoadOptions struct {
 // ParseRunner starts the parse child: Exe (this program when "") with Args
 // (the hook's argument when nil), an environment of only Env, at most
 // Timeout (30 s when zero) and MaxOutput bytes of output (256 MiB when
-// zero). Exe must run the hook first in main.
+// zero). Exe must run the hook first in main. The child's environment also
+// carries PLUGIT_PARSE_CHILD=1; a host whose own environment carries it makes
+// every Load fail closed with ErrNoChildHook.
 type ParseRunner struct {
 	Exe       string
 	Args, Env []string
@@ -94,13 +95,14 @@ func parseInProcess(data []byte, req ingest.Request) (m *model.Manifest, err err
 			m, err = nil, fmt.Errorf("%w: %v", ErrParserCrashed, r)
 		}
 	}()
-	return ingest.Dispatch(formats.Ordered(), data, req)
+	return isolate.Dispatch(data, req)
 }
 
 // markUnsupported makes a GraphQL refusal match ErrUnsupportedSpec too, so
-// callers branch on one sentinel for both protocols.
+// callers branch on one sentinel for both protocols. A schema gqlparser
+// rejected is ErrInvalidSpec instead.
 func markUnsupported(err error) error {
-	if errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, ErrUnsupportedSpec) {
+	if errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, ErrUnsupportedSpec) && !errors.Is(err, ErrInvalidSpec) {
 		return marked{err: err, also: ErrUnsupportedSpec}
 	}
 	return err

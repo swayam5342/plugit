@@ -72,3 +72,23 @@ func TestNetworkLimitsAndEmptySelection(t *testing.T) {
 		t.Errorf("an empty selection: err = %v, want refused", err)
 	}
 }
+
+// An endpoint credentials go to is a bare absolute http(s) origin and path:
+// no userinfo, query or fragment, not even an empty query (as config).
+func TestParseEndpoint(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"https://api.example.test/v1":  true,
+		"http://127.0.0.1:8080":        true,
+		"":                             false,
+		"api.example.test":             false,
+		"ftp://api.example.test":       false,
+		"https://u:p@api.example.test": false,
+		"https://api.example.test?k=v": false,
+		"https://api.example.test/?":   false,
+		"https://api.example.test#top": false,
+	} {
+		if _, err := parseEndpoint(raw, "endpoint"); (err == nil) != ok {
+			t.Errorf("parseEndpoint(%q) err = %v, want ok %v", raw, err, ok)
+		}
+	}
+}

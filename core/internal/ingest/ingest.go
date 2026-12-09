@@ -18,6 +18,23 @@ import (
 // format name is unknown.
 var ErrUnsupportedFormat = errors.New("unsupported spec format")
 
+// ErrInvalidSpec means a format recognized the source but rejected it as
+// malformed (a syntax error, a $ref cycle, ...), as opposed to a well-formed
+// spec of a kind or version that isn't supported.
+var ErrInvalidSpec = errors.New("invalid spec")
+
+// MarkInvalid makes err match ErrInvalidSpec too, keeping its text.
+func MarkInvalid(err error) error {
+	if errors.Is(err, ErrInvalidSpec) {
+		return err
+	}
+	return invalidError{err}
+}
+
+type invalidError struct{ error }
+
+func (e invalidError) Unwrap() []error { return []error{e.error, ErrInvalidSpec} }
+
 // Format turns source bytes of one format into a Manifest.
 type Format interface {
 	Name() string                                             // "openapi", "postman", …

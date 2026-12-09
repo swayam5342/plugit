@@ -18,8 +18,11 @@ command never imports it.
 ## Auth and TLS are your job
 
 `core.Server.Handler()` has **no access control of its own**. It does no
-authentication, no TLS, and has no origin or loopback policy. Neither does
-this gateway. Before anything other than your own machine can reach it, put
+authentication, no TLS, and has no origin policy. Neither does this gateway.
+The MCP SDK's DNS-rebinding check stays on: a request that arrives on a
+loopback listener with a non-loopback `Host` is refused (403), so a reverse
+proxy on the same host must forward a loopback `Host` (`localhost`,
+`127.0.0.1` or `::1`), or the gateway must listen on a non-loopback address. Before anything other than your own machine can reach it, put
 it behind something that authenticates callers, terminates TLS, and maps each
 caller to the tenants it may use (a reverse proxy or your own middleware
 around `Gateway`). It listens on `127.0.0.1:8080` by default.

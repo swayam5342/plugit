@@ -116,8 +116,12 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 }
 
 // Handler serves MCP over Streamable HTTP. It has NO access control of its
-// own: authentication, TLS and any origin or loopback policy are the
-// embedder's to add. After the server stops it answers 503.
+// own: authentication, TLS and any origin policy are the embedder's to add.
+// The MCP SDK's DNS-rebinding check stays on: a request that arrives on a
+// loopback listener with a non-loopback Host is refused (403), so a reverse
+// proxy on the same host must forward a loopback Host (localhost, 127.0.0.1
+// or ::1), or the server must listen on a non-loopback address. After the
+// server stops it answers 503.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.ctx.Err() != nil {

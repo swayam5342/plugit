@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,7 +83,7 @@ type request struct {
 type response struct {
 	Manifest *model.Manifest `json:"manifest,omitempty"`
 	Err      string          `json:"err,omitempty"`
-	Kind     string          `json:"kind,omitempty"`
+	Kinds    []string        `json:"kinds,omitempty"`
 }
 
 var errorKinds = []struct {
@@ -98,9 +99,26 @@ var errorKinds = []struct {
 	{"graphql-unsupported", graphql.ErrUnsupportedSpec},
 }
 
+// Dispatch parses data with the module's formats in this process: the
+// child's parse, and core's trusted one. A parser's failure that isn't a
+// refusal of the format, an unsupported spec or a recovered parser panic
+// also matches ingest.ErrInvalidSpec: the parser recognized the input and
+// rejected it as malformed.
+func Dispatch(data []byte, req ingest.Request) (*model.Manifest, error) {
+	m, err := ingest.Dispatch(formats.Ordered(), data, req)
+	if err != nil && !errors.Is(err, ingest.ErrUnsupportedFormat) && !errors.Is(err, openapi.ErrUnsupportedSpec) &&
+		!errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, openapi.ErrParserPanic) {
+		err = ingest.MarkInvalid(err)
+	}
+	return m, err
+}
+
 // Runner starts parse children: Exe with Args, an environment of only Env
 // (plus SystemRoot on Windows), at most Timeout and MaxOutput bytes of output
 // (zero means DefaultTimeout and DefaultMaxOutput). Exe must call the hook.
+// The child's environment also carries PLUGIT_PARSE_CHILD=1 (childEnv); a
+// host whose own environment carries it makes every Parse fail closed with
+// ErrNoChildHook.
 type Runner struct {
 	Exe       string
 	Args      []string
@@ -162,6 +180,8 @@ func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*m
 		return nil, fmt.Errorf("%w: output exceeded %d bytes", ErrParserCrashed, maxOut)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return nil, fmt.Errorf("%w after %v", ErrParseTimeout, timeout)
+	case ctx.Err() != nil: // the caller cancelled (the overflow's cancel is above)
+		return nil, ctx.Err()
 	case runErr != nil && cmd.ProcessState == nil:
 		return nil, fmt.Errorf("%w: starting the child: %w", ErrParserCrashed, runErr)
 	case !bytes.HasPrefix(stdout.Bytes(), []byte(childMark)):
@@ -175,7 +195,7 @@ func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*m
 		return nil, fmt.Errorf("%w: malformed output: %w", ErrParserCrashed, err)
 	}
 	if resp.Err != "" {
-		return nil, childError{msg: resp.Err, kind: resp.Kind}
+		return nil, childError{msg: resp.Err, kinds: resp.Kinds}
 	}
 	if resp.Manifest == nil {
 		return nil, fmt.Errorf("%w: empty result", ErrParserCrashed)
@@ -200,13 +220,12 @@ func ChildMain(stdin io.Reader, stdout io.Writer) int {
 		return 2
 	}
 
-	m, err := ingest.Dispatch(formats.Ordered(), req.Spec, req.Request)
+	m, err := Dispatch(req.Spec, req.Request)
 	if err != nil {
 		resp := response{Err: err.Error()}
 		for _, k := range errorKinds {
 			if errors.Is(err, k.err) {
-				resp.Kind = k.kind
-				break
+				resp.Kinds = append(resp.Kinds, k.kind)
 			}
 		}
 		writeResponse(stdout, resp)
@@ -224,19 +243,23 @@ func writeResponse(w io.Writer, r response) {
 	_, _ = w.Write(b[len(childMark):]) // ChildMain already wrote childMark
 }
 
+// childError is the child's parse error: its text and every sentinel it
+// matched there (errorKinds), so errors.Is works across the boundary.
 type childError struct {
-	msg, kind string
+	msg   string
+	kinds []string
 }
 
 func (e childError) Error() string { return e.msg }
 
-func (e childError) Unwrap() error {
+func (e childError) Unwrap() []error {
+	var errs []error
 	for _, k := range errorKinds {
-		if k.kind == e.kind {
-			return k.err
+		if slices.Contains(e.kinds, k.kind) {
+			errs = append(errs, k.err)
 		}
 	}
-	return nil
+	return errs
 }
 
 // minimalEnv is the child's environment: nothing from the parent except what

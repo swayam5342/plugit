@@ -2,10 +2,8 @@ package curate
 
 import (
 	"encoding/json"
-	"os/exec"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/swayam5342/plugit/core/model"
@@ -99,19 +97,5 @@ func TestDiffGraphQLDocumentsAndFieldErrors(t *testing.T) {
 	}
 	if d.Empty() {
 		t.Error("a diff with field errors is not empty")
-	}
-}
-
-// curate is a library package: it must not reach the app's config, directly
-// or through a dependency (core-split Task 2.2).
-func TestDiffIsConfigFree(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", ".").Output()
-	if err != nil {
-		t.Fatalf("go list: %v", err)
-	}
-	for dep := range strings.FieldsSeq(string(out)) {
-		if dep == "github.com/swayam5342/plugit/internal/config" {
-			t.Errorf("curate depends on %s", dep)
-		}
 	}
 }

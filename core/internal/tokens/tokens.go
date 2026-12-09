@@ -115,15 +115,6 @@ func Tool(t model.Tool) int {
 	return toolOverhead + Text(string(payload))
 }
 
-// Total estimates a toolset's cost.
-func Total(tools []model.Tool) int {
-	n := 0
-	for _, t := range tools {
-		n += Tool(t)
-	}
-	return n
-}
-
 // Format renders an estimate for display: ≈850, ≈3.2k, ≈12k.
 func Format(n int) string {
 	switch {

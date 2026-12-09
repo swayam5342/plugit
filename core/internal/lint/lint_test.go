@@ -312,16 +312,19 @@ func TestL007Exfiltration(t *testing.T) {
 	}
 }
 
-func TestSummaryAndOrder(t *testing.T) {
+func TestSeveritiesAndOrder(t *testing.T) {
 	a := api(all("GET /pets", "DELETE /pets"))
 	a.Mode = policy.ConfirmWrites
 	a.Selection["default"].Tools["DELETE /pets"] = curate.Override{Policy: "allow"}
 	x := tl("GET", "/pets", "listPets", "GET /pets")
 	x.Deprecated = true
 	fs := Run(withTools(a, x, tl("DELETE", "/pets", "deletePets", "Delete pets.")))
-	s := Summarize(fs)
-	if s.Errors != 1 || s.Warnings != 1 || s.Infos != 1 || Summarize(fs).Errors <= 0 {
-		t.Errorf("summary = %+v for %+v", s, fs)
+	count := map[Severity]int{}
+	for _, f := range fs {
+		count[f.Severity]++
+	}
+	if count[Error] != 1 || count[Warn] != 1 || count[Info] != 1 {
+		t.Errorf("severities = %v for %+v", count, fs)
 	}
 	for i := 1; i < len(fs); i++ {
 		if fs[i-1].Severity < fs[i].Severity {

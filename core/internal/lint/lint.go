@@ -89,29 +89,6 @@ type Input struct {
 	Unsupported []model.UnsupportedOp
 }
 
-// Summary counts findings by severity.
-type Summary struct {
-	Errors   int `json:"errors"`
-	Warnings int `json:"warnings"`
-	Infos    int `json:"infos"`
-}
-
-// Summarize counts fs.
-func Summarize(fs []Finding) Summary {
-	var s Summary
-	for _, f := range fs {
-		switch f.Severity {
-		case Error:
-			s.Errors++
-		case Warn:
-			s.Warnings++
-		default:
-			s.Infos++
-		}
-	}
-	return s
-}
-
 // Run lints the API and every toolset, most severe findings first. Ignored
 // findings are left out (see RunCounting).
 func Run(in Input) []Finding {
@@ -136,12 +113,6 @@ func RunCounting(in Input) (fs []Finding, ignored int) {
 	}
 	sortFindings(fs)
 	return fs, ignored
-}
-
-// Toolset lints one toolset.
-func Toolset(in Input, name string) []Finding {
-	fs, _ := toolset(in, name)
-	return fs
 }
 
 // ignored reports whether the input accepts f: Ignore hides a rule's

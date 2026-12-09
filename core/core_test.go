@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -291,30 +292,42 @@ func TestServeStdioToolsListMatchesGolden(t *testing.T) {
 
 // Q2: Handler is the bare Streamable HTTP endpoint. Authentication, TLS and
 // any origin policy are the embedder's: a request from any Origin, with no
-// Authorization, is served. (The go-sdk's own DNS-rebinding check, which
-// refuses a non-loopback Host on a loopback listener, stays on: it is a safe
-// default the facade doesn't turn off.)
-func TestHandlerHasNoLoopbackGuard(t *testing.T) {
+// Authorization, is served. The go-sdk's own DNS-rebinding check stays on:
+// on a loopback listener a non-loopback Host is refused (403), so a reverse
+// proxy on the same host must forward a loopback Host.
+func TestHandlerHasNoAccessControlButTheHostCheck(t *testing.T) {
 	m := load(t)
 	srv := newServer(t, core.ServerConfig{Manifest: m, Selected: selectAll(t, m), Endpoint: "https://rest.example.test"})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}`
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Origin", "https://evil.example")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"", http.StatusOK}, // the listener's own 127.0.0.1:port
+		{"localhost", http.StatusOK},
+		{"mcp.example.com", http.StatusForbidden},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.host != "" {
+			req.Host = tc.host
+		}
+		req.Header.Set("Origin", "https://evil.example")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
 		b, _ := io.ReadAll(resp.Body)
-		t.Errorf("status %d (%s), want 200: Handler has no network policy of its own", resp.StatusCode, b)
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("Host %q: status %d (%s), want %d", tc.host, resp.StatusCode, b, tc.want)
+		}
 	}
 }
 
@@ -419,41 +432,64 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 	invalid := "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths:\n  /e:\n    post:\n      requestBody:\n        content:\n          application/json: 5\n      responses: {}\n"
 	grpc := &model.Manifest{Protocol: model.GRPC, Tools: []model.Tool{{Key: "grpc a.v1.S/M", Name: "m", GRPC: &model.GRPCOp{Service: "a.v1.S", Method: "M"}}}}
 
-	for _, tc := range []struct {
+	// A parse failure matches exactly one of the spec sentinels, in the
+	// child and in this process alike; a failure to run the parser matches
+	// none of them.
+	cycle := "openapi: 3.0.0\ninfo: {title: t, version: '1'}\npaths:\n  /a:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              schema: {$ref: '#/components/schemas/A'}\ncomponents:\n  schemas:\n    A: {$ref: '#/components/schemas/B'}\n    B: {$ref: '#/components/schemas/A'}\n"
+	type row struct {
 		name          string
 		public, inner error
 		err           func() error
-	}{
-		{"unsupported format", core.ErrUnsupportedFormat, ingest.ErrUnsupportedFormat, func() error {
-			_, err := core.Load(ctx, data, core.LoadOptions{Format: "nope"})
-			return err
-		}},
-		{"invalid spec", core.ErrInvalidSpec, openapi.ErrInvalidSpec, func() error {
-			_, err := core.Load(ctx, []byte(invalid), core.LoadOptions{})
-			return err
-		}},
-		{"unsupported spec (REST)", core.ErrUnsupportedSpec, openapi.ErrUnsupportedSpec, func() error {
-			_, err := core.Load(ctx, []byte(`{"openapi":"4.0.0","info":{"title":"t","version":"1"},"paths":{}}`), core.LoadOptions{})
-			return err
-		}},
-		{"unsupported spec (GraphQL)", core.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec, func() error {
-			_, err := core.Load(ctx, []byte("type {"), core.LoadOptions{Format: "graphql-sdl"})
-			return err
-		}},
+		not           []error // the sentinels err must not match
+	}
+	specErrs := []error{core.ErrUnsupportedFormat, core.ErrInvalidSpec, core.ErrUnsupportedSpec}
+	others := func(e error) []error {
+		return slices.DeleteFunc(slices.Clone(specErrs), func(x error) bool { return errors.Is(x, e) })
+	}
+	var rows []row
+	for _, trusted := range []bool{false, true} {
+		where := map[bool]string{false: " (child)", true: " (trusted)"}[trusted]
+		ld := func(data, format string) func() error {
+			return func() error {
+				_, err := core.Load(ctx, []byte(data), core.LoadOptions{Format: format, Trusted: trusted})
+				return err
+			}
+		}
+		for _, r := range []row{
+			{"unsupported format", core.ErrUnsupportedFormat, ingest.ErrUnsupportedFormat, ld(string(data), "nope"), nil},
+			{"invalid spec", core.ErrInvalidSpec, openapi.ErrInvalidSpec, ld(invalid, ""), nil},
+			{"invalid spec (Postman)", core.ErrInvalidSpec, openapi.ErrInvalidSpec, ld(`{"info":{"schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json","name":"x"},"item":"nope"}`, "postman"), nil},
+			{"invalid spec ($ref cycle)", core.ErrInvalidSpec, openapi.ErrRefCycle, ld(cycle, ""), nil},
+			{"invalid spec (GraphQL SDL syntax)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld("type Query { a: }", "graphql-sdl"), nil},
+			{"unsupported spec (REST)", core.ErrUnsupportedSpec, openapi.ErrUnsupportedSpec, ld(`{"openapi":"4.0.0","info":{"title":"t","version":"1"},"paths":{}}`, ""), nil},
+			{"unsupported spec (GraphQL)", core.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec, ld("type User {\n  id: ID!\n}\n", "graphql-sdl"), nil},
+		} {
+			r.name += where
+			r.not = others(r.public)
+			rows = append(rows, r)
+		}
+	}
+	for _, tc := range append(rows, []row{
 		{"parse timeout", core.ErrParseTimeout, isolate.ErrParseTimeout, func() error {
 			_, err := core.Load(ctx, data, core.LoadOptions{Runner: &core.ParseRunner{Timeout: time.Nanosecond}})
 			return err
-		}},
+		}, specErrs},
 		{"parser crashed", core.ErrParserCrashed, isolate.ErrParserCrashed, func() error {
 			_, err := core.Load(ctx, data, core.LoadOptions{Runner: &core.ParseRunner{MaxOutput: 8}})
 			return err
-		}},
+		}, specErrs},
+		{"cancelled", context.Canceled, context.Canceled, func() error {
+			cctx, cancel := context.WithCancel(ctx)
+			cancel()
+			_, err := core.Load(cctx, data, core.LoadOptions{})
+			return err
+		}, slices.Concat(specErrs, []error{core.ErrParserCrashed, core.ErrNoChildHook})},
 		{"no child hook", core.ErrNoChildHook, isolate.ErrNoChildHook, func() error {
 			// The test binary without the hook's argument runs no test and
 			// prints PASS: a host that skipped the hook.
 			_, err := core.Load(ctx, data, core.LoadOptions{Runner: &core.ParseRunner{Exe: os.Args[0], Args: []string{"-test.run=^$"}}})
 			return err
-		}},
+		}, specErrs},
 		{"protocol unsupported", core.ErrProtocolUnsupported, model.ErrProtocolUnsupported, func() error {
 			s, err := core.Select(grpc, core.Selection{Tools: map[model.OpKey]core.Override{"grpc a.v1.S/M": {}}}, "")
 			if err != nil {
@@ -461,30 +497,35 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 			}
 			_, err = core.NewServer(ctx, core.ServerConfig{Manifest: grpc, Selected: s, Endpoint: "https://api.example.test"})
 			return err
-		}},
+		}, nil},
 		{"refresh save", core.ErrRefreshSave, oauth.ErrRefreshSave, func() error {
 			return invoke("https://api.example.test", core.NetworkOptions{},
 				core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device", ClientID: "c", Store: refusingStore{}}))
-		}},
+		}, nil},
 		{"no refresh token", core.ErrNoRefreshToken, oauth.ErrNoRefreshToken, func() error {
 			return invoke("https://api.example.test", core.NetworkOptions{},
 				core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device", ClientID: "c"}))
-		}},
-		{"invalid policy", core.ErrInvalidPolicy, policy.ErrInvalid, func() error { return core.CheckMode("yolo") }},
+		}, nil},
+		{"invalid policy", core.ErrInvalidPolicy, policy.ErrInvalid, func() error { return core.CheckMode("yolo") }, nil},
 		{"private address", core.ErrPrivateAddress, httpx.ErrBlockedAddress, func() error {
 			return invoke(plain.URL, core.NetworkOptions{}, nil)
-		}},
+		}, nil},
 		{"redirect blocked", core.ErrRedirectBlocked, httpx.ErrRedirectBlocked, func() error {
 			return invoke(away.URL, core.NetworkOptions{AllowPrivate: true}, nil)
-		}},
+		}, nil},
 		{"too many redirects", core.ErrTooManyRedirects, httpx.ErrTooManyRedirects, func() error {
 			return invoke(loop.URL, core.NetworkOptions{AllowPrivate: true}, nil)
-		}},
-	} {
+		}, nil},
+	}...) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.err()
 			if !errors.Is(err, tc.public) || !errors.Is(err, tc.inner) {
 				t.Errorf("err = %v, want errors.Is the public %q and the internal %q", err, tc.public, tc.inner)
+			}
+			for _, n := range tc.not {
+				if errors.Is(err, n) {
+					t.Errorf("err = %v, matches %q too", err, n)
+				}
 			}
 		})
 	}

@@ -95,3 +95,44 @@ func modulePath(t *testing.T, root string) string {
 	t.Fatal("go.mod has no module line")
 	return ""
 }
+
+// Every file under core/ and examples/, tests included, imports nothing of
+// the app (this module's internal/...) and never the keyring: the library
+// takes credentials through core.Credential and persists through interfaces
+// the app implements. Go's internal rule doesn't stop core from importing
+// internal/..., and an import cycle catches it only for app packages that
+// import core. examples/ embeds the library as a user would: from this
+// module it imports only core and core/model.
+func TestLibraryImportsNoApp(t *testing.T) {
+	root := moduleRoot(t, ".")
+	mod := modulePath(t, root)
+	const keyring = "github.com/zalando/go-keyring"
+	bad := map[string]bool{}
+	for _, tree := range []string{"core", "examples"} {
+		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+				return err
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+			if err != nil {
+				return err
+			}
+			for _, is := range f.Imports {
+				imp, _ := strconv.Unquote(is.Path.Value)
+				refused := imp == keyring || strings.HasPrefix(imp, mod+"/internal/") ||
+					tree == "examples" && (imp == mod || strings.HasPrefix(imp, mod+"/")) && imp != mod+"/core" && imp != mod+"/core/model"
+				if refused {
+					rel, _ := filepath.Rel(root, path)
+					bad[filepath.ToSlash(rel)+" imports "+imp] = true
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("scanning %s: %v", tree, err)
+		}
+	}
+	for _, b := range slices.Sorted(maps.Keys(bad)) {
+		t.Errorf("%s: the library never reaches into the app (examples import only core and core/model)", b)
+	}
+}

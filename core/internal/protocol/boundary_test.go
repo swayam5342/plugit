@@ -75,9 +75,9 @@ func TestProtocolBoundaryCoversEveryDir(t *testing.T) {
 
 // TestProtocolBoundaryNoBannedUse enforces T17 structurally (SPEC §5.3): a
 // protocol package only Encodes/Decodes. It must never dial, build or use an
-// HTTP client, call core/internal/httpx or resolve a secret through
-// internal/secrets; invoke owns all of that. depguard and forbidigo guard this
-// at lint time; this test guards it in the suite. net/http itself is allowed
+// HTTP client, call core/internal/httpx or resolve a secret; invoke owns all
+// of that. depguard and forbidigo guard part of this at lint time; this test
+// is the full check. net/http itself is allowed
 // (the Protocol seam returns *http.Request); its client surface is not.
 func TestProtocolBoundaryNoBannedUse(t *testing.T) {
 	_, _, violations := scanProtocolTree(t)
@@ -135,7 +135,7 @@ var (
 		"net/rpc":                       "a protocol must not open its own connection; invoke makes the one call",
 		"net/smtp":                      "a protocol must not open its own connection; invoke makes the one call",
 		"os/exec":                       "a protocol must not run a process (a credential helper or a dialer); invoke owns the call",
-		"github.com/zalando/go-keyring": "a protocol must not read the keyring; internal/secrets resolves credentials for invoke",
+		"github.com/zalando/go-keyring": "a protocol must not read the keyring; invoke attaches the credential core.CredentialSource resolves",
 	}
 	// bannedSelectors maps an import path to its banned names; a name ending
 	// in "*" bans every name with that prefix.

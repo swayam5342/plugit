@@ -24,52 +24,21 @@ linters:
       # never calls httpx and never resolves a secret. `invoke` does every network
       # step. Rules are written against the core/internal/protocol/... prefix.
       rules:
-        # Credential handling stays in invoke, cli, config and oauthstore. config
-        # parses and validates secret *references* (keyring:/env:) at load; it
-        # never resolves them. oauthstore keeps the OAuth refresh token in the
-        # keyring. A protocol or pure package must not import secrets at all.
+        # In the app, credential handling stays in cli, config and oauthstore.
+        # config parses and validates secret *references* (keyring:/env:) at
+        # load; it never resolves them. oauthstore keeps the OAuth refresh token
+        # in the keyring. The library (core/...) gets credentials through
+        # core.Credential and never imports the app at all: that direction is
+        # internal/archtest's TestLibraryImportsNoApp, tests included.
         secrets:
           files:
-            - "!**/core/internal/invoke/**"
             - "!**/internal/cli/**"
             - "!**/internal/config/**"
             - "!**/internal/oauthstore/**"
             - "!$test"
           deny:
             - pkg: github.com/swayam5342/plugit/internal/secrets
-              desc: T17 — secrets belong to invoke, cli, config and oauthstore; a protocol or pure package must never touch them
-        # lint is library code (core split, Phase 2): it reads a neutral
-        # lint.Input, built from the config by cli.InputFrom, never the config.
-        lint:
-          files:
-            - "**/core/internal/lint/**"
-          deny:
-            - pkg: github.com/swayam5342/plugit/internal/config
-              desc: lint takes a neutral lint.Input; the app maps its config with cli.InputFrom
-        # Library packages (core split, Phase 2) never reach back into the app:
-        # oauth persists through its RefreshStore interface (oauthstore implements
-        # it), mcpserver records through Recorder, curate takes a Selection.
-        # Test files are exempt: mcpserver's golden tests still load a config.
-        library:
-          files:
-            - "**/core/internal/curate/**"
-            - "**/core/internal/lint/**"
-            - "**/core/internal/mcpserver/**"
-            - "**/core/internal/oauth/**"
-            - "!$test"
-          deny:
-            - pkg: github.com/swayam5342/plugit/internal/config
-              desc: library code takes neutral inputs; the app maps its config
-            - pkg: github.com/swayam5342/plugit/internal/store
-              desc: library code records through an interface the app implements
-            - pkg: github.com/swayam5342/plugit/internal/oauthstore
-              desc: oauth persists through RefreshStore; the app's oauthstore implements it
-            - pkg: github.com/swayam5342/plugit/internal/cli
-              desc: library code never imports the app
-            - pkg: github.com/swayam5342/plugit/internal/tui
-              desc: library code never imports the app
-            - pkg: github.com/zalando/go-keyring
-              desc: the keyring is reached only through the app's RefreshStore implementation
+              desc: secrets belong to the app's cli, config and oauthstore; the library takes a core.Credential
         # A protocol never opens a connection or makes the call itself.
         # (The raw "net" dialer is banned by forbidigo + core/internal/protocol/boundary_test.go;
         # it is not denied here because `net` would prefix-match net/http, which
