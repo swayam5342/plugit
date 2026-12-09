@@ -1,8 +1,8 @@
 package graphql
 
 import (
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/model"
 )
 
 // SDLFormat is the graphql-sdl ingest.Format: a GraphQL schema in SDL.

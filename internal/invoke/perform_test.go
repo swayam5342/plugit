@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/protocol/rest"
 	"github.com/swayam5342/plugit/internal/redact"
 	"github.com/swayam5342/plugit/internal/schema"

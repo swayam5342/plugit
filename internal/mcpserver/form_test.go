@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/jsonpick"
-	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/schema"
 )

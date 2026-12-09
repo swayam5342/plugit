@@ -12,11 +12,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/curate"
 	"github.com/swayam5342/plugit/internal/isolate"
 	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/model"
 )
 
 // InputFrom maps cfg to lint's neutral Input: tools as parsed, hidden the

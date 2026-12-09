@@ -3,8 +3,8 @@ package rest
 import (
 	"log/slog"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
 	"github.com/swayam5342/plugit/internal/protocol/rest/postman"
 )

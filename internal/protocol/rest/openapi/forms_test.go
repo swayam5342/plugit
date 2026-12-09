@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // Form and multipart bodies (SPEC M6 design note): JSON is preferred, the

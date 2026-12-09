@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // OpChange is one operation that differs between two manifests.

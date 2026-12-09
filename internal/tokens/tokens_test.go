@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 func TestTextBasics(t *testing.T) {

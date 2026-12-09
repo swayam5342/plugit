@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // An override document takes the override's selection when the manifest

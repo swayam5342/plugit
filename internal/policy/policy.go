@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // ErrInvalid is returned for an unknown mode or override.

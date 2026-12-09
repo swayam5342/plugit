@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/formats"
 	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/model"
 )
 
 const openapiDoc = `{"openapi":"3.0.0","info":{"title":"t","version":"1"},

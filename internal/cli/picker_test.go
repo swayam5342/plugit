@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 func TestProtoDescribe(t *testing.T) {

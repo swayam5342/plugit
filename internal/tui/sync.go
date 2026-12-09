@@ -10,8 +10,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/model"
 )
 
 // SyncDiff is a manifest diff joined with the config's toolsets: the app's
