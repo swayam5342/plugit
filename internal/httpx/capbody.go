@@ -19,6 +19,14 @@ func (c *capTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// CloseIdleConnections passes through to the base transport, so
+// http.Client.CloseIdleConnections reaches the pool behind the cap.
+func (c *capTransport) CloseIdleConnections() {
+	if ci, ok := c.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 type cappedBody struct {
 	rc        io.ReadCloser
 	remaining int64

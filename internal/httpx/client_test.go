@@ -250,3 +250,33 @@ func TestDefaults(t *testing.T) {
 		t.Error("TLS minimum version must be at least 1.2")
 	}
 }
+
+// CloseIdleConnections reaches the pooled connections through the cap
+// wrapper, so a stopped server leaves no upstream connection open.
+func TestCloseIdleConnectionsClosesPooledConns(t *testing.T) {
+	closed := make(chan struct{}, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	c := NewClient(Options{AllowPrivate: true})
+	resp, err := get(t, c, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	c.CloseIdleConnections()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pooled connection stayed open after CloseIdleConnections")
+	}
+}
