@@ -296,7 +296,7 @@ its error fails the call that asked. Return everything that is a secret in
 redacted by value: the credential's `Secret`, the tokens `Token` returns, its
 `ExtraSecrets` (`OAuthCredentials` puts the client secret there), the
 `Fixed` values marked `Secret`, and, for `Fetch`, `FetchOptions.Secrets`.
-`Fetch` refuses a body that contains any of them. Core never reads a secret from the environment or a
+`Fetch` refuses a body that contains its credential's values or one of `FetchOptions.Secrets` (pass a fixed secret there: `Fetch` never sees `ServerConfig.Fixed`). Core never reads a secret from the environment or a
 keyring itself; your source decides where secrets come from. Keep them out
 of command-line arguments and config files.
 

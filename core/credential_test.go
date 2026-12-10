@@ -44,6 +44,34 @@ func (c countingCreds) Credential(context.Context) (Credential, error) {
 	return Credential{Type: "bearer", Secret: "test-token-123"}, nil
 }
 
+type releasingCreds struct{ released *int }
+
+func (c releasingCreds) Credential(context.Context) (Credential, error) {
+	return Credential{Type: "bearer", Secret: "test-token-123", release: func() { *c.released++ }}, nil
+}
+
+// A build that fails after the credential is fetched releases it (an OAuth
+// token client's connections), and a successful one hands it to the server.
+func TestFailedBuildReleasesCredential(t *testing.T) {
+	released := 0
+	cfg := restServer(t)
+	cfg.Credentials = releasingCreds{&released}
+	cfg.RateLimit = "bogus"
+	if _, err := NewServer(t.Context(), cfg); err == nil || released != 1 {
+		t.Errorf("NewServer = %v with %d releases, want refused and 1", err, released)
+	}
+	released = 0
+	cfg.RateLimit = ""
+	srv, err := NewServer(t.Context(), cfg)
+	if err != nil || released != 0 {
+		t.Fatalf("NewServer = %v with %d releases, want ok and 0", err, released)
+	}
+	_ = srv.Close()
+	if released != 1 {
+		t.Errorf("after Close: %d releases, want 1", released)
+	}
+}
+
 // A bad fixed param is refused before the credential source is asked
 // (config refuses it before resolving any secret).
 func TestFixedCheckedBeforeCredential(t *testing.T) {

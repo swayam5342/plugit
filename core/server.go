@@ -72,6 +72,7 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 	}
 	srv, err := mcpserver.New(mc)
 	if err != nil {
+		client.CloseIdleConnections()
 		return nil, err
 	}
 	tools, err := listedJSON(mc)
@@ -97,7 +98,8 @@ func (s *Server) shutdown() {
 }
 
 // Close stops the server: sessions end, in-flight calls are cancelled, and
-// ServeStdio and Handler refuse from then on. It is idempotent.
+// ServeStdio, ServeLoopback, Handler and Invoke refuse from then on. It is
+// idempotent.
 func (s *Server) Close() error {
 	s.cancel()
 	s.shutdown()
@@ -205,6 +207,12 @@ func build(ctx context.Context, cfg ServerConfig) (mcpserver.Config, upstream, e
 			return mc, nil, fmt.Errorf("credentials: %w", err)
 		}
 	}
+	built := false
+	defer func() {
+		if !built {
+			cred.Close() // a refused build still releases what the source opened
+		}
+	}()
 	hidden, err := credentialNames(cred)
 	if err != nil {
 		return mc, nil, err
@@ -256,6 +264,7 @@ func build(ctx context.Context, cfg ServerConfig) (mcpserver.Config, upstream, e
 	}
 	ic := cred.invoke()
 	client := clients{api: httpx.NewClient(netOpts), more: cred.release}
+	built = true
 	return mcpserver.Config{
 		Name: cfg.Name, Version: cfg.Version, Tools: tools, Mode: mode, Cred: ic, Endpoint: endpoint, Proto: proto,
 		Doer: client.api, Logger: logger, Log: log, Limit: apiLimit, Now: cfg.Now,
