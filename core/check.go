@@ -88,10 +88,10 @@ func CheckRate(rate string) error {
 	return err
 }
 
-// ValidateResponseFields reports whether fields is an Override's
+// CheckResponseFields reports whether fields is an Override's
 // ResponseFields list: dotted paths, [*] for every list item, at most a
 // fixed number of them. nil is valid (no filter).
-func ValidateResponseFields(fields []string) error {
+func CheckResponseFields(fields []string) error {
 	_, err := jsonpick.Parse(fields)
 	return err
 }

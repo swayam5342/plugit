@@ -31,7 +31,7 @@ func (o oauthSource) Credential(context.Context) (Credential, error) {
 		return Credential{}, err
 	}
 	src := oauth.NewSource(c, client, o.cfg.Store, nil, o.cfg.Logger)
-	return Credential{Type: "bearer", Token: src.Token, Unauthorized: src.Invalidate, Extra: []string{o.cfg.ClientSecret},
+	return Credential{Type: "bearer", Token: src.Token, Unauthorized: src.Invalidate, ExtraSecrets: []string{o.cfg.ClientSecret},
 		release: client.CloseIdleConnections}, nil
 }
 

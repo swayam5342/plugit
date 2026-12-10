@@ -206,8 +206,9 @@ server, credential, recorder and rate limit per tenant.
 | `CallResult` | A call's outcome as the model would see it: code, HTTP status, error flag and the shaped, redacted text. The zero value means the call was refused before it was tried |
 | `Decide` | What a server in a mode does with a tool of a safety class and policy, and why |
 | `Decision` | `Decide`'s answer: `DecisionAllow`, `DecisionConfirm` (it asks first) or `DecisionDeny` |
-| `Fetch` | Sends one request that isn't a tool call (a GraphQL introspection query) through the hardened client, with the credential bound to the endpoint origin. Refuses a body that contains a secret |
+| `Fetch` | Sends one request that isn't a tool call (a GraphQL introspection query) through the hardened client, with the credential bound to the endpoint origin. Refuses a body that contains a secret. Returns a `FetchResult` |
 | `FetchOptions` | `Fetch`'s endpoint, credentials, extra secrets and network settings |
+| `FetchResult` | What `Fetch` read: the body (cut at the response cap when `Truncated`) and the HTTP status |
 | `Redact` | Masks given secrets (raw, percent-encoded, base64, JSON-escaped) and well-known token formats in a string |
 
 ### Credentials
@@ -215,7 +216,7 @@ server, credential, recorder and rate limit per tenant.
 | Name | What it does |
 |---|---|
 | `CredentialSource` | Supplies a server's credential (contract below) |
-| `Credential` | A resolved credential: none, bearer, header, query or basic, or a per-call `Token` function (OAuth). Values to redact that are never sent go in `Extra` |
+| `Credential` | A resolved credential: none, bearer, header, query or basic, or a per-call `Token` function (OAuth). Other values of the credential that are never sent but must be redacted (an OAuth client secret) go in `ExtraSecrets` |
 | `Credential.Close` | Releases what the source opened (an OAuth token client). Servers and `Fetch` close the credentials they get; close one you got by calling `CredentialSource.Credential` yourself |
 | `OAuthCredentials` | A `CredentialSource` of OAuth access tokens for an `OAuthConfig`: cached, refreshed before expiry, dropped on a 401 |
 | `OAuthConfig` | An OAuth 2.0 client: `client_credentials` or `device_code`, its URLs (always https, or http to loopback), client, scopes, the `RefreshStore` and network settings |
@@ -235,7 +236,7 @@ app can check its own settings first and name the bad field.
 | `CheckPolicy` | Is the value an `Override` `Policy` |
 | `CheckRate` | Is the string a rate limit: `N/sec`, `N/min` or `N/hour` |
 | `CheckProtocol` | Does this build serve the protocol (otherwise the error wraps `ErrProtocolUnsupported`) |
-| `ValidateResponseFields` | Is the list an `Override`'s response fields |
+| `CheckResponseFields` | Is the list an `Override`'s response fields |
 | `ValidToolName` | May the string be a tool name |
 | `MaxNameLen`, `MaxDescription` | The longest tool name, and the longest description in runes |
 | `IsForbiddenHeader` | Is the header one plugit sets itself and never takes as a fixed param or argument (auth, cookies, hop-by-hop, `Host`, `Proxy-*`, `X-Forwarded-*`) |
@@ -284,8 +285,11 @@ library; `Load` also marks GraphQL's refusals with `ErrUnsupportedSpec`.
 `Fetch`, with that call's context (a server's calls, `Server.Invoke`
 included, share it). It returns the credential to attach;
 its error fails the call that asked. Return everything that is a secret in
-`Secret` or `Extra` (or produce it from `Token`): only those values are
-redacted by value. Core never reads a secret from the environment or a
+`Secret` or `ExtraSecrets` (or produce it from `Token`). Only these values are
+redacted by value: the credential's `Secret`, the tokens `Token` returns, its
+`ExtraSecrets` (`OAuthCredentials` puts the client secret there), the
+`Fixed` values marked `Secret`, and, for `Fetch`, `FetchOptions.Secrets`.
+`Fetch` refuses a body that contains any of them. Core never reads a secret from the environment or a
 keyring itself; your source decides where secrets come from. Keep them out
 of command-line arguments and config files.
 
@@ -435,7 +439,7 @@ manifest is plain data: a server never parses a schema.
 |---|---|
 | **T8**: a credential leaks through a redirect or to another host | The credential is attached per request, only when the request's origin (scheme, host and port) is exactly `ServerConfig.Endpoint`'s (or `FetchOptions.Endpoint`'s). Redirects are followed only to the same origin. A credential, or a secret fixed value, needs an https endpoint (or http to loopback) unless `AllowInsecure`. The host never comes from the model |
 | **T9**: SSRF and DNS rebinding | The one dialer checks the **resolved** IP when it connects. Private ranges are refused unless `AllowPrivate`; link-local (cloud metadata), unspecified, multicast and reserved ranges always are. Proxy environment variables are ignored |
-| **T11**: a credential leaks into logs, errors or results | Every secret (the credential, `Credential.Extra`, secret fixed values, OAuth tokens) is masked in its raw, percent-encoded, base64 and JSON-escaped forms, in tool results (successful ones included), errors, `CallRecord`s and traced requests. Credential headers and query parameters are masked by name too. `Fetch` refuses a body that contains a secret, because that body would become spec text |
+| **T11**: a credential leaks into logs, errors or results | Every secret (the credential, `Credential.ExtraSecrets`, secret fixed values, OAuth tokens) is masked in its raw, percent-encoded, base64 and JSON-escaped forms, in tool results (successful ones included), errors, `CallRecord`s and traced requests. Credential headers and query parameters are masked by name too. `Fetch` refuses a body that contains a secret, because that body would become spec text |
 | **T17**: a protocol bypasses these controls | Protocol packages only encode requests and decode responses. They can't dial, build an HTTP client, call the hardened client or the call pipeline, read the environment or resolve a secret (section 6) |
 
 ### What is yours

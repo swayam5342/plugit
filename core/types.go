@@ -93,14 +93,16 @@ func Select(m *model.Manifest, sel Selection, prefix string) (Selected, error) {
 // Secret), "header" (Header: Secret), "query" (the Param query parameter)
 // or "basic" (Secret is "user:password"). Token, when set, supplies the
 // secret per call instead (an OAuth access token); Unauthorized, when set,
-// is called after the upstream answers 401 (to drop a cached token). Extra
-// lists further values to redact that are never sent (an OAuth client
-// secret). Secret, the token and Extra are redacted everywhere.
+// is called after the upstream answers 401 (to drop a cached token).
+// ExtraSecrets are other values of this credential that are never sent but,
+// like Secret and the token, are redacted everywhere and refused in Fetch
+// responses (OAuthCredentials puts the client secret here; a custom
+// CredentialSource adds its own).
 type Credential struct {
 	Type, Header, Param, Secret string
 	Token                       func(context.Context) (string, error)
 	Unauthorized                func()
-	Extra                       []string
+	ExtraSecrets                []string
 
 	release func() // closes what the source opened (an OAuth token client)
 }

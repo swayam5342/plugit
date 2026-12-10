@@ -23,7 +23,7 @@ import (
 type embedderCreds struct{}
 
 func (embedderCreds) Credential(context.Context) (core.Credential, error) {
-	return core.Credential{Type: "header", Header: "X-Api-Key", Param: "", Secret: "test-token-123", Token: nil, Unauthorized: nil, Extra: nil}, nil
+	return core.Credential{Type: "header", Header: "X-Api-Key", Param: "", Secret: "test-token-123", Token: nil, Unauthorized: nil, ExtraSecrets: nil}, nil
 }
 
 type embedderStore struct{}
@@ -223,10 +223,11 @@ func surfaceApp(t *testing.T, cfg core.ServerConfig) {
 		t.Errorf("FetchSpec = %q %q %v", data, sum, err)
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, api.URL, strings.NewReader(`{}`))
-	body, truncated, status, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: api.URL, Credentials: embedderCreds{},
+	var res core.FetchResult
+	res, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: api.URL, Credentials: embedderCreds{},
 		Secrets: []string{"test-token-456"}, Network: core.NetworkOptions{AllowPrivate: true}})
-	if err != nil || truncated || status != http.StatusOK || len(body) == 0 || errors.Is(err, core.ErrSecretInResponse) {
-		t.Errorf("Fetch = %q %v %d %v", body, truncated, status, err)
+	if err != nil || res.Truncated || res.Status != http.StatusOK || len(res.Body) == 0 || errors.Is(err, core.ErrSecretInResponse) {
+		t.Errorf("Fetch = %+v %v", res, err)
 	}
 
 	// A GraphQL toolset whose response_fields didn't compile can't be served.
@@ -307,8 +308,8 @@ func surfaceChecks(t *testing.T) {
 	if core.CheckRate("5/min") != nil || core.CheckRate("lots") == nil {
 		t.Error("CheckRate")
 	}
-	if core.ValidateResponseFields([]string{"items[*].id"}) != nil || core.ValidateResponseFields([]string{""}) == nil {
-		t.Error("ValidateResponseFields")
+	if core.CheckResponseFields([]string{"items[*].id"}) != nil || core.CheckResponseFields([]string{""}) == nil {
+		t.Error("CheckResponseFields")
 	}
 	if !core.ValidToolName("list_pets") || core.ValidToolName(strings.Repeat("x", core.MaxNameLen+1)) {
 		t.Error("ValidToolName")

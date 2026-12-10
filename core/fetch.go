@@ -38,6 +38,14 @@ type FetchOptions struct {
 	Network     NetworkOptions
 }
 
+// FetchResult is what Fetch read: the body (cut at the response cap when
+// Truncated) and the HTTP status.
+type FetchResult struct {
+	Body      []byte
+	Truncated bool
+	Status    int
+}
+
 // Fetch sends one request that isn't a tool call (a GraphQL introspection
 // query) through the hardened client. The credential is attached only to a
 // request for o.Endpoint's origin: with a credential, a request for another
@@ -45,38 +53,40 @@ type FetchOptions struct {
 // http to a remote host is refused unless o.Network.AllowInsecure. A body
 // over the response cap comes back truncated, not as an error; a 401 drops
 // a cached OAuth token. The body is refused with ErrSecretInResponse when it
-// contains the credential or one of o.Secrets in any encoded form: it would
-// become spec text. Errors never repeat the request URL.
-func Fetch(ctx context.Context, req *http.Request, o FetchOptions) (body []byte, truncated bool, status int, err error) {
+// contains the credential (its ExtraSecrets included) or one of o.Secrets in
+// any encoded form: it would become spec text. Errors never repeat the
+// request URL.
+func Fetch(ctx context.Context, req *http.Request, o FetchOptions) (FetchResult, error) {
 	endpoint, err := parseEndpoint(o.Endpoint, "endpoint")
 	if err != nil {
-		return nil, false, 0, err
+		return FetchResult{}, err
 	}
 	netOpts, err := httpOptions(o.Network)
 	if err != nil {
-		return nil, false, 0, err
+		return FetchResult{}, err
 	}
 	var cred Credential
 	if o.Credentials != nil {
 		if cred, err = o.Credentials.Credential(ctx); err != nil {
-			return nil, false, 0, fmt.Errorf("credentials: %w", err)
+			return FetchResult{}, fmt.Errorf("credentials: %w", err)
 		}
 		if cred.release != nil {
 			defer cred.release()
 		}
 	}
 	if _, err := credentialNames(cred); err != nil {
-		return nil, false, 0, err
+		return FetchResult{}, err
 	}
 	if (sendsCredential(cred) || len(o.Secrets) > 0) && !o.Network.AllowInsecure {
 		if err := checkCredentialTransport(endpoint, "endpoint"); err != nil {
-			return nil, false, 0, err
+			return FetchResult{}, err
 		}
 	}
 	client := httpx.NewClient(netOpts)
 	defer client.CloseIdleConnections()
 	red := redact.New(redact.Options{Secrets: withSchemeTokens(o.Secrets)})
-	return invoke.Fetch(ctx, invoke.Deps{Doer: client, Cred: cred.invoke(), Endpoint: endpoint, Redactor: red}, req)
+	body, truncated, status, err := invoke.Fetch(ctx, invoke.Deps{Doer: client, Cred: cred.invoke(), Endpoint: endpoint, Redactor: red}, req)
+	return FetchResult{Body: body, Truncated: truncated, Status: status}, err
 }
 
 // Redact masks each of secrets in s (raw, percent-encoded, base64 and
@@ -110,5 +120,5 @@ func sendsCredential(c Credential) bool { return c.Type != "" && c.Type != "none
 // keeps the two in step).
 func (c Credential) invoke() invoke.Credential {
 	return invoke.Credential{Type: c.Type, Header: c.Header, Param: c.Param, Secret: c.Secret,
-		Token: c.Token, Unauthorized: c.Unauthorized, Extra: c.Extra}
+		Token: c.Token, Unauthorized: c.Unauthorized, ExtraSecrets: c.ExtraSecrets}
 }

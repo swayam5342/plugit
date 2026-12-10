@@ -259,7 +259,7 @@ func (c *API) validateToolset(name string, ts Toolset, bad func(string, string, 
 				bad(kf+".rate_limit", "%q: %v", core.CleanText(o.RateLimit, 40), err)
 			}
 		}
-		if err := core.ValidateResponseFields(o.ResponseFields); err != nil {
+		if err := core.CheckResponseFields(o.ResponseFields); err != nil {
 			wrap(kf+".response_fields", err)
 		}
 		if msg := checkLintRules(o.LintIgnore); msg != "" {

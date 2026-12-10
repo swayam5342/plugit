@@ -27,16 +27,16 @@ type Credential struct {
 	Secret       string
 	Token        func(context.Context) (string, error)
 	Unauthorized func()
-	// Extra lists further values to redact that are not attached (for example
-	// an OAuth client secret).
-	Extra []string
+	// ExtraSecrets lists further values to redact that are not attached (for
+	// example an OAuth client secret).
+	ExtraSecrets []string
 }
 
 // SecretValues lists every credential value that must be redacted wherever it
 // appears (SPEC T11): the credential, the password part of a Basic credential
 // on its own, the bare token of a header credential written as
 // "<scheme> <token>" ("Bearer x"; an upstream may echo just those), and
-// Extra.
+// ExtraSecrets.
 func (c Credential) SecretValues() []string {
 	var out []string
 	add := func(s string) {
@@ -55,7 +55,7 @@ func (c Credential) SecretValues() []string {
 			add(redact.SchemeToken(c.Secret))
 		}
 	}
-	for _, e := range c.Extra {
+	for _, e := range c.ExtraSecrets {
 		add(e)
 	}
 	return out

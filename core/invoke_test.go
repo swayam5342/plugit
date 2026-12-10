@@ -2,12 +2,14 @@ package core_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -346,5 +348,48 @@ func TestServerInvokeReusesOAuthToken(t *testing.T) {
 	}
 	if !slices.Equal(got, []int32{1, 2, 2}) || calls.Load() != 3 {
 		t.Errorf("token fetches after each call = %v (%d upstream calls), want [1 2 2] (3)", got, calls.Load())
+	}
+}
+
+// The OAuth client secret reaches redaction only through
+// Credential.ExtraSecrets: an upstream echoing it (raw, percent-encoded or
+// base64) is masked in a tool call's result and error, and a Fetch body
+// carrying it is refused, as introspection must be.
+func TestOAuthClientSecretStillRedacted(t *testing.T) {
+	const secret = "test-secret/123+abc"
+	forms := []string{secret, url.QueryEscape(secret), base64.StdEncoding.EncodeToString([]byte(secret))}
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"test-token-123","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(auth.Close)
+	echo := ""
+	up, _ := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "bad client "+echo, http.StatusInternalServerError)
+	})
+	net := core.NetworkOptions{AllowPrivate: true}
+	creds := core.OAuthCredentials(core.OAuthConfig{Flow: "client_credentials", TokenURL: auth.URL + "/token",
+		ClientID: "c", ClientSecret: secret, Network: net})
+	m := load(t)
+	sel, err := core.Select(m, core.Selection{Tools: map[model.OpKey]core.Override{model.NewOpKey("GET", "/pet/{petId}"): {}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(t, core.ServerConfig{Manifest: m, Selected: sel, Endpoint: up.URL, Network: net, Credentials: creds})
+	for _, f := range forms {
+		echo = f
+		res, err := srv.Invoke(t.Context(), "getPetById", map[string]any{"petId": 1}, core.InvokeOptions{})
+		text := res.Text
+		if err != nil {
+			text += " " + err.Error()
+		}
+		if !strings.Contains(text, "bad client") || strings.Contains(text, f) {
+			t.Errorf("Invoke with an upstream echoing %q: %q, want it masked", f, text)
+		}
+
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, up.URL, strings.NewReader("{}"))
+		if got, err := core.Fetch(t.Context(), req, core.FetchOptions{Endpoint: up.URL, Credentials: creds, Network: net}); !errors.Is(err, core.ErrSecretInResponse) || got.Body != nil {
+			t.Errorf("Fetch of a body echoing %q: %q %v, want ErrSecretInResponse", f, got.Body, err)
+		}
 	}
 }

@@ -275,7 +275,7 @@ func (p *Picker) commitInput() tea.Cmd {
 					fields = append(fields, f)
 				}
 			}
-			if err := core.ValidateResponseFields(fields); err != nil {
+			if err := core.CheckResponseFields(fields); err != nil {
 				p.status = err.Error()
 				return nil
 			}

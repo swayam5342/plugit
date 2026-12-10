@@ -156,8 +156,8 @@ func TestFetch(t *testing.T) {
 		Secrets: []string{"test-token-456"}, Network: core.NetworkOptions{AllowPrivate: true}}
 	fetch := func(target string, o core.FetchOptions) (string, error) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader("{}"))
-		body, _, _, err := core.Fetch(t.Context(), req, o)
-		return string(body), err
+		res, err := core.Fetch(t.Context(), req, o)
+		return string(res.Body), err
 	}
 	if body, err := fetch(up.URL, opts); err != nil || auth != "Bearer test-token-123" || body == "" {
 		t.Errorf("Fetch to the endpoint: %q %v, Authorization %q", body, err, auth)

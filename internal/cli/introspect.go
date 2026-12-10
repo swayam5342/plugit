@@ -221,8 +221,9 @@ func introspect(ctx context.Context, endpoint *url.URL, r resolved, userAgent st
 	}
 
 	net.Timeout, net.MaxResponseBytes = introspectTimeout, config.MaxSnapshotBytes
-	data, truncated, status, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: endpoint.String(), Credentials: r.creds,
+	res, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: endpoint.String(), Credentials: r.creds,
 		Secrets: fixedSecrets, Network: net})
+	data, truncated, status := res.Body, res.Truncated, res.Status
 	switch {
 	case errors.Is(err, core.ErrSecretInResponse):
 		return nil, fmt.Errorf("introspecting %s: %w; refusing to save it or build tools from it", where, core.ErrSecretInResponse)

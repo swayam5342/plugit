@@ -29,10 +29,10 @@ func TestCredentialFields(t *testing.T) {
 		}
 	}
 	tok := func(context.Context) (string, error) { return "t", nil }
-	c := Credential{Type: "header", Header: "X-Key", Param: "p", Secret: "s", Token: tok, Unauthorized: func() {}, Extra: []string{"e"}}
+	c := Credential{Type: "header", Header: "X-Key", Param: "p", Secret: "s", Token: tok, Unauthorized: func() {}, ExtraSecrets: []string{"e"}}
 	ic := c.invoke()
 	if ic.Type != c.Type || ic.Header != c.Header || ic.Param != c.Param || ic.Secret != c.Secret || ic.Token == nil ||
-		ic.Unauthorized == nil || len(ic.Extra) != 1 || ic.Extra[0] != "e" {
+		ic.Unauthorized == nil || len(ic.ExtraSecrets) != 1 || ic.ExtraSecrets[0] != "e" {
 		t.Errorf("invoke() = %+v", ic)
 	}
 }

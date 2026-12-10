@@ -57,8 +57,8 @@ func TestSettingChecksMatchLibrary(t *testing.T) {
 	}
 	for _, f := range [][]string{nil, {"id"}, {"items[*].id", "name"}, {""}, {"a..b"}, {"id", "id"}, many} {
 		_, want := jsonpick.Parse(f)
-		if got := ValidateResponseFields(f); errText(got) != errText(want) {
-			t.Errorf("ValidateResponseFields(%q) = %v, want %v", f, got, want)
+		if got := CheckResponseFields(f); errText(got) != errText(want) {
+			t.Errorf("CheckResponseFields(%q) = %v, want %v", f, got, want)
 		}
 	}
 	for _, s := range []string{"", "ok_name-1", "has space", "dot.name", string(make([]byte, MaxNameLen)), "x" + string(make([]byte, MaxNameLen))} {
