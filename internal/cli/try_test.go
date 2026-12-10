@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/isolate"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
@@ -34,7 +34,7 @@ func setupTryAPI(t *testing.T, baseURL, policyBlock string) config.Paths {
 func runTry(t *testing.T, p config.Paths, toolset, tool string, f tryFlags, confirm func(string) (bool, error)) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	d := serveDeps(isolate.Parse)
+	d := serveDeps(core.Load)
 	d.stderr = &bytes.Buffer{}
 	err := tryTool(t.Context(), serveSettings{paths: p, name: "pets", toolset: toolset}, tool, f, tryDeps{runDeps: d, out: &out, confirm: confirm})
 	all := out.String() + d.stderr.(*bytes.Buffer).String()
@@ -168,7 +168,7 @@ func TestTryUpstreamError(t *testing.T) {
 
 func runTryForm(t *testing.T, p config.Paths, toolset, tool string, f tryFlags, form func(context.Context, tui.TryInput) error) error {
 	t.Helper()
-	d := serveDeps(isolate.Parse)
+	d := serveDeps(core.Load)
 	d.stderr = &bytes.Buffer{}
 	return tryTool(t.Context(), serveSettings{paths: p, name: "pets", toolset: toolset}, tool, f, tryDeps{runDeps: d, out: &bytes.Buffer{}, form: form})
 }

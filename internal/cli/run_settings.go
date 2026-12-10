@@ -12,14 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/naming"
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
+	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
 var errTooManyTools = errors.New("too many tools selected")
+
+// defaultMode is the policy mode when none is given: the safe one.
+const defaultMode = string(core.ModeReadOnly)
 
 const defaultMaxTools = 40
 
@@ -31,7 +33,7 @@ type runSettings struct {
 	timeout               time.Duration
 	allowPrivate          bool
 	allowInsecure         bool
-	mode                  policy.Mode
+	mode                  string // a policy mode (core.CheckMode)
 	format                string // skip detection
 	introspect            bool   // spec is a GraphQL endpoint
 }
@@ -71,11 +73,10 @@ func resolveRunSettings(f runFlags, changed map[string]bool, lookup func(string)
 		return s, errors.New("no spec given: pass a file or URL, or set PLUGIT_SPEC")
 	}
 
-	mode, err := policy.ParseMode(str("mode", f.mode, "PLUGIT_MODE", string(policy.ReadOnly)))
-	if err != nil {
+	s.mode = cmp.Or(str("mode", f.mode, "PLUGIT_MODE", defaultMode), defaultMode) // --mode "" is the default
+	if err := core.CheckMode(core.Mode(s.mode)); err != nil {
 		return s, err
 	}
-	s.mode = mode
 
 	switch {
 	case changed["max-tools"]:
@@ -98,7 +99,7 @@ func resolveRunSettings(f runFlags, changed map[string]bool, lookup func(string)
 	case changed["timeout"]:
 		s.timeout = f.timeout
 	default:
-		s.timeout = httpx.DefaultTimeout
+		s.timeout = config.DefaultTimeout
 		if v, ok := lookup("PLUGIT_TIMEOUT"); ok && v != "" {
 			d, err := time.ParseDuration(v)
 			if err != nil {
@@ -109,6 +110,9 @@ func resolveRunSettings(f runFlags, changed map[string]bool, lookup func(string)
 	}
 	if s.timeout <= 0 {
 		return s, errors.New("--timeout must be positive")
+	}
+	if s.timeout > config.MaxTimeout {
+		return s, fmt.Errorf("--timeout (or PLUGIT_TIMEOUT) must be at most %v", config.MaxTimeout)
 	}
 
 	switch {
@@ -275,7 +279,7 @@ func collapseSchemeVariants(servers []string) []string {
 }
 
 func validateBaseURL(raw, what string) (*url.URL, error) {
-	shown := naming.CleanText(raw, 120)
+	shown := core.CleanText(raw, 120)
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
@@ -286,7 +290,7 @@ func validateBaseURL(raw, what string) (*url.URL, error) {
 		return nil, fmt.Errorf("%s %q has no host", what, shown)
 	case u.User != nil:
 		return nil, fmt.Errorf("%s must not contain credentials", what)
-	case u.RawQuery != "" || u.Fragment != "":
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 		return nil, fmt.Errorf("%s %q must not have a query or fragment", what, shown)
 	}
 	return u, nil
@@ -295,7 +299,7 @@ func validateBaseURL(raw, what string) (*url.URL, error) {
 func listServers(servers []string) string {
 	shown := make([]string, 0, min(len(servers), 3))
 	for _, s := range servers[:min(len(servers), 3)] {
-		shown = append(shown, naming.CleanText(s, 80))
+		shown = append(shown, core.CleanText(s, 80))
 	}
 	if len(servers) > 3 {
 		shown = append(shown, "…")
@@ -307,7 +311,7 @@ func listServers(servers []string) string {
 // and paths. A path filter with *, ? or [ is a glob, otherwise a prefix.
 // Methods and paths are REST-only (as config's methods: is): another
 // protocol's keys have neither, so they'd silently select nothing.
-func selectTools(all []model.Tool, proto model.Protocol, mode policy.Mode, tags, methods, paths []string) ([]model.Tool, error) {
+func selectTools(all []model.Tool, proto model.Protocol, mode string, tags, methods, paths []string) ([]model.Tool, error) {
 	if proto = cmp.Or(proto, model.REST); !model.MethodsFilterAllowed(proto) {
 		const refusal = "%s is REST-only; a %s API's tools have no HTTP method or path (use --mode or --tags)"
 		if len(methods) > 0 {
@@ -319,7 +323,7 @@ func selectTools(all []model.Tool, proto model.Protocol, mode policy.Mode, tags,
 	}
 	var out []model.Tool
 	for _, t := range all {
-		if !policy.Lists(t.Safety, mode) {
+		if !core.ModeLists(t.Safety, core.Mode(mode)) {
 			continue
 		}
 		if len(tags) > 0 && !slices.ContainsFunc(t.Tags, func(tag string) bool {
@@ -370,7 +374,7 @@ func checkToolCount(tools []model.Tool, maxTools int) error {
 	})
 	var hint []string
 	for _, tag := range tags[:min(len(tags), 5)] {
-		hint = append(hint, fmt.Sprintf("%s (%d)", naming.CleanText(tag, 40), counts[tag]))
+		hint = append(hint, fmt.Sprintf("%s (%d)", core.CleanText(tag, 40), counts[tag]))
 	}
 	tagHint := ""
 	if len(hint) > 0 {

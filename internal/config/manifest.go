@@ -10,8 +10,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // MaxManifestBytes caps manifest.json (the same cap as the parse child's
@@ -38,7 +38,7 @@ type CacheKey struct {
 // CacheKey is the manifest cache key for c's spec (sha256 specSHA256)
 // parsed by plugit build parser with c.ParseRequest().
 func (c *API) CacheKey(specSHA256, parser string) (CacheKey, error) {
-	req, err := c.ParseRequest().SHA256()
+	req, err := c.ParseRequest().CacheKey()
 	if err != nil {
 		return CacheKey{}, fmt.Errorf("hashing the parse request: %w", err)
 	}
@@ -51,14 +51,12 @@ func (c *API) CacheKey(specSHA256, parser string) (CacheKey, error) {
 // (so an absent graphql: section and the explicit defaults match) and every
 // toolset's response_fields, which the child compiles into override
 // documents.
-func (c *API) ParseRequest() ingest.Request {
-	r := ingest.Request{Format: c.Source.Format, Options: ingest.Options{
-		Prefix: c.Prefix, AllowUnsafePaths: c.Network.AllowInsecure, Endpoint: c.Endpoint,
-	}}
+func (c *API) ParseRequest() core.LoadOptions {
+	r := core.LoadOptions{Format: c.Source.Format, Prefix: c.Prefix, AllowUnsafePaths: c.Network.AllowInsecure, Endpoint: c.Endpoint}
 	if model.Protocol(c.Protocol) == model.GraphQL {
 		g := c.GraphQLSettings()
-		r.Options.SelectionDepth, r.Options.MaxFields = g.SelectionDepth, g.MaxFields
-		r.Options.ResponseFields = c.GraphQLResponseFields()
+		r.SelectionDepth, r.MaxFields = g.SelectionDepth, g.MaxFields
+		r.ResponseFields = c.GraphQLResponseFields()
 	}
 	return r
 }

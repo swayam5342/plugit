@@ -38,15 +38,16 @@ func TestCredentialHeaderPrefersAuthorization(t *testing.T) {
 				name, ref := cutHeaderFlag(t, h)
 				flags = append(flags, credFlag{name: name, ref: ref})
 			}
-			rc, err := resolveRunCredentials(flags, nil, envResolver(map[string]string{"A": "test-a-123", "B": "test-b-123"}), true)
+			rc, err := resolveRunCredentials(flags, nil, envResolver(map[string]string{"A": "test-a-123", "B": "test-b-123"}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rc.cred.Header != tc.want {
-				t.Errorf("credential header = %q, want %q", rc.cred.Header, tc.want)
+			cred, err := rc.creds.Credential(t.Context())
+			if err != nil || cred.Header != tc.want {
+				t.Errorf("credential header = %q (%v), want %q", cred.Header, err, tc.want)
 			}
-			if len(rc.fixed.items) != 1 || rc.fixed.items[0].Name == tc.want {
-				t.Errorf("fixed = %+v, want the other header", rc.fixed.items)
+			if len(rc.fixed) != 1 || rc.fixed[0].Name == tc.want || rc.fixed[0].In != "header" {
+				t.Errorf("fixed = %+v, want the other header", rc.fixed)
 			}
 		})
 	}

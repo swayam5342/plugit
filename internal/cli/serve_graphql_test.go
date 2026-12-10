@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,10 +17,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
 )
 
 // gqlSDL is a small GraphQL schema for the cli tests: a query with a
@@ -90,7 +89,7 @@ func rewriteGraphQLAPI(t *testing.T, p config.Paths, old, replacement string) {
 }
 
 func gqlDeps(parse parseFunc) runDeps {
-	d := deps(nil, nil, map[string]string{"GH_TOKEN": runSecret})
+	d := deps(nil, map[string]string{"GH_TOKEN": runSecret})
 	d.parse = parse
 	return d
 }
@@ -153,55 +152,81 @@ type gqlWire struct {
 
 const userOverrideDoc = "query PlugIt_user($id: ID!, $tenant: String) { user(id: $id, tenant: $tenant) { id name } }"
 
-// loadActive on a GraphQL API builds the graphql impl, uses the toolset's
-// compiled override document for a tool with response_fields and the default
-// one otherwise, attaches no jsonpick picker to any GraphQL tool, warns once
-// (on the log) for a tool that doesn't declare a fixed variable, and refuses
-// a fixed variable whose declared type is an input object.
+// serveCheck is what serve does before serving: loadActive, then
+// core.NewServer, which refuses what loadActive hands it but can't serve.
+func serveCheck(ctx context.Context, s serveSettings, d runDeps, logger *slog.Logger) error {
+	a, err := loadActive(ctx, s, d, logger)
+	if err != nil {
+		return err
+	}
+	srv, err := newServer(ctx, a)
+	if err != nil {
+		return err
+	}
+	return srv.Close()
+}
+
+// overrideDoc is the compiled document loadActive hands core for key in the
+// active toolset ("" when there is none).
+func overrideDoc(a *active, key string) string {
+	if a.server.Manifest.GraphQL == nil {
+		return ""
+	}
+	return a.server.Manifest.GraphQL.OverrideDocs[a.server.Toolset][key]
+}
+
+// sentDoc calls tool through a server for a's config and returns the document the
+// upstream received.
+func sentDoc(t *testing.T, a *active, up *gqlUpstream, tool string) string {
+	t.Helper()
+	cfg := a.server
+	cfg.Logger = nil
+	srv, err := core.NewServer(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+	if _, err := srv.Invoke(t.Context(), tool, map[string]any{"id": "1"}, core.InvokeOptions{}); err != nil {
+		t.Fatalf("invoke %s: %v", tool, err)
+	}
+	return up.body(t).Query
+}
+
+// A GraphQL API serves the toolset's compiled override document for a tool
+// with response_fields and the default one otherwise, warns once (on the
+// log) for a tool that doesn't declare a fixed variable, and refuses a fixed
+// variable whose declared type is an input object.
 func TestServeSelectsGraphQLImpl(t *testing.T) {
-	p := setupGraphQLAPI(t, "https://api.example.test/graphql")
+	up := newGraphQLUpstream(t)
+	p := setupGraphQLAPI(t, up.URL+"/graphql")
 	logBuf := &syncBuf{}
 	logger := slog.New(slog.NewTextHandler(logBuf, nil))
-	a, err := loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(isolate.Parse), logger)
+	a, err := loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(core.Load), logger)
 	if err != nil {
 		t.Fatalf("loadActive: %v", err)
 	}
-	if _, ok := a.proto.(graphql.GraphQL); !ok {
-		t.Fatalf("proto = %T, want graphql.GraphQL", a.proto)
+	srv, err := core.NewServer(t.Context(), a.server)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
 	}
-	docs := map[model.OpKey]string{}
-	sels := map[model.OpKey][]string{}
-	for _, st := range a.tools {
-		if st.Fields != nil {
-			t.Errorf("%s has a jsonpick picker; GraphQL response_fields are compiled into the document", st.Tool.Key)
-		}
-		docs[st.Tool.Key] = st.Tool.GraphQL.Document
-		sels[st.Tool.Key] = st.Tool.GraphQL.Selection
-	}
-	// Selection follows the document served: the override's paths for
-	// query user, the default selection for query org.
-	if want := []string{"id", "name"}; !slices.Equal(sels["query user"], want) {
-		t.Errorf("query user Selection = %q, want the override's %q", sels["query user"], want)
-	}
-	if want := []string{"id", "name"}; !slices.Equal(sels["query org"], want) {
-		t.Errorf("query org Selection = %q, want the default %q", sels["query org"], want)
-	}
-	if docs["query user"] != userOverrideDoc {
-		t.Errorf("query user document = %q\nwant %q", docs["query user"], userOverrideDoc)
-	}
-	if want := "query PlugIt_org($id: ID!) { org(id: $id) { id name } }"; docs["query org"] != want {
-		t.Errorf("query org document = %q, want the default %q", docs["query org"], want)
-	}
+	_ = srv.Close()
 	log := logBuf.String()
 	if n := strings.Count(log, "fixed variable"); n != 1 || !strings.Contains(log, "query org") || !strings.Contains(log, "tenant") {
 		t.Errorf("want one warning naming query org and tenant, got %d:\n%s", n, log)
 	}
+	if got := sentDoc(t, a, up, "user"); got != userOverrideDoc {
+		t.Errorf("query user document = %q\nwant %q", got, userOverrideDoc)
+	}
+	if want, got := "query PlugIt_org($id: ID!) { org(id: $id) { id name } }", sentDoc(t, a, up, "org"); got != want {
+		t.Errorf("query org document = %q, want the default %q", got, want)
+	}
 
 	rewriteGraphQLAPI(t, p, `"query org": {}`, `"query users": {}`)
 	rewriteGraphQLAPI(t, p, "{name: tenant, in: variable, value: literal:acme}", "{name: filter, in: variable, value: literal:x}")
-	_, err = loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(isolate.Parse), logger)
-	if err == nil || !strings.Contains(err.Error(), "filter") || !strings.Contains(err.Error(), "query users") {
-		t.Errorf("an object-typed fixed variable must be refused, naming it and the tool: %v", err)
+	err = serveCheck(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(core.Load), logger)
+	const wantFixed = `fixed variable "filter": tool query users declares it as an object, and a fixed value can only set a scalar; remove it from fixed`
+	if err == nil || err.Error() != wantFixed {
+		t.Errorf("an object-typed fixed variable must be refused, naming it and the tool:\n got %v\nwant %s", err, wantFixed)
 	}
 }
 
@@ -215,7 +240,7 @@ func TestServeGraphQLCall(t *testing.T) {
 	p := setupGraphQLAPI(t, up.URL+"/graphql")
 	cs, stderr := startServer(t, func(ctx context.Context, d runDeps) error {
 		return serveAPI(ctx, serveSettings{paths: p, name: "gh"}, d)
-	}, gqlDeps(isolate.Parse))
+	}, gqlDeps(core.Load))
 
 	if got := toolNames(t, cs); !slices.Equal(got, []string{"org", "user"}) {
 		t.Fatalf("tools = %v", got)
@@ -300,10 +325,8 @@ func TestResponseFieldsBustCacheKey(t *testing.T) {
 	if parses.Load() != 2 {
 		t.Errorf("changing response_fields didn't re-parse (parses = %d)", parses.Load())
 	}
-	for _, st := range a2.tools {
-		if st.Tool.Key == "query user" && !strings.HasSuffix(st.Tool.GraphQL.Document, "{ org { name } } }") {
-			t.Errorf("query user document = %q, want the new selection", st.Tool.GraphQL.Document)
-		}
+	if got := overrideDoc(a2, "query user"); !strings.HasSuffix(got, "{ org { name } } }") {
+		t.Errorf("query user document = %q, want the new selection", got)
 	}
 }
 
@@ -312,7 +335,7 @@ func TestResponseFieldsBustCacheKey(t *testing.T) {
 func TestServeRefusesBrokenResponseFields(t *testing.T) {
 	p := setupGraphQLAPI(t, "https://api.example.test/graphql")
 	rewriteGraphQLAPI(t, p, `response_fields: ["id", "name"]`, `response_fields: ["id", "nosuch"]`)
-	_, err := loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(isolate.Parse), slog.New(slog.DiscardHandler))
+	err := serveCheck(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(core.Load), slog.New(slog.DiscardHandler))
 	if err == nil {
 		t.Fatal("serve must refuse a toolset whose response_fields don't compile")
 	}
@@ -320,6 +343,19 @@ func TestServeRefusesBrokenResponseFields(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error should mention %q: %v", want, err)
 		}
+	}
+	const want = `toolset "default": response_fields that don't compile against the schema (query user: response_fields path "nosuch": User has no field "nosuch"); fix them with ` + "`plugit edit gh --toolset default`"
+	if err.Error() != want || !errors.Is(err, core.ErrResponseFields) {
+		t.Errorf("refusal = %v\nwant %s, wrapping core.ErrResponseFields", err, want)
+	}
+	// serve itself says the same, before it opens (and prunes) the call log.
+	d := gqlDeps(core.Load)
+	d.stderr = &syncBuf{}
+	if serr := serveAPI(t.Context(), serveSettings{paths: p, name: "gh"}, d); serr == nil || serr.Error() != err.Error() {
+		t.Errorf("serve = %v\nwant %v", serr, err)
+	}
+	if _, serr := os.Stat(p.DB()); !errors.Is(serr, os.ErrNotExist) {
+		t.Errorf("a refused serve opened the call log: %v", serr)
 	}
 }
 

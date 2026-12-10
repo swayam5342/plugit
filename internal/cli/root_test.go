@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/base64"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -110,16 +109,15 @@ func TestRootHelpListsVersion(t *testing.T) {
 	}
 }
 
-func TestMainDispatchesParseChild(t *testing.T) {
-	spec := "openapi: 3.0.3\ninfo: {title: T, version: '1'}\npaths:\n  /x:\n    get:\n      operationId: getX\n      responses: {'200': {description: ok}}\n"
-	req := `{"spec":"` + base64.StdEncoding.EncodeToString([]byte(spec)) + `"}`
+// The parse child is dispatched by main's isolate hook, not by Main: here
+// ChildArg is just an unknown command, so stdout stays free of a response.
+func TestMainLeavesParseChildToTheHook(t *testing.T) {
 	var out, errb bytes.Buffer
-	code := Main([]string{"__parse"}, strings.NewReader(req), &out, &errb, BuildInfo{})
-	if code != 0 {
-		t.Fatalf("exit code %d, stderr %q", code, errb.String())
+	if code := Main([]string{"__parse"}, strings.NewReader(""), &out, &errb, BuildInfo{}); code != 1 {
+		t.Errorf("exit code = %d, want 1 (unknown command)", code)
 	}
-	if !strings.Contains(out.String(), `"name":"getX"`) {
-		t.Errorf("stdout = %q, want a manifest with getX", out.String())
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", out.String())
 	}
 }
 

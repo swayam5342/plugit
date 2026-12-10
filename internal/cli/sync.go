@@ -14,13 +14,10 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/secrets"
-	"github.com/swayam5342/plugit/internal/spec"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
@@ -65,7 +62,7 @@ Otherwise pass --yes (and --add-new to add every new operation).`,
 			if err != nil {
 				return err
 			}
-			s.out, s.stderr, s.parse, s.info = cmd.OutOrStdout(), cmd.ErrOrStderr(), isolate.Parse, info
+			s.out, s.stderr, s.parse, s.info = cmd.OutOrStdout(), cmd.ErrOrStderr(), core.Load, info
 			s.resolver, s.keyring = secrets.NewResolver(), secrets.OSKeyring{}
 			if in, ok := cmd.InOrStdin().(*os.File); ok && !s.yes && term.IsTerminal(int(in.Fd())) { // #nosec G115 -- a file descriptor fits in int
 				if out, ok := s.out.(*os.File); ok && term.IsTerminal(int(out.Fd())) { // #nosec G115 -- a file descriptor fits in int
@@ -107,10 +104,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		// it again instead of downloading it as a spec file.
 		data, sum, err = introspectAPI(ctx, p, cfg, runDeps{resolver: s.resolver, keyring: s.keyring, info: s.info}, logger)
 	} else {
-		var sp *spec.Spec
-		if sp, err = spec.New(spec.Options{AllowPrivate: cfg.Network.AllowPrivate}).Load(ctx, cmp.Or(s.spec, cfg.Source.URL)); err == nil {
-			data, sum = sp.Bytes, sp.SHA256
-		}
+		data, sum, err = core.FetchSpec(ctx, cmp.Or(s.spec, cfg.Source.URL), core.NetworkOptions{AllowPrivate: cfg.Network.AllowPrivate})
 	}
 	if err != nil {
 		return err
@@ -142,11 +136,11 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 				name, want, cmp.Or(updated.Format, "another format"), got)
 		}
 	}
-	diff := curate.DiffManifests(old, updated, *cfg)
+	diff := syncDiff(old, updated, *cfg)
 
-	findings := lint.Run(lint.Input{API: *cfg, Tools: updated.Tools, Hidden: hiddenParams(cfg.Auth, cfg.Fixed), Unsupported: updated.Unsupported})
+	findings, _ := core.Lint(InputFrom(*cfg, updated.Tools, hiddenParams(cfg.Auth, cfg.Fixed), updated.Unsupported))
 	lintNote := ""
-	if n := lint.Summarize(findings).Errors; n > 0 {
+	if n := summarize(findings).Errors; n > 0 {
 		lintNote = fmt.Sprintf("%s in the new spec for tools you serve (run plugit lint %s after syncing to see them all)", plural(n, "lint error"), name)
 	}
 
@@ -155,7 +149,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	case diff.Empty():
 	case s.review != nil:
 		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
-			Describe: protoDescribe(model.Protocol(cfg.Protocol))})
+			Describe: core.Describe})
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(s.out, "Cancelled; nothing changed.")
 			return err
@@ -194,7 +188,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		cfg.Source.URL = sourceLocation(s.spec)
 	}
 	if len(add) > 0 {
-		curate.AddToToolset(cfg, tsName, add)
+		addToToolset(cfg, tsName, add)
 	}
 	if err := saveAPIFiles(p, cfg, data, updated, parserID(s.info)); err != nil {
 		return err
@@ -221,7 +215,7 @@ func sourceLocation(loc string) string {
 
 // printSyncDiff writes the diff as text. Spec text is stripped of control
 // characters.
-func printSyncDiff(w io.Writer, baseURL string, d curate.SyncDiff, lintNote string, findings []lint.Finding) error {
+func printSyncDiff(w io.Writer, baseURL string, d tui.SyncDiff, lintNote string, findings []core.Finding) error {
 	var b strings.Builder
 	if d.ServersChanged {
 		fmt.Fprintf(&b, "! The spec's servers changed: %s -> %s\n  endpoint stays %s (sync never changes it; edit plugit.yaml if you trust the new server)\n",
@@ -230,22 +224,22 @@ func printSyncDiff(w io.Writer, baseURL string, d curate.SyncDiff, lintNote stri
 			b.WriteString("  The new spec no longer lists your endpoint.\n")
 		}
 	}
-	served := func(c curate.OpChange) string {
-		if len(c.Listed) == 0 {
+	served := func(c core.OpChange) string {
+		if len(d.Listed[c.Key]) == 0 {
 			return ""
 		}
-		return "  (in " + strings.Join(c.Listed, ", ") + ")"
+		return "  (in " + strings.Join(d.Listed[c.Key], ", ") + ")"
 	}
 	for _, a := range d.Added {
 		note := ""
-		if len(a.AutoSelected) > 0 {
-			note = "  ! served at once by " + strings.Join(a.AutoSelected, ", ") + " (selected by tags or methods)"
+		if auto := d.AutoSelected[a.Key]; len(auto) > 0 {
+			note = "  ! served at once by " + strings.Join(auto, ", ") + " (selected by tags or methods)"
 		}
 		fmt.Fprintf(&b, "+ %s  %s%s\n", tui.Safe(string(a.Key)), tui.Safe(a.New.Name), note)
 	}
 	for _, c := range d.Changed {
 		fmt.Fprintf(&b, "~ %s  %s%s\n", tui.Safe(string(c.Key)), strings.Join(c.What, ", "), served(c))
-		if len(c.Listed) > 0 && c.New != nil {
+		if len(d.Listed[c.Key]) > 0 && c.New != nil {
 			for _, what := range c.What {
 				if what == "description" {
 					fmt.Fprintf(&b, "    new description: %s\n", tui.Safe(c.New.Description))
@@ -255,8 +249,8 @@ func printSyncDiff(w io.Writer, baseURL string, d curate.SyncDiff, lintNote stri
 	}
 	for _, r := range d.Removed {
 		note := ""
-		if len(r.Listed) > 0 {
-			note = "  (listed in " + strings.Join(r.Listed, ", ") + "; overrides kept)"
+		if listed := d.Listed[r.Key]; len(listed) > 0 {
+			note = "  (listed in " + strings.Join(listed, ", ") + "; overrides kept)"
 		}
 		fmt.Fprintf(&b, "- %s%s\n", tui.Safe(string(r.Key)), note)
 	}
@@ -268,7 +262,7 @@ func printSyncDiff(w io.Writer, baseURL string, d curate.SyncDiff, lintNote stri
 		fmt.Fprintf(&b, "\n✗ %s\n", lintNote)
 		n := 0
 		for _, f := range findings {
-			if f.Severity == lint.Error && n < 5 {
+			if f.Severity == "error" && n < 5 {
 				fmt.Fprintf(&b, "  %s %s: %s\n", f.Rule, f.Tool, tui.Safe(f.Message))
 				n++
 			}

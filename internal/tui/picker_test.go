@@ -10,9 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 func tl(method, path, name string, tags ...string) model.Tool {
@@ -39,7 +38,7 @@ func newTest(selected ...string) *Picker {
 	for _, k := range selected {
 		ts.Tools[k] = config.ToolOverride{}
 	}
-	p := NewPicker(PickerInput{API: "pets", Tools: testTools(), Prefix: "pp", Mode: policy.ReadOnly, Selected: ts})
+	p := NewPicker(PickerInput{API: "pets", Tools: testTools(), Prefix: "pp", Mode: "read-only", Selected: ts})
 	p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	return p
 }
@@ -210,7 +209,7 @@ func TestPickerRenameAndDescribe(t *testing.T) {
 func TestPickerDetailUsesProtocolDescribe(t *testing.T) {
 	ts := config.Toolset{Tools: map[string]config.ToolOverride{}}
 	p := NewPicker(PickerInput{
-		API: "pets", Tools: testTools(), Prefix: "pp", Mode: policy.ReadOnly, Selected: ts,
+		API: "pets", Tools: testTools(), Prefix: "pp", Mode: "read-only", Selected: ts,
 		Describe: func(model.Tool) (string, string) { return "QRY", "svc.v1/Get" },
 	})
 	p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
@@ -225,7 +224,7 @@ func TestPickerDetailUsesProtocolDescribe(t *testing.T) {
 func TestPickerListUsesProtocolDescribe(t *testing.T) {
 	ts := config.Toolset{Tools: map[string]config.ToolOverride{}}
 	p := NewPicker(PickerInput{
-		API: "pets", Tools: testTools(), Prefix: "pp", Mode: policy.ReadOnly, Selected: ts,
+		API: "pets", Tools: testTools(), Prefix: "pp", Mode: "read-only", Selected: ts,
 		Describe: func(model.Tool) (string, string) { return "QRY", "svc.v1/Get" },
 	})
 	p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
@@ -278,14 +277,14 @@ func TestPickerReadOnlyBudget(t *testing.T) {
 func TestPickerModeKey(t *testing.T) {
 	t.Run("cycles and offers writes", func(t *testing.T) {
 		p := newTest("GET /pets", "POST /pets")
-		if p.Mode() != policy.ReadOnly {
+		if p.Mode() != "read-only" {
 			t.Fatalf("start mode = %q", p.Mode())
 		}
 		if !strings.Contains(view(p), "not offered") {
 			t.Fatalf("read-only should not offer the write:\n%s", view(p))
 		}
 		press(p, "m")
-		if p.Mode() != policy.ConfirmWrites {
+		if p.Mode() != "confirm-writes" {
 			t.Fatalf("after m: %q, want confirm-writes", p.Mode())
 		}
 		v := view(p)
@@ -296,28 +295,28 @@ func TestPickerModeKey(t *testing.T) {
 	t.Run("full needs a second press", func(t *testing.T) {
 		p := newTest("GET /pets")
 		press(p, "m", "m")
-		if p.Mode() != policy.ConfirmWrites {
+		if p.Mode() != "confirm-writes" {
 			t.Fatalf("one press past confirm-writes switched to %q without confirmation", p.Mode())
 		}
 		if !strings.Contains(view(p), "press m again") {
 			t.Errorf("no warning before full:\n%s", view(p))
 		}
 		press(p, "m")
-		if p.Mode() != policy.Full {
+		if p.Mode() != "full" {
 			t.Fatalf("second press: %q, want full", p.Mode())
 		}
 	})
 	t.Run("any other key cancels the switch to full", func(t *testing.T) {
 		p := newTest("GET /pets")
 		press(p, "m", "m", "down", "m")
-		if p.Mode() != policy.ConfirmWrites {
+		if p.Mode() != "confirm-writes" {
 			t.Fatalf("the pending switch survived another key: %q", p.Mode())
 		}
 	})
 	t.Run("full back to read-only needs no confirmation", func(t *testing.T) {
 		p := newTest("GET /pets")
 		press(p, "m", "m", "m", "m")
-		if p.Mode() != policy.ReadOnly {
+		if p.Mode() != "read-only" {
 			t.Fatalf("got %q, want read-only", p.Mode())
 		}
 	})
@@ -327,7 +326,7 @@ func TestPickerModeKey(t *testing.T) {
 		if _, saved := p.Result(); !saved {
 			t.Fatal("s did not save")
 		}
-		if got := p.Mode(); got != policy.ConfirmWrites {
+		if got := p.Mode(); got != "confirm-writes" {
 			t.Errorf("saved mode %q, want confirm-writes", got)
 		}
 	})
@@ -378,7 +377,7 @@ func TestPickerQuit(t *testing.T) {
 func TestPickerNeverRendersControlCharacters(t *testing.T) {
 	evil := tl("GET", "/x", "pp_x", "tag\x1b[2J")
 	evil.Description = "desc\x1b]0;title\x07\u202e"
-	p := NewPicker(PickerInput{API: "x", Tools: []model.Tool{evil}, Mode: policy.ReadOnly})
+	p := NewPicker(PickerInput{API: "x", Tools: []model.Tool{evil}, Mode: "read-only"})
 	p.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	for _, bad := range []string{"\x1b[2J", "\x1b]0;", "\x07", "\u202e"} {
 		if strings.Contains(view(p), bad) {
@@ -393,7 +392,7 @@ func TestPickerScrolls(t *testing.T) {
 	for i := range 60 {
 		many = append(many, tl("GET", "/r"+string(rune('a'+i%26))+string(rune('a'+i/26)), "pp_r"+string(rune('a'+i%26))+string(rune('a'+i/26)), "t"))
 	}
-	p := NewPicker(PickerInput{API: "x", Tools: many, Mode: policy.ReadOnly})
+	p := NewPicker(PickerInput{API: "x", Tools: many, Mode: "read-only"})
 	p.Update(tea.WindowSizeMsg{Width: 100, Height: 15})
 	for range 40 {
 		press(p, "down")
@@ -446,7 +445,7 @@ func TestPickerGroupsKeepOrderOnTies(t *testing.T) {
 		tools = append(tools, model.Tool{Key: model.OpKey("query " + f), Name: f, Safety: model.ReadOnly,
 			GraphQL: &model.GraphQLOp{Operation: "query", Field: f}})
 	}
-	p := NewPicker(PickerInput{API: "gh", Tools: tools, Mode: policy.ReadOnly})
+	p := NewPicker(PickerInput{API: "gh", Tools: tools, Mode: "read-only"})
 	if len(p.groups) != 1 {
 		t.Fatalf("groups = %d, want 1", len(p.groups))
 	}

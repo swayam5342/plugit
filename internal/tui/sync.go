@@ -10,14 +10,27 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/model"
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 )
+
+// SyncDiff is a manifest diff joined with the config's toolsets: the app's
+// view of what a sync changes.
+type SyncDiff struct {
+	core.ManifestDiff
+	// Listed names, per key, the toolsets that list it, sorted.
+	Listed map[model.OpKey][]string
+	// AutoSelected names, per added key, the toolsets that serve it at once
+	// through include_tags or methods (no keys listed), sorted.
+	AutoSelected map[model.OpKey][]string
+	// BaseURLListed reports whether the new spec still lists the endpoint.
+	BaseURLListed bool
+}
 
 // SyncInput configures the Sync diff screen (SPEC §2.3).
 type SyncInput struct {
 	API      string
-	Diff     curate.SyncDiff
+	Diff     SyncDiff
 	BaseURL  string
 	Toolset  string
 	LintNote string
@@ -152,8 +165,8 @@ func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 		}
 		add(bar + box + th.method(badge).Render(fmt.Sprintf("%-7s", safe(badge))) + " " +
 			fmt.Sprintf("%-32s", truncate(safe(target), 32)) + " " + th.Bold.Render(name) + th.Dim.Render("  "+desc))
-		if len(a.AutoSelected) > 0 {
-			add("      " + th.Warn.Render("served at once by "+safe(strings.Join(a.AutoSelected, ", "))+" (selected by tags or methods)"))
+		if auto := d.AutoSelected[a.Key]; len(auto) > 0 {
+			add("      " + th.Warn.Render("served at once by "+safe(strings.Join(auto, ", "))+" (selected by tags or methods)"))
 		}
 	}
 	add("")
@@ -161,11 +174,12 @@ func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 	add("  " + th.Accent.Bold(true).Render(fmt.Sprintf("Changed (%d)", len(d.Changed))))
 	for _, c := range d.Changed {
 		where := th.Dim.Render("  not in a toolset")
-		if len(c.Listed) > 0 {
-			where = th.Warn.Render("  served in " + safe(strings.Join(c.Listed, ", ")))
+		listed := d.Listed[c.Key]
+		if len(listed) > 0 {
+			where = th.Warn.Render("  served in " + safe(strings.Join(listed, ", ")))
 		}
 		add("    " + opLine(c.New) + th.Dim.Render("  "+strings.Join(c.What, ", ")) + where)
-		if c.New != nil && len(c.Listed) > 0 && slices.Contains(c.What, "description") {
+		if c.New != nil && len(listed) > 0 && slices.Contains(c.What, "description") {
 			add("      " + th.Dim.Render("new description: ") + safe(c.New.Description))
 		}
 	}
@@ -174,8 +188,8 @@ func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 	add("  " + th.Accent.Bold(true).Render(fmt.Sprintf("Removed (%d)", len(d.Removed))))
 	for _, r := range d.Removed {
 		note := th.Dim.Render("  not in a toolset")
-		if len(r.Listed) > 0 {
-			note = th.Dim.Render("  listed in " + safe(strings.Join(r.Listed, ", ")) + "; its overrides are kept in plugit.yaml")
+		if listed := d.Listed[r.Key]; len(listed) > 0 {
+			note = th.Dim.Render("  listed in " + safe(strings.Join(listed, ", ")) + "; its overrides are kept in plugit.yaml")
 		}
 		add("    " + opLine(r.Old) + note)
 	}

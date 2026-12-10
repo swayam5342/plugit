@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,16 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/oauth"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/redact"
 	"github.com/swayam5342/plugit/internal/secrets"
 	"github.com/swayam5342/plugit/internal/store"
 )
@@ -60,12 +55,13 @@ replaces it. Browser requests from non-loopback origins are refused.`,
 				return err
 			}
 			return serveAPI(cmd.Context(), serveSettings{paths: p, name: args[0], toolset: toolset, http: httpAddr, newToken: newToken}, runDeps{
-				transport: &mcp.StdioTransport{},
-				stderr:    cmd.ErrOrStderr(),
-				resolver:  secrets.NewResolver(),
-				keyring:   secrets.OSKeyring{},
-				parse:     isolate.Parse,
-				info:      info,
+				stdin:    cmd.InOrStdin(),
+				stdout:   cmd.OutOrStdout(),
+				stderr:   cmd.ErrOrStderr(),
+				resolver: secrets.NewResolver(),
+				keyring:  secrets.OSKeyring{},
+				parse:    core.Load,
+				info:     info,
 			})
 		},
 	}
@@ -79,7 +75,7 @@ replaces it. Browser requests from non-loopback origins are refused.`,
 // setup error. Nothing here writes to stdout: it carries JSON-RPC.
 func serveAPI(ctx context.Context, s serveSettings, d runDeps) error {
 	if s.http != "" {
-		if _, err := mcpserver.ListenAddr(s.http); err != nil {
+		if _, err := core.ListenAddr(s.http); err != nil {
 			return err
 		}
 	}
@@ -88,48 +84,30 @@ func serveAPI(ctx context.Context, s serveSettings, d runDeps) error {
 	if err != nil {
 		return err
 	}
-	listed := 0
-	for _, t := range a.tools {
-		if policy.Lists(t.Tool.Safety, a.cfg.PolicyMode()) && t.Override != policy.OverrideDeny {
-			listed++
-		}
-	}
-	logger.Info("plugit serve serving",
-		"api", a.cfg.Name, "toolset", a.toolset, "selected", len(a.tools), "listed", listed, "mode", a.cfg.Policy.Mode,
-		"endpoint", a.endpoint.String())
-	var apiLimit *policy.Limiter
-	if r, err := policy.ParseRate(a.cfg.Policy.RateLimit); err == nil {
-		apiLimit = policy.NewLimiter(r, nil)
-		logger.Info("rate limit", "rate_limit", r.String(), "scope", "this serve process")
-	}
-	callLog, closeLog := openCallLog(ctx, s.paths, a, logger)
-	defer closeLog()
-	cfg := mcpserver.Config{
-		Log:      callLog,
-		Limit:    apiLimit,
-		Name:     "plugit-" + a.cfg.Name,
-		Version:  d.info.withDefaults().Version,
-		Tools:    a.tools,
-		Mode:     a.cfg.PolicyMode(),
-		Cred:     a.cred,
-		Endpoint: a.endpoint,
-		Proto:    a.proto,
-		Doer:     a.doer,
-		Redactor: a.red,
-		Logger:   logger,
-	}
-	if s.http == "" {
-		return mcpserver.Serve(ctx, cfg, d.transport)
-	}
-	addr, err := mcpserver.ListenAddr(s.http)
+	rec := &laterRecorder{}
+	a.server.Recorder = rec
+	srv, err := newServer(ctx, a)
 	if err != nil {
 		return err
+	}
+	defer func() { _ = srv.Close() }()
+	var closeLog func()
+	rec.Recorder, closeLog = openCallLog(ctx, s.paths, a.cfg, logger)
+	defer closeLog()
+	logger.Info("plugit serve serving",
+		"api", a.cfg.Name, "toolset", a.toolset, "selected", len(a.server.Selected.Tools()), "listed", len(srv.Tools()), "mode", a.cfg.Policy.Mode,
+		"endpoint", a.cfg.Endpoint)
+	if r := a.cfg.Policy.RateLimit; r != "" {
+		logger.Info("rate limit", "rate_limit", r, "scope", "this serve process")
+	}
+	if s.http == "" {
+		return srv.ServeStdio(ctx, d.stdin, d.stdout)
 	}
 	token, tokenPath, err := httpToken(s.paths, a.cfg.Name, s.newToken)
 	if err != nil {
 		return err
 	}
-	return mcpserver.ServeHTTP(ctx, cfg, addr, token, func(endpoint string) {
+	return srv.ServeLoopback(ctx, s.http, token, func(endpoint string) {
 		logger.Info("plugit serve listening (Streamable HTTP)", "url", endpoint, "token_file", tokenPath,
 			"header", "Authorization: Bearer <contents of token_file>")
 		if s.ready != nil {
@@ -169,23 +147,21 @@ func httpToken(p config.Paths, name string, rotate bool) (token, path string, er
 
 // openCallLog opens the call log, prunes the API's calls older than
 // log.retention and starts a background recorder. The log is best effort:
-// if it can't be opened, serve still runs and says so on stderr.
-func openCallLog(ctx context.Context, p config.Paths, a *active, logger *slog.Logger) (*mcpserver.CallLog, func()) {
+// if it can't be opened, serve still runs and says so on stderr (and the
+// recorder is nil).
+func openCallLog(ctx context.Context, p config.Paths, cfg *config.API, logger *slog.Logger) (core.Recorder, func()) {
 	db, err := store.Open(ctx, p.DB())
 	if err != nil {
 		logger.Warn("call log unavailable; calls won't be recorded", "err", err)
 		return nil, func() {}
 	}
-	if n, err := db.Prune(ctx, a.cfg.Name, time.Now().Add(-a.cfg.RetentionPeriod())); err != nil {
+	if n, err := db.Prune(ctx, cfg.Name, time.Now().Add(-cfg.RetentionPeriod())); err != nil {
 		logger.Warn("pruning the call log failed", "err", err)
 	} else if n > 0 {
-		logger.Info("pruned old calls from the call log", "removed", n, "retention", a.cfg.RetentionPeriod().String())
+		logger.Info("pruned old calls from the call log", "removed", n, "retention", cfg.RetentionPeriod().String())
 	}
 	rec := store.NewRecorder(db, 256, func(err error) { logger.Warn("recording a call failed", "err", err) })
-	return &mcpserver.CallLog{
-		Record: rec.Record, API: a.cfg.Name, Toolset: a.toolset,
-		Args: a.cfg.Log.Args, Preview: a.cfg.Log.ResponsePreview,
-	}, func() {
+	return rec, func() {
 		rec.Close()
 		if n := rec.Dropped(); n > 0 {
 			logger.Warn("calls not recorded because the call log fell behind", "dropped", n)
@@ -194,94 +170,102 @@ func openCallLog(ctx context.Context, p config.Paths, a *active, logger *slog.Lo
 	}
 }
 
-// resolvedFixed is the protocol-neutral result of resolving the configured
-// fixed params: values are resolved, locations are the config strings
-// ("query", "header", "cookie"), and a protocol maps them to its own Target.
-type resolvedFixed struct {
-	items     []fixedItem
-	userAgent string
+// resolved is an API's credential and fixed params with their secrets
+// resolved: the names plugit fills (hidden from the model) and the secret
+// values (masked in what plugit shows).
+type resolved struct {
+	creds   core.CredentialSource // nil: no credential
+	fixed   []core.Fixed
+	hidden  []string
+	secrets []string
 }
 
-// fixedItem is one resolved fixed parameter. In is the P3 location string.
-type fixedItem struct {
-	Name, In, Value string
-	Secret          bool
-}
-
-// secretValues lists the resolved fixed values that must be redacted wherever
-// they appear (SPEC T11): every non-empty secret value, in config order,
-// each followed by its bare token when it is written "<scheme> <token>"
-// (redact.SchemeToken), as for a header credential. It is protocol-neutral,
-// so redaction doesn't depend on which target was built.
-func (fx resolvedFixed) secretValues() []string {
-	var out []string
-	for _, it := range fx.items {
-		if it.Secret && it.Value != "" {
-			out = append(out, it.Value)
-			if tok := redact.SchemeToken(it.Value); tok != "" {
-				out = append(out, tok)
-			}
-		}
+// resolveAPI resolves cfg's credential, then its fixed params. p locates
+// the OAuth lock file; logger gets OAuth warnings.
+func resolveAPI(cfg *config.API, res *secrets.Resolver, d runDeps, p config.Paths, logger *slog.Logger) (resolved, error) {
+	creds, hidden, secretValues, err := buildCredential(cfg, res, d, p, logger)
+	if err != nil {
+		return resolved{}, err
 	}
-	return out
-}
-
-// buildCredential resolves the configured credential. It returns the names to
-// hide from the model and to redact by name. p locates the OAuth lock file;
-// logger gets OAuth warnings.
-func buildCredential(cfg *config.API, res *secrets.Resolver, d runDeps, p config.Paths, logger *slog.Logger) (invoke.Credential, []string, error) {
-	var cred invoke.Credential
-	var hidden []string
-	a := cfg.Auth
-	switch a.Type {
-	case config.AuthNone:
-	case config.AuthOAuth2:
-		oc, err := oauthConfig(cfg, res)
-		if err != nil {
-			return cred, nil, err
-		}
-		store, err := refreshStore(p, cfg, res.Keyring, d.keyring)
-		if err != nil {
-			return cred, nil, err
-		}
-		src := oauth.NewSource(oc, oauthDoer(cfg), store, nil, logger)
-		cred = invoke.Credential{Type: "bearer", Token: src.Token, Unauthorized: src.Invalidate, Extra: []string{oc.ClientSecret}}
-	default:
-		ref, err := secrets.ParseSecretRef(a.Secret)
-		if err != nil {
-			return cred, nil, fmt.Errorf("auth.secret: %w", err)
-		}
-		v, err := res.Resolve(ref)
-		if err != nil {
-			return cred, nil, fmt.Errorf("auth.secret: %w", err)
-		}
-		cred = invoke.Credential{Type: string(a.Type), Header: a.Header, Param: a.Param, Secret: v}
-		switch a.Type {
-		case config.AuthHeader:
-			hidden = append(hidden, a.Header)
-		case config.AuthQuery:
-			hidden = append(hidden, a.Param)
-		}
-	}
-	return cred, hidden, nil
-}
-
-// buildFixedTarget resolves the configured fixed params. It returns the names
-// to hide from the model and to redact by name.
-func buildFixedTarget(cfg *config.API, res *secrets.Resolver) (resolvedFixed, []string, error) {
-	var fx resolvedFixed
-	var hidden []string
+	r := resolved{creds: creds, hidden: hidden, secrets: secretValues}
 	for i, f := range cfg.Fixed {
 		ref, err := secrets.ParseRef(f.Value)
 		if err != nil {
-			return fx, nil, fmt.Errorf("fixed[%d].value: %w", i, err)
+			return resolved{}, fmt.Errorf("fixed[%d].value: %w", i, err)
 		}
 		v, err := res.Resolve(ref)
 		if err != nil {
-			return fx, nil, fmt.Errorf("fixed %s: %w", f.Name, err)
+			return resolved{}, fmt.Errorf("fixed %s: %w", f.Name, err)
 		}
-		fx.items = append(fx.items, fixedItem{Name: f.Name, In: f.In, Value: v, Secret: ref.IsSecret()})
-		hidden = append(hidden, f.Name)
+		r.fixed = append(r.fixed, core.Fixed{Name: f.Name, In: f.In, Value: v, Secret: ref.IsSecret()})
+		r.hidden = append(r.hidden, f.Name)
+		if ref.IsSecret() {
+			r.secrets = append(r.secrets, v)
+		}
 	}
-	return fx, hidden, nil
+	return r, nil
+}
+
+// staticCreds is a credential resolved once.
+type staticCreds core.Credential
+
+func (c staticCreds) Credential(context.Context) (core.Credential, error) {
+	return core.Credential(c), nil
+}
+
+// buildCredential resolves the configured credential. It returns the names
+// to hide from the model and to redact by name, and the secret values. p
+// locates the OAuth lock file; logger gets OAuth warnings.
+func buildCredential(cfg *config.API, res *secrets.Resolver, d runDeps, p config.Paths, logger *slog.Logger) (core.CredentialSource, []string, []string, error) {
+	a := cfg.Auth
+	switch a.Type {
+	case config.AuthNone:
+		return nil, nil, nil, nil
+	case config.AuthOAuth2:
+		oc, err := oauthConfig(cfg, res)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if oc.Store, err = refreshStore(p, cfg, res.Keyring, d.keyring); err != nil {
+			return nil, nil, nil, err
+		}
+		oc.Logger = logger
+		return core.OAuthCredentials(oc), nil, []string{oc.ClientSecret}, nil
+	}
+	ref, err := secrets.ParseSecretRef(a.Secret)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("auth.secret: %w", err)
+	}
+	v, err := res.Resolve(ref)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("auth.secret: %w", err)
+	}
+	var hidden []string
+	switch a.Type {
+	case config.AuthHeader:
+		hidden = append(hidden, a.Header)
+	case config.AuthQuery:
+		hidden = append(hidden, a.Param)
+	}
+	return staticCreds{Type: string(a.Type), Header: a.Header, Param: a.Param, Secret: v}, hidden, []string{v}, nil
+}
+
+// newServer is core.NewServer for a's API, with the hint to fix broken
+// response_fields in plugit's own terms.
+func newServer(ctx context.Context, a *active) (*core.Server, error) {
+	srv, err := core.NewServer(ctx, a.server)
+	if errors.Is(err, core.ErrResponseFields) {
+		return nil, fmt.Errorf("%w; fix them with `plugit edit %s --toolset %s`", err, a.cfg.Name, a.toolset)
+	}
+	return srv, err
+}
+
+// laterRecorder forwards to the call log, which serve opens only once the
+// server is built (a refused serve never opens or prunes it).
+type laterRecorder struct{ core.Recorder }
+
+func (r *laterRecorder) Record(c core.CallRecord) {
+	if r.Recorder != nil {
+		r.Recorder.Record(c)
+	}
 }

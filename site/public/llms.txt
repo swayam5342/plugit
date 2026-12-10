@@ -1,0 +1,18 @@
+# PlugIt
+
+> PlugIt is a single local Go binary that turns an API description (OpenAPI 3.0/3.1, Swagger 2.0, Postman collections, or a GraphQL schema) into a curated, safe MCP server. You pick and polish tools in a terminal UI, and PlugIt serves them over stdio to MCP clients such as Claude Desktop, Claude Code, Codex, Cursor and VS Code.
+
+PlugIt is local-only: no accounts, no hosted backend, no LLM calls and no telemetry. It is safe by default: read-only policy mode, private-network (SSRF) blocking, credentials bound to the pinned endpoint origin, secrets only from the OS keyring or environment variables, and redaction of secrets in logs and errors.
+
+Install: `go install github.com/swayam5342/plugit/cmd/plugit@latest`, or download a prebuilt binary from GitHub Releases.
+
+## Docs
+
+- [README](https://github.com/swayam5342/plugit/blob/main/README.md): install, quick start, commands, policy modes, OAuth2 and the security model
+- [Security policy](https://github.com/swayam5342/plugit/blob/main/SECURITY.md): how to report a vulnerability
+
+## Links
+
+- [Website](https://plugit.swayam.li/): overview and live demo
+- [Source code](https://github.com/swayam5342/plugit)
+- [Releases](https://github.com/swayam5342/plugit/releases)

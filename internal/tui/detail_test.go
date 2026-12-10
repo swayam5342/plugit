@@ -8,22 +8,21 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 type fakeLint struct{ asked []config.Toolset }
 
-func (f *fakeLint) run(ts config.Toolset) []lint.Finding {
+func (f *fakeLint) run(ts config.Toolset) []core.Finding {
 	f.asked = append(f.asked, ts)
 	if _, ok := ts.Tools["GET /pets/{id}"]; !ok {
 		return nil
 	}
-	return []lint.Finding{
-		{Rule: "L007", Severity: lint.Error, Toolset: "default", Tool: "GET /pets/{id}", Name: "pp_getPet", Message: "description reads like an instruction to the model"},
-		{Rule: "L001", Severity: lint.Warn, Toolset: "default", Tool: "GET /pets/{id}", Name: "pp_getPet", Message: "no description in the spec"},
+	return []core.Finding{
+		{Rule: "L007", Severity: "error", Toolset: "default", Tool: "GET /pets/{id}", Name: "pp_getPet", Message: "description reads like an instruction to the model"},
+		{Rule: "L001", Severity: "warn", Toolset: "default", Tool: "GET /pets/{id}", Name: "pp_getPet", Message: "no description in the spec"},
 	}
 }
 
@@ -35,8 +34,9 @@ func newLintPicker(selected ...string) (*Picker, *fakeLint) {
 	}
 	tools := testTools()
 	tools[2].Params = append(tools[2].Params,
-		model.Param{Name: "X-Api-Key", Bind: model.Binding{Upstream: "X-Api-Key", In: model.InHeader}, Hidden: true, Schema: json.RawMessage(`{}`)})
-	p := NewPicker(PickerInput{API: "pets", Tools: tools, Prefix: "pp", Mode: policy.ReadOnly, Selected: ts, Lint: f.run})
+		model.Param{Name: "X-Api-Key", Bind: model.Binding{Upstream: "X-Api-Key", In: model.InHeader}, Schema: json.RawMessage(`{}`)})
+	// The tools are as loaded: the picker hides what Hidden names.
+	p := NewPicker(PickerInput{API: "pets", Tools: tools, Hidden: []string{"X-Api-Key"}, Prefix: "pp", Mode: "read-only", Selected: ts, Lint: f.run})
 	p.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
 	return p, f
 }
@@ -111,7 +111,7 @@ func TestToolDetailWithoutLint(t *testing.T) {
 func TestToolDetailFitsAndSanitizes(t *testing.T) {
 	evil := tl("GET", "/x", "pp_x", "t")
 	evil.Description = "desc\x1b[2J" + string(rune(0x202e))
-	p := NewPicker(PickerInput{API: "x", Tools: []model.Tool{evil}, Mode: policy.ReadOnly})
+	p := NewPicker(PickerInput{API: "x", Tools: []model.Tool{evil}, Mode: "read-only"})
 	p.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
 	moveTo(t, p, "pp_x")
 	press(p, "i")

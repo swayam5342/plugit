@@ -14,11 +14,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/store"
-	"github.com/swayam5342/plugit/internal/tokens"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
@@ -158,20 +156,22 @@ func apiBudget(p config.Paths, name string, info BuildInfo) string {
 	if err != nil {
 		return ""
 	}
-	res, err := curate.Apply(prepareAll(m.Tools, hiddenParams(cfg.Auth, cfg.Fixed)), cfg.Toolsets[defaultToolset], cfg.Prefix)
+	ts := cfg.Toolsets[defaultToolset]
+	sel, err := core.Select(m, ts.Selection(), cfg.Prefix)
 	if err != nil {
 		return ""
 	}
+	hidden := hiddenParams(cfg.Auth, cfg.Fixed)
 	n, budget := 0, 0
-	for _, st := range res.Tools {
-		if policy.Lists(st.Tool.Safety, cfg.PolicyMode()) && st.Override != policy.OverrideDeny {
+	for _, t := range sel.Tools() {
+		if core.ModeLists(t.Safety, core.Mode(cfg.PolicyMode())) && ts.Tools[string(t.Key)].Policy != core.PolicyDeny {
 			n++
-			budget += tokens.Tool(st.Tool)
+			budget += core.EstimateToolTokens(t, hidden)
 		}
 	}
 	unit := "tools"
 	if n == 1 {
 		unit = "tool"
 	}
-	return fmt.Sprintf("%s tokens · %d %s", tokens.Format(budget), n, unit)
+	return fmt.Sprintf("%s tokens · %d %s", core.FormatTokens(budget), n, unit)
 }

@@ -20,35 +20,37 @@ linters:
     - usestdlibvars
   settings:
     depguard:
-      # T17 (SPEC §5.3): a protocol package only Encode/Decodes — it never dials,
-      # never calls httpx and never resolves a secret. `invoke` does every network
-      # step. Rules are written against the internal/protocol/... prefix so the
-      # P12 package move (Task 10) needs no change here.
+      # Two rules: `secrets` keeps secret resolution in the app's cli, config and
+      # oauthstore; `protocol` (T17, SPEC §5.3) keeps core/internal/protocol/...
+      # to Encode/Decode — it never calls httpx or resolves a secret, and
+      # `invoke` does every network step. Library/app layering is not here:
+      # internal/archtest enforces it.
       rules:
-        # Credential handling stays in invoke, cli, config and oauthstore. config
-        # parses and validates secret *references* (keyring:/env:) at load; it
-        # never resolves them. oauthstore keeps the OAuth refresh token in the
-        # keyring. A protocol or pure package must not import secrets at all.
+        # In the app, credential handling stays in cli, config and oauthstore.
+        # config parses and validates secret *references* (keyring:/env:) at
+        # load; it never resolves them. oauthstore keeps the OAuth refresh token
+        # in the keyring. The library (core/...) gets credentials through
+        # core.Credential and never imports the app at all: that direction is
+        # internal/archtest's TestLibraryImportsNoApp, tests included.
         secrets:
           files:
-            - "!**/internal/invoke/**"
             - "!**/internal/cli/**"
             - "!**/internal/config/**"
             - "!**/internal/oauthstore/**"
             - "!$test"
           deny:
             - pkg: github.com/swayam5342/plugit/internal/secrets
-              desc: T17 — secrets belong to invoke, cli, config and oauthstore; a protocol or pure package must never touch them
+              desc: secrets belong to the app's cli, config and oauthstore; the library takes a core.Credential
         # A protocol never opens a connection or makes the call itself.
-        # (The raw "net" dialer is banned by forbidigo + internal/protocol/boundary_test.go;
+        # (The raw "net" dialer is banned by forbidigo + core/internal/protocol/boundary_test.go;
         # it is not denied here because `net` would prefix-match net/http, which
         # the Protocol seam needs for *http.Request. A future grpc protocol goes
         # behind the `grpc` build tag with its own guarded, tested exception.)
         protocol:
           files:
-            - "**/internal/protocol/**"
+            - "**/core/internal/protocol/**"
           deny:
-            - pkg: github.com/swayam5342/plugit/internal/httpx
+            - pkg: github.com/swayam5342/plugit/core/internal/httpx
               desc: T17 — a protocol must not call httpx; invoke makes the one call
             - pkg: github.com/swayam5342/plugit/internal/secrets
               desc: T17 — a protocol must not resolve a secret; invoke attaches credentials
@@ -60,16 +62,16 @@ linters:
           msg: write to an explicit io.Writer; stdout is reserved for JSON-RPC
         - pattern: ^print(ln)?$
           msg: use log/slog
-        # T17: only internal/httpx may dial or build an HTTP client; invoke owns
-        # the one call. Excluded for internal/httpx below.
+        # T17: only core/internal/httpx may dial or build an HTTP client; invoke owns
+        # the one call. Excluded for core/internal/httpx below.
         - pattern: ^net\.Dial.*$
-          msg: T17 — only internal/httpx may dial; invoke owns the one call
+          msg: T17 — only core/internal/httpx may dial; invoke owns the one call
         - pattern: ^http\.(Client|DefaultClient|DefaultTransport).*$
-          msg: T17 — only internal/httpx may build an HTTP client; invoke owns the one call
+          msg: T17 — only core/internal/httpx may build an HTTP client; invoke owns the one call
         - pattern: ^http\.(Transport|NewFileTransport).*$
-          msg: T17 — only internal/httpx may build an HTTP transport; invoke owns the one call
+          msg: T17 — only core/internal/httpx may build an HTTP transport; invoke owns the one call
         - pattern: ^tls\.Dial.*$
-          msg: T17 — only internal/httpx may dial; invoke owns the one call
+          msg: T17 — only core/internal/httpx may dial; invoke owns the one call
     gosec:
       excludes:
         - G104 # duplicate of errcheck
@@ -124,10 +126,10 @@ linters:
       - path: _test\.go
         linters: [forbidigo]
         text: "T17 —"
-      # internal/httpx is the one place allowed to dial and construct the HTTP
+      # core/internal/httpx is the one place allowed to dial and construct the HTTP
       # client (T17); the forbidigo dialer/client bans do not apply to it. The
       # fmt.Print* ban still does (text scopes this to the T17 messages).
-      - path: internal/httpx/
+      - path: core/internal/httpx/
         linters: [forbidigo]
         text: "T17 —"
 

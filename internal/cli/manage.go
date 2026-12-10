@@ -17,7 +17,6 @@ import (
 	"github.com/swayam5342/plugit/internal/clients"
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/oauthstore"
-	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -295,7 +294,7 @@ func doctorAPI(d doctorDeps, r *report, name string) {
 	if cfg.Network.AllowPrivate {
 		r.warn("network.allow_private is true: loopback and private-network addresses are reachable")
 	}
-	if cfg.PolicyMode() != policy.ReadOnly {
+	if cfg.PolicyMode() != defaultMode {
 		r.warn("policy.mode is %s: write tools can be offered", cfg.Policy.Mode)
 	}
 	if cfg.Log.Args == config.LogArgsFull {
