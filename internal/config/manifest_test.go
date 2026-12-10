@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func testManifest() *model.Manifest {
 
 func TestManifestCacheRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
-	key := CacheKey{SpecSHA256: strings.Repeat("a", 64), Prefix: "pets", Parser: "v1.2.3"}
+	key := CacheKey{SpecSHA256: strings.Repeat("a", 64), Parser: "v1.2.3", RequestSHA256: strings.Repeat("c", 64)}
 	want := testManifest()
 	if err := WriteManifest(path, key, want); err != nil {
 		t.Fatal(err)
@@ -46,20 +47,19 @@ func TestManifestCacheRoundTrip(t *testing.T) {
 }
 
 // Anything that would make the cache disagree with a fresh parse is a miss:
-// a different spec, a different prefix (names change), or a different
-// plugit build (the parser may have changed).
+// a different spec, a different parse request (prefix, format, …), or a
+// different plugit build (the parser may have changed).
 func TestManifestCacheMisses(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manifest.json")
-	key := CacheKey{SpecSHA256: strings.Repeat("a", 64), Prefix: "pets", Parser: "v1.2.3"}
+	key := CacheKey{SpecSHA256: strings.Repeat("a", 64), Parser: "v1.2.3", RequestSHA256: strings.Repeat("c", 64)}
 	if err := WriteManifest(path, key, testManifest()); err != nil {
 		t.Fatal(err)
 	}
 	for name, k := range map[string]CacheKey{
-		"spec changed":   {SpecSHA256: strings.Repeat("b", 64), Prefix: "pets", Parser: "v1.2.3"},
-		"prefix changed": {SpecSHA256: key.SpecSHA256, Prefix: "", Parser: "v1.2.3"},
-		"plugit changed": {SpecSHA256: key.SpecSHA256, Prefix: "pets", Parser: "v1.2.4"},
-		"switch changed": {SpecSHA256: key.SpecSHA256, Prefix: "pets", Parser: "v1.2.3", UnsafePaths: true},
+		"spec changed":    {SpecSHA256: strings.Repeat("b", 64), Parser: "v1.2.3", RequestSHA256: key.RequestSHA256},
+		"request changed": {SpecSHA256: key.SpecSHA256, Parser: "v1.2.3", RequestSHA256: strings.Repeat("d", 64)},
+		"plugit changed":  {SpecSHA256: key.SpecSHA256, Parser: "v1.2.4", RequestSHA256: key.RequestSHA256},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ReadManifest(path, k); !errors.Is(err, ErrCacheMiss) {
@@ -71,8 +71,8 @@ func TestManifestCacheMisses(t *testing.T) {
 	broken := map[string]string{
 		"corrupt":         "{not json",
 		"old format":      `{"format":0,"key":{},"manifest":{"tools":[]}}`,
-		"no manifest":     `{"format":1,"key":{"spec_sha256":"` + key.SpecSHA256 + `","prefix":"pets","parser":"v1.2.3"}}`,
-		"unknown enum":    `{"format":1,"key":{"spec_sha256":"` + key.SpecSHA256 + `","prefix":"pets","parser":"v1.2.3"},"manifest":{"tools":[{"safety":"harmless"}]}}`,
+		"no manifest":     `{"format":1,"key":{"spec_sha256":"` + key.SpecSHA256 + `","parser":"v1.2.3","request_sha256":"` + key.RequestSHA256 + `"}}`,
+		"unknown enum":    `{"format":1,"key":{"spec_sha256":"` + key.SpecSHA256 + `","parser":"v1.2.3","request_sha256":"` + key.RequestSHA256 + `"},"manifest":{"tools":[{"safety":"harmless"}]}}`,
 		"trailing data":   `{"format":1,"key":{},"manifest":{"tools":[]}} {}`,
 		"top-level array": `[]`,
 	}
@@ -129,8 +129,8 @@ func TestReadSnapshot(t *testing.T) {
 // rebuilt as a miss; this guards a cache that matches.)
 func TestReadManifestIgnoresLegacyNormalizedSDL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
-	key := CacheKey{SpecSHA256: strings.Repeat("a", 64), Prefix: "gh", Parser: "v1.2.3", SelectionDepth: 2, MaxFields: 100}
-	legacy := `{"format":1,"key":{"spec_sha256":"` + key.SpecSHA256 + `","prefix":"gh","parser":"v1.2.3","selection_depth":2,"max_fields":100},` +
+	key := CacheKey{SpecSHA256: strings.Repeat("a", 64), Parser: "v1.2.3", RequestSHA256: strings.Repeat("c", 64)}
+	legacy := `{"format":1,"key":{"spec_sha256":"` + key.SpecSHA256 + `","parser":"v1.2.3","request_sha256":"` + key.RequestSHA256 + `"},` +
 		`"manifest":{"protocol":"graphql","title":"","version":"","specVersion":"","tools":[],` +
 		`"graphql":{"normalizedSDL":"type Query { x: Int }","overrideDocs":{"ro":{"query x":"query PlugIt_x { x }"}}}}}`
 	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
@@ -156,43 +156,76 @@ func TestManifestPath(t *testing.T) {
 	}
 }
 
-// The GraphQL selection settings change the generated documents, so they
-// are part of the cache key; an absent section and the explicit defaults
-// give the same key.
-func TestSelectionSettingsBustCacheKey(t *testing.T) {
+// Every config input the parse reads changes the cache key; settings that
+// apply only after parsing (policy, a tool's name or description) don't.
+// An absent graphql: section and the explicit defaults give the same key.
+func TestCacheKeyEveryConfigInput(t *testing.T) {
 	const sum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	parse := func(extra string) *API {
-		t.Helper()
-		c, err := ParseAPI([]byte(gqlCacheConfig + extra))
-		if err != nil {
-			t.Fatal(err)
+	bases := map[string]string{"rest": minimalConfig, "graphql": gqlCacheConfig}
+	firstTool := func(c *API, mut func(*ToolOverride)) {
+		for name, ts := range c.Toolsets {
+			for key, o := range ts.Tools {
+				mut(&o)
+				ts.Tools[key] = o
+			}
+			c.Toolsets[name] = ts
 		}
-		return c
 	}
-	base := parse("").CacheKey(sum, "v1")
-	if base.SelectionDepth != 2 || base.MaxFields != 100 {
-		t.Errorf("graphql key = %+v, want the effective defaults", base)
+	changes := []struct {
+		name   string
+		protos []string // the protocols whose parse reads it
+		mut    func(*API)
+	}{
+		{"prefix", []string{"rest", "graphql"}, func(c *API) { c.Prefix = "other" }},
+		{"network.allow_insecure", []string{"rest", "graphql"}, func(c *API) { c.Network.AllowInsecure = !c.Network.AllowInsecure }},
+		{"graphql.selection_depth", []string{"graphql"}, func(c *API) { c.GraphQL = &GraphQLConfig{SelectionDepth: 3} }},
+		{"graphql.max_fields", []string{"graphql"}, func(c *API) { c.GraphQL = &GraphQLConfig{MaxFields: 99} }},
+		{"toolset response_fields", []string{"graphql"}, func(c *API) { firstTool(c, func(o *ToolOverride) { o.ResponseFields = []string{"id"} }) }},
+		{"source.format", []string{"rest", "graphql"}, func(c *API) { c.Source.Format = "postman" }},
+		{"endpoint", []string{"rest", "graphql"}, func(c *API) { c.Endpoint = "https://elsewhere.example.test/v2" }},
 	}
-	if k := parse("graphql: {selection_depth: 2, max_fields: 100}\n").CacheKey(sum, "v1"); k != base {
-		t.Errorf("explicit defaults key %+v != absent-section key %+v", k, base)
+	same := []struct {
+		name string
+		mut  func(*API)
+	}{
+		{"policy.mode", func(c *API) { c.Policy.Mode = "full" }},
+		{"toolset name override", func(c *API) { firstTool(c, func(o *ToolOverride) { o.Name = "renamed" }) }},
+		{"toolset description override", func(c *API) { firstTool(c, func(o *ToolOverride) { o.Description = "new words" }) }},
+		{"explicit graphql defaults", func(c *API) {
+			c.GraphQL = &GraphQLConfig{SelectionDepth: DefaultSelectionDepth, MaxFields: DefaultMaxFields}
+		}},
 	}
-	deeper := parse("graphql: {selection_depth: 3}\n").CacheKey(sum, "v1")
-	if deeper == base {
-		t.Fatal("selection_depth did not change the cache key")
-	}
-	if k := parse("graphql: {max_fields: 99}\n").CacheKey(sum, "v1"); k == base {
-		t.Error("max_fields did not change the cache key")
-	}
-
-	path := filepath.Join(t.TempDir(), "manifest.json")
-	if err := WriteManifest(path, base, testManifest()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadManifest(path, base); err != nil {
-		t.Fatalf("same key: %v", err)
-	}
-	if _, err := ReadManifest(path, deeper); !errors.Is(err, ErrCacheMiss) {
-		t.Errorf("changed selection_depth: err = %v, want ErrCacheMiss", err)
+	for proto, yaml := range bases {
+		parse := func() *API {
+			t.Helper()
+			c, err := ParseAPI([]byte(yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+		base := mustCacheKey(t, parse(), sum, "v1")
+		for _, tc := range changes {
+			if !slices.Contains(tc.protos, proto) {
+				continue
+			}
+			t.Run(proto+"/"+tc.name, func(t *testing.T) {
+				c := parse()
+				tc.mut(c)
+				if mustCacheKey(t, c, sum, "v1") == base {
+					t.Errorf("%s did not change the cache key", tc.name)
+				}
+			})
+		}
+		for _, tc := range same {
+			t.Run(proto+"/"+tc.name+" (no change)", func(t *testing.T) {
+				c := parse()
+				tc.mut(c)
+				if mustCacheKey(t, c, sum, "v1") != base {
+					t.Errorf("%s changed the cache key", tc.name)
+				}
+			})
+		}
 	}
 }
 
@@ -208,37 +241,30 @@ toolsets:
       "query user": {}
 `
 
-// A REST key is what it was before the GraphQL fields existed, so a
-// manifest.json written by an earlier build still matches (no spurious
-// cache miss).
-func TestRESTCacheKeyUnchanged(t *testing.T) {
+// A manifest.json written with the key shape from before the parse request
+// (prefix, unsafe_paths, selection fields side by side) is a miss, so it is
+// rebuilt once.
+func TestCacheKeyOldShapeMisses(t *testing.T) {
 	sum := strings.Repeat("a", 64)
 	c, err := ParseAPI([]byte(strings.Replace(minimalConfig, "toolsets:", "prefix: pets\nnetwork: {allow_insecure: true}\ntoolsets:", 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := c.CacheKey(sum, "v1.2.3")
-	want := CacheKey{SpecSHA256: sum, Prefix: "pets", Parser: "v1.2.3", UnsafePaths: true}
-	if key != want {
-		t.Fatalf("REST key = %+v, want %+v", key, want)
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "manifest.json")
+	path := filepath.Join(t.TempDir(), "manifest.json")
 	old := `{"format":1,"key":{"spec_sha256":"` + sum + `","prefix":"pets","parser":"v1.2.3","unsafe_paths":true},"manifest":{"tools":[]}}`
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadManifest(path, key); err != nil {
-		t.Errorf("pre-GraphQL REST manifest: %v", err)
+	if _, err := ReadManifest(path, mustCacheKey(t, c, sum, "v1.2.3")); !errors.Is(err, ErrCacheMiss) {
+		t.Errorf("old-shape key: err = %v, want ErrCacheMiss", err)
 	}
-	if err := WriteManifest(path, key, testManifest()); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Clean(path))
+}
+
+func mustCacheKey(t *testing.T, c *API, specSHA256, parser string) CacheKey {
+	t.Helper()
+	k, err := c.CacheKey(specSHA256, parser)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("CacheKey: %v", err)
 	}
-	if strings.Contains(string(data), "selection_depth") || strings.Contains(string(data), "max_fields") {
-		t.Errorf("REST manifest key carries GraphQL fields: %s", data)
-	}
+	return k
 }

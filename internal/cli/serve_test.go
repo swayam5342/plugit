@@ -96,9 +96,9 @@ func writeSnapshot(t *testing.T, p config.Paths, content string) {
 
 // countingParse wraps the real child-process parser and counts calls.
 func countingParse(n *atomic.Int32) parseFunc {
-	return func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
+	return func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
 		n.Add(1)
-		return isolate.Parse(ctx, data, format, opts)
+		return isolate.Parse(ctx, data, req)
 	}
 }
 
@@ -173,7 +173,7 @@ func TestServeUsesManifestCache(t *testing.T) {
 		t.Fatalf("cold start parsed %d times", parses.Load())
 	}
 
-	noParse := func(context.Context, []byte, string, ingest.Options) (*model.Manifest, error) {
+	noParse := func(context.Context, []byte, ingest.Request) (*model.Manifest, error) {
 		t.Error("warm start re-parsed the spec")
 		return nil, errors.New("unexpected parse")
 	}

@@ -14,6 +14,8 @@ import (
 	"github.com/swayam5342/plugit/internal/invoke"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/internal/protocol/rest"
 	"github.com/swayam5342/plugit/internal/store"
 )
 
@@ -76,6 +78,59 @@ func TestConfirmViaElicitation(t *testing.T) {
 	}
 	if strings.Contains(msg, "tok-not-real-1") || strings.Contains(msg, secret) {
 		t.Errorf("confirmation message shows a secret:\n%s", msg)
+	}
+}
+
+// The REST prompt is pinned byte for byte: routing it through
+// Proto.Describe must not change a REST user's prompt.
+func TestConfirmPromptREST(t *testing.T) {
+	e := &elicitor{answer: func() (*mcp.ElicitResult, error) { return &mcp.ElicitResult{Action: "decline"}, nil }}
+	r := confirmRig(t, e, nil)
+	if _, err := r.call(t, "createPet", map[string]any{"name": "rex"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "plugit-test wants to call createPet (POST /pets, a write tool).\n\nArguments:\n{\n  \"name\": \"rex\"\n}\n\nAllow this call?"
+	if msg, _ := e.message.Load().(string); msg != want {
+		t.Errorf("REST prompt changed:\n got %q\nwant %q", msg, want)
+	}
+}
+
+// REST Describe is exactly the OpKey's method and path for every tool of
+// the pinned specs, so the prompt and the sync screen render REST as before.
+func TestRESTDescribeIsKeyMethodPath(t *testing.T) {
+	for _, file := range []string{"petstore3.json", "github.json.gz"} {
+		m := restSpec(file)(t)
+		for _, tl := range m.Tools {
+			badge, target := rest.REST{}.Describe(tl)
+			if badge != tl.Key.Method() || target != tl.Key.Path() {
+				t.Errorf("%s %s: Describe = (%q, %q), want (%q, %q)", file, tl.Key, badge, target, tl.Key.Method(), tl.Key.Path())
+			}
+		}
+	}
+}
+
+// A GraphQL write prompt names the operation type and root field; OpKey's
+// Method and Path are empty for GraphQL keys, which once gave "( , a write
+// tool)".
+func TestConfirmPromptGraphQL(t *testing.T) {
+	m := graphqlSpec("graphql-sdl/user.graphql")(t)
+	var create model.Tool
+	for _, tl := range m.Tools {
+		if tl.Name == "createUser" {
+			create = tl
+		}
+	}
+	if create.GraphQL == nil {
+		t.Fatal("no createUser mutation in the fixture")
+	}
+	e := &elicitor{answer: func() (*mcp.ElicitResult, error) { return &mcp.ElicitResult{Action: "decline"}, nil }}
+	r := setupClient(t, Config{Tools: served(create), Mode: policy.ConfirmWrites, Proto: graphql.GraphQL{}}, nil, e.opts())
+	if _, err := r.call(t, "createUser", map[string]any{"name": "ada"}); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := e.message.Load().(string)
+	if e.asked.Load() != 1 || !strings.Contains(msg, "(mutation createUser, a ") {
+		t.Errorf("asked=%d, prompt %q; want it to name (mutation createUser, ...)", e.asked.Load(), msg)
 	}
 }
 

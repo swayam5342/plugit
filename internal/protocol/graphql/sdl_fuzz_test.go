@@ -26,7 +26,7 @@ import (
 // selection within max_fields, every document valid against the schema, and
 // the build deterministic.
 func FuzzSDL(f *testing.F) {
-	for _, glob := range []string{fixtureDir + "/*.graphql", fixtureDir + "/*.json", hostileDir + "/*.graphql"} {
+	for _, glob := range []string{fixtureDir + "/graphql-sdl/*", fixtureDir + "/graphql-introspection/*", hostileDir + "/*.graphql"} {
 		files, err := filepath.Glob(glob)
 		if err != nil {
 			f.Fatal(err)

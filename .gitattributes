@@ -1,6 +1,7 @@
 * text=auto eol=lf
 *.png binary
 *.gif binary
-# Pinned specs and goldens are byte-exact test inputs: never convert line endings.
+# Pinned specs, goldens and detection fixtures are byte-exact test inputs: never convert line endings.
 testdata/specs/** -text
 testdata/golden/** -text
+testdata/formats/** -text

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -128,7 +129,7 @@ func TestAddWithPicker(t *testing.T) {
 		}
 	}
 
-	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, string, ingest.Options) (*model.Manifest, error) {
+	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, ingest.Request) (*model.Manifest, error) {
 		t.Error("serve re-parsed right after add")
 		return nil, fmt.Errorf("unexpected")
 	}))
@@ -345,5 +346,63 @@ func TestAddSwagger2(t *testing.T) {
 	}
 	if parses.Load() != 1 {
 		t.Errorf("parses = %d, want 1 (the stale-cache re-parse)", parses.Load())
+	}
+}
+
+// add saves the manifest under cfg.CacheKey, and its last parse used
+// exactly cfg.ParseRequest(), so the next load is a cache hit: loadManifest
+// never re-parses right after add, for REST (--prefix) or for GraphQL with
+// a toolset's response_fields.
+func TestCacheHitAfterAdd(t *testing.T) {
+	cases := []struct {
+		name string
+		spec string
+		mut  func(*addSettings, *addDeps)
+	}{
+		{"petstore3", "../../testdata/specs/petstore3.json", func(s *addSettings, _ *addDeps) {
+			s.fromRun, s.prefix, s.baseURL = true, "pets", "https://petstore3.example.test/api/v3"
+		}},
+		{"user.graphql", "../../testdata/formats/graphql-sdl/user.graphql", func(s *addSettings, d *addDeps) {
+			s.baseURL = "https://api.example.test/graphql"
+			d.pick = pickFields(nil, "id", "name")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, d, _ := addEnv(t)
+			s := addSettingsFor(tc.spec, nil)
+			tc.mut(&s, &d)
+			var last ingest.Request
+			d.parse = func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+				last = req
+				return isolate.Parse(ctx, data, req)
+			}
+			if err := addAPI(t.Context(), s, d); err != nil {
+				t.Fatalf("add: %v", err)
+			}
+			cfg, err := config.LoadAPI(p, "pets")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := last.Canonical()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := cfg.ParseRequest().Canonical()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("add's last parse request = %s\nwant cfg.ParseRequest() = %s", got, want)
+			}
+			var parses atomic.Int32
+			m, err := loadManifest(t.Context(), p, cfg, runDeps{parse: countingParse(&parses), info: d.info}, slog.New(slog.DiscardHandler))
+			if err != nil || len(m.Tools) == 0 {
+				t.Fatalf("loadManifest: %v", err)
+			}
+			if n := parses.Load(); n != 0 {
+				t.Errorf("loadManifest parsed %d times right after add, want 0 (a cache hit)", n)
+			}
+		})
 	}
 }

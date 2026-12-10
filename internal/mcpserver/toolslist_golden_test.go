@@ -33,23 +33,26 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 const (
 	specsDir         = "../../testdata/specs"
+	formatsDir       = "../../testdata/formats"
 	toolsListGolden  = "../../testdata/golden/toolslist"
 	restEndpoint     = "https://rest.example.test"
 	graphqlEndpoint  = "https://graphql.example.test/graphql"
 	toolsListRefresh = "go test ./internal/mcpserver -run ToolsListGolden -update"
 )
 
-// TestToolsListGolden pins the exact tools/list payload served for the
+// TestToolsListGolden pins the exact tools array tools/list serves for the
 // pinned specs: full JSON for Petstore and the GraphQL fixture, and a
-// SHA-256 plus tool count for GitHub and Stripe. Every tool is selected in
-// full mode with no prefix, so nothing is hidden by policy.
+// SHA-256 plus tool count for GitHub and Stripe. The go-sdk result envelope
+// is not pinned, so an SDK bump alone cannot break these goldens. Every
+// tool is selected in full mode with no prefix, so nothing is hidden by
+// policy.
 func TestToolsListGolden(t *testing.T) {
 	for _, tc := range []struct {
 		name, golden string
 		load         func(t *testing.T) *model.Manifest
 	}{
 		{"petstore3", "petstore3.json", restSpec("petstore3.json")},
-		{"graphql-user", "graphql-user.json", graphqlSpec("graphql/user.graphql")},
+		{"graphql-user", "graphql-user.json", graphqlSpec("graphql-sdl/user.graphql")},
 		{"github", "github.sha256", restSpec("github.json.gz")},
 		{"stripe", "stripe.sha256", restSpec("stripe.json.gz")},
 	} {
@@ -102,12 +105,16 @@ func restSpec(file string) func(t *testing.T) *model.Manifest {
 	}
 }
 
-// graphqlSpec parses a GraphQL SDL fixture in-process with the default
-// graphql: settings.
+// graphqlSpec parses a GraphQL SDL detection fixture from testdata/formats
+// in-process with the default graphql: settings.
 func graphqlSpec(file string) func(t *testing.T) *model.Manifest {
 	return func(t *testing.T) *model.Manifest {
 		t.Helper()
-		m, err := graphql.SDLFormat{}.Parse(pinnedSpec(t, file), ingest.Options{
+		data, err := os.ReadFile(filepath.Join(formatsDir, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		m, err := graphql.SDLFormat{}.Parse(data, ingest.Options{
 			SelectionDepth: config.DefaultSelectionDepth,
 			MaxFields:      config.DefaultMaxFields,
 		})
@@ -159,7 +166,7 @@ func selectAll(m *model.Manifest) config.Toolset {
 
 // toolsListPayload serves sel from m in full mode with no prefix, lists the
 // tools through an in-process client (following every page) and returns
-// the JSON the SDK marshals for the combined result, tools in server order.
+// the JSON of only the merged tools array, in server order.
 // Proto, Endpoint and Redactor are set explicitly, as serve does.
 func toolsListPayload(t *testing.T, m *model.Manifest, sel config.Toolset) []byte {
 	t.Helper()
@@ -199,26 +206,21 @@ func toolsListPayload(t *testing.T, m *model.Manifest, sel config.Toolset) []byt
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	var all *mcp.ListToolsResult
+	var all []*mcp.Tool
 	params := &mcp.ListToolsParams{}
 	for {
 		page, err := cs.ListTools(t.Context(), params)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if all == nil {
-			all = page
-		} else {
-			all.Tools = append(all.Tools, page.Tools...)
-		}
+		all = append(all, page.Tools...)
 		if page.NextCursor == "" {
 			break
 		}
 		params = &mcp.ListToolsParams{Cursor: page.NextCursor}
 	}
-	all.NextCursor = ""
-	if len(all.Tools) != len(tools) {
-		t.Fatalf("tools/list returned %d tools, want %d", len(all.Tools), len(tools))
+	if len(all) != len(tools) {
+		t.Fatalf("tools/list returned %d tools, want %d", len(all), len(tools))
 	}
 	out, err := json.Marshal(all)
 	if err != nil {
@@ -259,22 +261,22 @@ func checkJSONGolden(t *testing.T, name string, got []byte) {
 
 func firstToolDiff(t *testing.T, got, want []byte) string {
 	t.Helper()
-	var g, w struct{ Tools []json.RawMessage }
+	var g, w []json.RawMessage
 	if err := json.Unmarshal(got, &g); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(want, &w); err != nil {
-		return "the golden is not valid JSON: " + err.Error()
+		return "the golden is not a JSON tools array: " + err.Error()
 	}
-	for i := range min(len(g.Tools), len(w.Tools)) {
-		if !bytes.Equal(g.Tools[i], w.Tools[i]) {
-			return fmt.Sprintf("first differing tool: %q (golden %q)", toolName(g.Tools[i]), toolName(w.Tools[i]))
+	for i := range min(len(g), len(w)) {
+		if !bytes.Equal(g[i], w[i]) {
+			return fmt.Sprintf("first differing tool: %q (golden %q)", toolName(g[i]), toolName(w[i]))
 		}
 	}
-	if len(g.Tools) != len(w.Tools) {
-		return fmt.Sprintf("%d tools, golden has %d", len(g.Tools), len(w.Tools))
+	if len(g) != len(w) {
+		return fmt.Sprintf("%d tools, golden has %d", len(g), len(w))
 	}
-	return "the tools match; the result envelope differs"
+	return "the tools match; the golden's formatting differs"
 }
 
 func toolName(raw json.RawMessage) string {
@@ -286,12 +288,12 @@ func toolName(raw json.RawMessage) string {
 // checkHashGolden compares "<hex sha256>  <tool count>\n" of the payload.
 func checkHashGolden(t *testing.T, name string, payload []byte) {
 	t.Helper()
-	var res struct{ Tools []json.RawMessage }
-	if err := json.Unmarshal(payload, &res); err != nil {
+	var tools []json.RawMessage
+	if err := json.Unmarshal(payload, &tools); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(payload)
-	got := []byte(fmt.Sprintf("%s  %d\n", hex.EncodeToString(sum[:]), len(res.Tools)))
+	got := []byte(fmt.Sprintf("%s  %d\n", hex.EncodeToString(sum[:]), len(tools)))
 	want, ok := readGolden(t, name, got)
 	if !ok {
 		return

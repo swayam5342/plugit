@@ -14,7 +14,7 @@ import (
 // tests use it too).
 func petsCollection(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../../../../testdata/specs/postman/pets.postman.json")
+	b, err := os.ReadFile("../../../../testdata/formats/postman/pets.postman.json")
 	if err != nil {
 		t.Fatalf("reading the pets collection: %v", err)
 	}

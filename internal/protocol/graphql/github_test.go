@@ -70,7 +70,7 @@ func TestGitHubSDLIngestsUnder2s(t *testing.T) {
 	}
 
 	start := time.Now()
-	m, err := childRunner().Parse(t.Context(), data, "", githubOpts)
+	m, err := childRunner().Parse(t.Context(), data, ingest.Request{Options: githubOpts})
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -154,7 +154,7 @@ func TestHostileFixturesThroughChild(t *testing.T) {
 
 	for name, data := range inputs {
 		t.Run(name, func(t *testing.T) {
-			m, err := childRunner().Parse(t.Context(), data, "", ingest.Options{SelectionDepth: 2, MaxFields: 100})
+			m, err := childRunner().Parse(t.Context(), data, ingest.Request{Options: ingest.Options{SelectionDepth: 2, MaxFields: 100}})
 			switch {
 			case errors.Is(err, isolate.ErrParserCrashed), errors.Is(err, isolate.ErrParseTimeout):
 				t.Fatalf("the child did not handle it: %v", err)
@@ -179,7 +179,7 @@ func TestHostileFixturesThroughChild(t *testing.T) {
 func TestHugeIntrospectionOutputCapped(t *testing.T) {
 	r := childRunner()
 	r.MaxOutput = 64 << 10
-	_, err := r.Parse(t.Context(), graphql.HugeIntrospection(graphql.HugeShape), "", ingest.Options{})
+	_, err := r.Parse(t.Context(), graphql.HugeIntrospection(graphql.HugeShape), ingest.Request{})
 	if !errors.Is(err, isolate.ErrParserCrashed) || !strings.Contains(err.Error(), "output exceeded") {
 		t.Fatalf("err = %v, want the output cap to stop the child", err)
 	}

@@ -18,7 +18,6 @@ import (
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/curate"
 	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/jsonpick"
 	"github.com/swayam5342/plugit/internal/mcpserver"
 	"github.com/swayam5342/plugit/internal/model"
@@ -76,6 +75,11 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 	baseURL, err := url.Parse(cfg.Endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("endpoint: %w", err)
+	}
+	// Refuse an unbuilt protocol before any secret is resolved: no keyring
+	// prompt and no missing-secret error ahead of "needs a newer plugit".
+	if _, err := resolveProto(m.Protocol, resolvedFixed{}, baseURL); err != nil {
+		return nil, err
 	}
 	cred, credHidden, err := buildCredential(cfg, d.resolver, d, s.paths, logger)
 	if err != nil {
@@ -196,23 +200,10 @@ func checkFixedVariables(tools []mcpserver.Tool, fx resolvedFixed, logger *slog.
 	return nil
 }
 
-// parseOptions is the parse configuration plugit.yaml implies: the REST
-// subset, and for GraphQL the selection caps and every toolset's
-// response_fields, which the child compiles into override documents.
-func parseOptions(cfg *config.API) ingest.Options {
-	o := ingest.Options{Prefix: cfg.Prefix, AllowUnsafePaths: cfg.Network.AllowInsecure}
-	if model.Protocol(cfg.Protocol) == model.GraphQL {
-		g := cfg.GraphQLSettings()
-		o.SelectionDepth, o.MaxFields = g.SelectionDepth, g.MaxFields
-		o.ResponseFields = cfg.GraphQLResponseFields()
-	}
-	return o
-}
-
 // loadManifest returns the parsed spec snapshot, from manifest.json when it
 // was built from this snapshot, config and plugit build. Otherwise it parses
-// the snapshot once in the isolate child (with source.format, if recorded)
-// and rewrites the cache (SPEC §3.6).
+// the snapshot once in the isolate child (with cfg.ParseRequest(), the
+// request the cache key is derived from) and rewrites the cache (SPEC §3.6).
 func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDeps, logger *slog.Logger) (*model.Manifest, error) {
 	snapPath, err := p.SpecSnapshot(cfg.Name)
 	if err != nil {
@@ -229,7 +220,10 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 	if err != nil {
 		return nil, err
 	}
-	key := cfg.CacheKey(sum, parserID(d.info))
+	key, err := cfg.CacheKey(sum, parserID(d.info))
+	if err != nil {
+		return nil, fmt.Errorf("computing the manifest cache key: %w", err)
+	}
 	m, err := config.ReadManifest(cachePath, key)
 	if err == nil {
 		return checkProtocol(cfg, m)
@@ -237,7 +231,7 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 	if !errors.Is(err, os.ErrNotExist) {
 		logger.Info("re-parsing the spec snapshot", "reason", err.Error())
 	}
-	m, err = d.parse(ctx, data, cfg.Source.Format, parseOptions(cfg))
+	m, err = d.parse(ctx, data, cfg.ParseRequest())
 	if err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", snapPath, err)
 	}

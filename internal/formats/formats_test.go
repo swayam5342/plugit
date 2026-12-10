@@ -2,6 +2,7 @@ package formats
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,19 +11,6 @@ import (
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/protocol/graphql"
 )
-
-const openapiDoc = `{"openapi":"3.0.0","info":{"title":"t","version":"1"},
-"servers":[{"url":"https://api.example.test"}],
-"paths":{"/pets":{"get":{"operationId":"listPets","responses":{"200":{"description":"ok"}}}}}}`
-
-const openapiYAML = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths:\n  /pets:\n    get:\n      responses: {'200': {description: ok}}\n"
-
-const swaggerYAML = "swagger: '2.0'\ninfo: {title: t, version: '1'}\npaths: {}\n"
-
-const postmanDoc = `{"info":{"name":"c","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-"item":[{"name":"list","request":{"method":"GET","url":{"raw":"https://api.example.test/pets","host":["api","example","test"],"path":["pets"]}}}]}`
-
-const graphqlTestdata = "../../testdata/specs/graphql"
 
 func readFixture(t *testing.T, path string) []byte {
 	t.Helper()
@@ -49,55 +37,90 @@ func TestOrderedNames(t *testing.T) {
 	}
 }
 
-// SPEC P4: no fixture is detected by two formats, and every format detects
-// at least one fixture.
-func TestOrderedPairwiseDetection(t *testing.T) {
-	type fixture struct {
-		data []byte
-		want string
+// formatsDir holds one folder of detection fixtures per format, named by
+// Format.Name().
+const formatsDir = "../../testdata/formats"
+
+// formatFixtures reads every file in testdata/formats/<name>/.
+func formatFixtures(t *testing.T, name string) map[string][]byte {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(formatsDir, name))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("reading fixtures for %s: %v", name, err)
 	}
-	fixtures := map[string]fixture{
-		"openapi json":          {[]byte(openapiDoc), "openapi"},
-		"openapi yaml":          {[]byte(openapiYAML), "openapi"},
-		"swagger yaml":          {[]byte(swaggerYAML), "openapi"},
-		"petstore3":             {readFixture(t, "../../testdata/specs/petstore3.json"), "openapi"},
-		"postman":               {[]byte(postmanDoc), "postman"},
-		"graphql sdl":           {readFixture(t, graphqlTestdata+"/user.graphql"), "graphql-sdl"},
-		"graphql introspection": {readFixture(t, graphqlTestdata+"/user.introspection.json"), "graphql-introspection"},
-		"hostile graphql sdl":   {readFixture(t, "../../testdata/hostile/graphql/poisoned-description.graphql"), "graphql-sdl"},
-		// SDL with an openapi:/swagger: line at column 0 stays SDL.
-		"sdl column-0 field":                {[]byte("type Query {\nopenapi: String\n}\n"), "graphql-sdl"},
-		"sdl description with swagger line": {[]byte("\"\"\"\nswagger: \"2.0\" mirror of /v1\n\"\"\"\ntype Query {\n  x: Int\n}\n"), "graphql-sdl"},
-		"sdl directive argument":            {[]byte("schema @link(\nopenapi: 3\n) {\n  query: Query\n}\n\ntype Query {\n  x: Int\n}\n"), "graphql-sdl"},
-		// Commas are GraphQL whitespace, so this first line is SDL, not a YAML key.
-		"sdl comma-separated first line": {[]byte("type,Query,{a:\nInt @d(\nopenapi: 3)}\n"), "graphql-sdl"},
-		// A contrived JSON object with a root openapi key and a __schema is OpenAPI only.
-		"json openapi with __schema": {[]byte(`{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{},"__schema":{"queryType":{"name":"Query"},"types":[]}}`), "openapi"},
+	out := map[string][]byte{}
+	for _, e := range entries {
+		if e.IsDir() {
+			t.Errorf("%s/%s: fixture folders are flat", name, e.Name())
+			continue
+		}
+		out[name+"/"+e.Name()] = readFixture(t, filepath.Join(formatsDir, name, e.Name()))
+	}
+	return out
+}
+
+func TestEveryFormatHasFixtures(t *testing.T) {
+	for _, f := range Ordered() {
+		if len(formatFixtures(t, f.Name())) == 0 {
+			t.Errorf("format %s has no detection fixtures under testdata/formats/%s/", f.Name(), f.Name())
+		}
+	}
+}
+
+func TestFixtureDirsMatchFormats(t *testing.T) {
+	names := map[string]bool{}
+	for _, f := range Ordered() {
+		names[f.Name()] = true
+	}
+	entries, err := os.ReadDir(formatsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !names[e.Name()] {
+			t.Errorf("testdata/formats/%s is not a registered format's fixture folder", e.Name())
+		}
+	}
+}
+
+// SPEC P4: every fixture is detected by exactly the format whose folder holds
+// it, and no fixture is detected by two formats. The pinned petstore3 spec and
+// the hostile fixtures stay where they are, with fixed expectations.
+// The small graphql-sdl fixtures put an openapi:/swagger: line at column 0
+// (commas are GraphQL whitespace) and must stay SDL; a JSON object with a
+// root openapi key and a __schema (openapi-with-schema-key.json) is OpenAPI only.
+func TestOrderedPairwiseDetection(t *testing.T) {
+	want := map[string]string{}
+	fixtures := map[string][]byte{}
+	for _, f := range Ordered() {
+		for name, data := range formatFixtures(t, f.Name()) {
+			fixtures[name], want[name] = data, f.Name()
+		}
+	}
+	extra := map[string]string{
+		"../../testdata/specs/petstore3.json":                         "openapi",
+		"../../testdata/hostile/graphql/poisoned-description.graphql": "graphql-sdl",
 	}
 	hostile, err := filepath.Glob("../../testdata/hostile/*.yaml")
 	if err != nil || len(hostile) == 0 {
 		t.Fatalf("globbing hostile REST fixtures: %v (%d found)", err, len(hostile))
 	}
 	for _, p := range hostile {
-		fixtures["hostile "+filepath.Base(p)] = fixture{readFixture(t, p), "openapi"}
+		extra[p] = "openapi"
+	}
+	for p, format := range extra {
+		fixtures[p], want[p] = readFixture(t, p), format
 	}
 
-	hits := map[string]int{}
-	for name, fx := range fixtures {
+	for name, data := range fixtures {
 		var by []string
 		for _, f := range Ordered() {
-			if f.Detect(fx.data) {
+			if f.Detect(data) {
 				by = append(by, f.Name())
-				hits[f.Name()]++
 			}
 		}
-		if len(by) != 1 || by[0] != fx.want {
-			t.Errorf("%s: detected by %v, want exactly [%s]", name, by, fx.want)
-		}
-	}
-	for _, f := range Ordered() {
-		if hits[f.Name()] == 0 {
-			t.Errorf("format %s detected no fixture", f.Name())
+		if len(by) != 1 || by[0] != want[name] {
+			t.Errorf("%s: detected by %v, want exactly [%s]", name, by, want[name])
 		}
 	}
 }
@@ -110,8 +133,8 @@ func TestDispatchDetectsGraphQL(t *testing.T) {
 		{"user.introspection.json", "graphql-introspection"},
 	} {
 		t.Run(tc.format, func(t *testing.T) {
-			data := readFixture(t, graphqlTestdata+"/"+tc.fixture)
-			m, err := ingest.Dispatch(Ordered(), data, "", ingest.Options{})
+			data := readFixture(t, filepath.Join(formatsDir, tc.format, tc.fixture))
+			m, err := ingest.Dispatch(Ordered(), data, ingest.Request{})
 			if err != nil {
 				t.Fatalf("Dispatch: %v", err)
 			}
@@ -129,8 +152,9 @@ func TestDispatchDetectsGraphQL(t *testing.T) {
 }
 
 func TestForceGraphQLFormat(t *testing.T) {
-	sdl := readFixture(t, graphqlTestdata+"/user.graphql")
-	intro := readFixture(t, graphqlTestdata+"/user.introspection.json")
+	sdl := readFixture(t, filepath.Join(formatsDir, "graphql-sdl", "user.graphql"))
+	intro := readFixture(t, filepath.Join(formatsDir, "graphql-introspection", "user.introspection.json"))
+	openapiDoc := readFixture(t, filepath.Join(formatsDir, "openapi", "openapi.json"))
 
 	for _, tc := range []struct {
 		force string
@@ -140,7 +164,7 @@ func TestForceGraphQLFormat(t *testing.T) {
 		{"graphql-introspection", intro},
 	} {
 		t.Run(tc.force, func(t *testing.T) {
-			m, err := ingest.Dispatch(Ordered(), tc.data, tc.force, ingest.Options{})
+			m, err := ingest.Dispatch(Ordered(), tc.data, ingest.Request{Format: tc.force})
 			if err != nil {
 				t.Fatalf("forcing %s: %v", tc.force, err)
 			}
@@ -156,18 +180,18 @@ func TestForceGraphQLFormat(t *testing.T) {
 		name, force string
 		data        []byte
 	}{
-		{"sdl on openapi", "graphql-sdl", []byte(openapiDoc)},
+		{"sdl on openapi", "graphql-sdl", openapiDoc},
 		{"sdl on introspection", "graphql-sdl", intro},
 		{"introspection on sdl", "graphql-introspection", sdl},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ingest.Dispatch(Ordered(), tc.data, tc.force, ingest.Options{}); !errors.Is(err, graphql.ErrUnsupportedSpec) {
+			if _, err := ingest.Dispatch(Ordered(), tc.data, ingest.Request{Format: tc.force}); !errors.Is(err, graphql.ErrUnsupportedSpec) {
 				t.Errorf("forcing %s on the wrong input: err = %v, want graphql.ErrUnsupportedSpec", tc.force, err)
 			}
 		})
 	}
 	t.Run("openapi on sdl", func(t *testing.T) {
-		if _, err := ingest.Dispatch(Ordered(), sdl, "openapi", ingest.Options{}); err == nil {
+		if _, err := ingest.Dispatch(Ordered(), sdl, ingest.Request{Format: "openapi"}); err == nil {
 			t.Error("forcing openapi on an SDL document should error")
 		}
 	})
@@ -180,7 +204,7 @@ func TestDispatchUnclaimedInput(t *testing.T) {
 		"json object": `{"hello":"world"}`,
 		"empty":       "",
 	} {
-		if _, err := ingest.Dispatch(Ordered(), []byte(data), "", ingest.Options{}); !errors.Is(err, ingest.ErrUnsupportedFormat) {
+		if _, err := ingest.Dispatch(Ordered(), []byte(data), ingest.Request{}); !errors.Is(err, ingest.ErrUnsupportedFormat) {
 			t.Errorf("%s: err = %v, want ingest.ErrUnsupportedFormat", name, err)
 		}
 	}

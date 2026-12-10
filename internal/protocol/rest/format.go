@@ -1,6 +1,8 @@
 package rest
 
 import (
+	"log/slog"
+
 	"github.com/swayam5342/plugit/internal/ingest"
 	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/protocol/rest/openapi"
@@ -8,13 +10,15 @@ import (
 )
 
 // restOptions maps the protocol-neutral ingest options onto the options the
-// REST parsers share (openapi.Options is postman.Options).
+// REST parsers share (openapi.Options is postman.Options). libopenapi's
+// diagnostics are discarded: the parse runs in the isolate child, whose
+// stdout carries only the response.
 func restOptions(o ingest.Options) openapi.Options {
 	return openapi.Options{
 		Prefix:           o.Prefix,
 		MaxDescription:   o.MaxDescription,
 		AllowUnsafePaths: o.AllowUnsafePaths,
-		Logger:           o.Logger,
+		Logger:           slog.New(slog.DiscardHandler),
 	}
 }
 

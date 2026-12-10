@@ -13,8 +13,8 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// fixtureDir holds the hand-written GraphQL fixtures shared with other packages.
-const fixtureDir = "../../../testdata/specs/graphql"
+// fixtureDir holds the per-format detection fixtures shared with other packages.
+const fixtureDir = "../../../testdata/formats"
 
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()
@@ -94,7 +94,7 @@ func directives(list ast.DirectiveList) string {
 }
 
 func TestLoadSDL(t *testing.T) {
-	s, err := LoadSchema(readFixture(t, "user.graphql"), FormatSDL)
+	s, err := LoadSchema(readFixture(t, "graphql-sdl/user.graphql"), FormatSDL)
 	if err != nil {
 		t.Fatalf("LoadSchema: %v", err)
 	}
@@ -114,11 +114,11 @@ func TestLoadSDL(t *testing.T) {
 }
 
 func TestLoadIntrospection(t *testing.T) {
-	sdl, err := LoadSchema(readFixture(t, "user.graphql"), FormatSDL)
+	sdl, err := LoadSchema(readFixture(t, "graphql-sdl/user.graphql"), FormatSDL)
 	if err != nil {
 		t.Fatalf("LoadSchema(sdl): %v", err)
 	}
-	intro, err := LoadSchema(readFixture(t, "user.introspection.json"), FormatIntrospection)
+	intro, err := LoadSchema(readFixture(t, "graphql-introspection/user.introspection.json"), FormatIntrospection)
 	if err != nil {
 		t.Fatalf("LoadSchema(introspection): %v", err)
 	}
@@ -146,7 +146,7 @@ func TestLoadIntrospection(t *testing.T) {
 	}
 
 	// The bare {"__schema": ...} form loads the same schema.
-	raw := readFixture(t, "user.introspection.json")
+	raw := readFixture(t, "graphql-introspection/user.introspection.json")
 	start := strings.Index(string(raw), `"__schema"`)
 	end := strings.LastIndex(string(raw), "}")
 	bare := []byte("{" + string(raw[start:end]))
@@ -196,7 +196,7 @@ func TestDetectSDLCheapReject(t *testing.T) {
 
 	// Control: the allocation check is sensitive. Real SDL passes the token
 	// check and then runs the full parse, which allocates.
-	sdl := readFixture(t, "user.graphql")
+	sdl := readFixture(t, "graphql-sdl/user.graphql")
 	if !sdlKeywordFirst(sdl) || !DetectSDL(sdl) {
 		t.Fatal("fixture SDL not detected")
 	}
@@ -229,7 +229,7 @@ func trunc(b []byte) string {
 }
 
 func TestDetectOnlyOne(t *testing.T) {
-	intro := readFixture(t, "user.introspection.json")
+	intro := readFixture(t, "graphql-introspection/user.introspection.json")
 	start := strings.Index(string(intro), `"__schema"`)
 	bare := []byte("{" + string(intro[start:strings.LastIndex(string(intro), "}")]))
 
@@ -239,7 +239,7 @@ func TestDetectOnlyOne(t *testing.T) {
 		wantSDL   bool
 		wantIntro bool
 	}{
-		{"sdl", readFixture(t, "user.graphql"), true, false},
+		{"sdl", readFixture(t, "graphql-sdl/user.graphql"), true, false},
 		{"introspection data envelope", intro, false, true},
 		{"introspection bare", bare, false, true},
 		{"openapi json", []byte(`{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/users":{"get":{"description":"returns {\"__schema\": 1}","responses":{"200":{"description":"ok"}}}}}}`), false, false},
@@ -365,7 +365,7 @@ func TestLoadIntrospectionHostile(t *testing.T) {
 // TestLoadIntrospectionBOM: a BOM-prefixed result (e.g. written by PowerShell
 // 5.1's Set-Content -Encoding UTF8) is detected, so it must also load.
 func TestLoadIntrospectionBOM(t *testing.T) {
-	plain := readFixture(t, "user.introspection.json")
+	plain := readFixture(t, "graphql-introspection/user.introspection.json")
 	withBOM := append([]byte(bom), plain...)
 	if !DetectIntrospection(withBOM) {
 		t.Fatal("BOM-prefixed introspection not detected")
@@ -384,7 +384,7 @@ func TestLoadIntrospectionBOM(t *testing.T) {
 }
 
 func TestLoadUnknownFormat(t *testing.T) {
-	_, err := LoadSchema(readFixture(t, "user.graphql"), "openapi")
+	_, err := LoadSchema(readFixture(t, "graphql-sdl/user.graphql"), "openapi")
 	if !errors.Is(err, ErrUnsupportedSpec) {
 		t.Fatalf("err = %v, want wrapped ErrUnsupportedSpec", err)
 	}

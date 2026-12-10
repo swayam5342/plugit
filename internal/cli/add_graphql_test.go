@@ -29,7 +29,7 @@ func writeSDL(t *testing.T, content string) string {
 
 func introspectionFixture(t *testing.T) []byte {
 	t.Helper()
-	b, err := os.ReadFile("../../testdata/specs/graphql/user.introspection.json")
+	b, err := os.ReadFile("../../testdata/formats/graphql-introspection/user.introspection.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 	snap, _ := p.SpecSnapshot("gh")
 	_, sum, _ := config.ReadSnapshot(snap)
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(d.info)))
 	if err != nil {
 		t.Fatalf("manifest cache: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 		t.Errorf("OverrideDocs[default][query user] = %q\nwant %q", got, onlyID)
 	}
 
-	noParse := gqlDeps(func(context.Context, []byte, string, ingest.Options) (*model.Manifest, error) {
+	noParse := gqlDeps(func(context.Context, []byte, ingest.Request) (*model.Manifest, error) {
 		t.Error("serve re-parsed right after add")
 		return nil, errors.New("unexpected parse")
 	})
@@ -188,7 +188,7 @@ func TestIntrospectBuildsManifest(t *testing.T) {
 		t.Errorf("snapshot is not the raw introspection result (err %v)", err)
 	}
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(d.info)))
 	if err != nil || !slices.ContainsFunc(m.Tools, func(x model.Tool) bool { return x.Key == "query user" }) {
 		t.Errorf("manifest: %v", err)
 	}

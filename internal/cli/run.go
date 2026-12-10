@@ -41,9 +41,9 @@ type runFlags struct {
 }
 
 // parseFunc parses untrusted source bytes in the isolate child (isolate.Parse;
-// tests substitute counting or failing fakes). format names the format to
-// use, skipping detection; "" detects.
-type parseFunc func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error)
+// tests substitute counting or failing fakes). req.Format names the format
+// to use, skipping detection; "" detects.
+type parseFunc func(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error)
 
 type runDeps struct {
 	transport mcp.Transport
@@ -129,7 +129,8 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 	}
 	credentials := len(headers) > 0 || slices.ContainsFunc(fixedFlags, func(c credFlag) bool { return c.ref.IsSecret() })
 	userAgent := "plugit/" + d.info.withDefaults().Version
-	opts := ingest.Options{Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure}
+	// No config exists: the parse request comes from the flags.
+	req := ingest.Request{Format: s.format, Options: ingest.Options{Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure, Endpoint: s.baseURL}}
 	checkTransport := func(u *url.URL) error {
 		if !credentials {
 			return nil
@@ -165,7 +166,8 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 		if err != nil {
 			return err
 		}
-		if m, err = d.parse(ctx, raw, graphql.FormatIntrospection, opts); err != nil {
+		req.Format, req.Options.Endpoint = graphql.FormatIntrospection, baseURL.String()
+		if m, err = d.parse(ctx, raw, req); err != nil {
 			return fmt.Errorf("introspection result from %s: %w", baseURL, err)
 		}
 	} else {
@@ -173,7 +175,7 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 		if err != nil {
 			return err
 		}
-		if m, err = d.parse(ctx, sp.Bytes, s.format, opts); err != nil {
+		if m, err = d.parse(ctx, sp.Bytes, req); err != nil {
 			return err
 		}
 		if baseURL, err = chooseBaseURL(s.baseURL, m.Endpoints, credentials); err != nil {
@@ -183,7 +185,15 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 			return err
 		}
 	}
-	selected := selectTools(m.Tools, s.mode, s.tags, s.methods, s.paths)
+	// Refuse an unbuilt protocol before any secret is resolved: no keyring
+	// prompt and no missing-secret error ahead of "needs a newer plugit".
+	if _, err := resolveProto(m.Protocol, resolvedFixed{}, baseURL); err != nil {
+		return err
+	}
+	selected, err := selectTools(m.Tools, m.Protocol, s.mode, s.tags, s.methods, s.paths)
+	if err != nil {
+		return err
+	}
 	if err := checkToolCount(selected, s.maxTools); err != nil {
 		return err
 	}

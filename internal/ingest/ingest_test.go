@@ -25,7 +25,7 @@ func TestDispatchDetectsOpenAPIAndPostman(t *testing.T) {
 		{"openapi", openapiDoc, "openapi"},
 		{"postman", postmanDoc, "postman"},
 	} {
-		m, err := ingest.Dispatch(formats.Ordered(), []byte(tc.data), "", ingest.Options{})
+		m, err := ingest.Dispatch(formats.Ordered(), []byte(tc.data), ingest.Request{})
 		if err != nil {
 			t.Fatalf("%s: Dispatch: %v", tc.name, err)
 		}
@@ -39,7 +39,7 @@ func TestDispatchDetectsOpenAPIAndPostman(t *testing.T) {
 }
 
 func TestDispatchTakesFormatsAndNeutralOptions(t *testing.T) {
-	m, err := ingest.Dispatch(formats.Ordered(), []byte(openapiDoc), "", ingest.Options{Prefix: "pets"})
+	m, err := ingest.Dispatch(formats.Ordered(), []byte(openapiDoc), ingest.Request{Options: ingest.Options{Prefix: "pets"}})
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -54,10 +54,10 @@ func TestDispatchTakesFormatsAndNeutralOptions(t *testing.T) {
 func TestForceFormatSkipsDetection(t *testing.T) {
 	// Force postman on a doc postman would not detect: it must be tried and fail,
 	// not silently fall back to openapi.
-	if _, err := ingest.Dispatch(formats.Ordered(), []byte(openapiDoc), "postman", ingest.Options{}); err == nil {
+	if _, err := ingest.Dispatch(formats.Ordered(), []byte(openapiDoc), ingest.Request{Format: "postman"}); err == nil {
 		t.Error("forcing postman on an OpenAPI doc should error, not fall back")
 	}
-	if _, err := ingest.Dispatch(formats.Ordered(), []byte(postmanDoc), "nosuchformat", ingest.Options{}); err == nil {
+	if _, err := ingest.Dispatch(formats.Ordered(), []byte(postmanDoc), ingest.Request{Format: "nosuchformat"}); err == nil {
 		t.Error("an unknown --format should error")
 	}
 }
@@ -73,7 +73,7 @@ func (echoFormat) Parse(_ []byte, _ ingest.Options) (*model.Manifest, error) {
 
 func TestSecondFormat(t *testing.T) {
 	fs := append([]ingest.Format{echoFormat{}}, formats.Ordered()...)
-	m, err := ingest.Dispatch(fs, []byte("!x"), "", ingest.Options{})
+	m, err := ingest.Dispatch(fs, []byte("!x"), ingest.Request{})
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -102,7 +102,7 @@ const swaggerDoc = `{"swagger":"2.0","info":{"title":"t","version":"1"},"host":"
 func TestDispatchStampsFormatName(t *testing.T) {
 	fs := append([]ingest.Format{misnamed{}}, formats.Ordered()...)
 	for _, force := range []string{"", "misnamed"} {
-		m, err := ingest.Dispatch(fs, []byte("?x"), force, ingest.Options{})
+		m, err := ingest.Dispatch(fs, []byte("?x"), ingest.Request{Format: force})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestDispatchStampsFormatName(t *testing.T) {
 		}
 	}
 	for _, force := range []string{"", "openapi"} {
-		m, err := ingest.Dispatch(formats.Ordered(), []byte(swaggerDoc), force, ingest.Options{})
+		m, err := ingest.Dispatch(formats.Ordered(), []byte(swaggerDoc), ingest.Request{Format: force})
 		if err != nil {
 			t.Fatalf("force %q: %v", force, err)
 		}
@@ -132,7 +132,7 @@ func TestDispatchErrorWording(t *testing.T) {
 		{"nothing detected", "!x", "", "unsupported spec format: no format recognized the source"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ingest.Dispatch(formats.Ordered(), []byte(tc.data), tc.force, ingest.Options{})
+			_, err := ingest.Dispatch(formats.Ordered(), []byte(tc.data), ingest.Request{Format: tc.force})
 			if !errors.Is(err, ingest.ErrUnsupportedFormat) {
 				t.Fatalf("err = %v, want ErrUnsupportedFormat", err)
 			}
@@ -153,7 +153,7 @@ func TestDispatchNotValidJSON(t *testing.T) {
 		"yaml flow mapping":           "{openapi: 3.0.0, info: {title: t, version: '1'}, paths: {}}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := ingest.Dispatch(formats.Ordered(), []byte(data), "", ingest.Options{})
+			_, err := ingest.Dispatch(formats.Ordered(), []byte(data), ingest.Request{})
 			if !errors.Is(err, ingest.ErrUnsupportedFormat) {
 				t.Fatalf("err = %v, want ErrUnsupportedFormat", err)
 			}

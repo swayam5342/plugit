@@ -108,7 +108,7 @@ func TestDefaultSelectionDepth2(t *testing.T) {
 }
 
 func TestDefaultSelectionDeterministic(t *testing.T) {
-	s := loadSDL(t, string(readFixture(t, "user.graphql")))
+	s := loadSDL(t, string(readFixture(t, "graphql-sdl/user.graphql")))
 	for _, f := range s.Query.Fields {
 		if strings.HasPrefix(f.Name, "__") {
 			continue

@@ -49,31 +49,11 @@ var (
 	ErrParseTimeout  = errors.New("spec parser timed out")
 )
 
+// request is what the parent sends the child on stdin: the source bytes and
+// the parse Request, the only parse configuration that crosses the boundary.
 type request struct {
-	Spec           []byte `json:"spec"`
-	Format         string `json:"format,omitempty"`
-	Prefix         string `json:"prefix,omitempty"`
-	MaxDescription int    `json:"maxDescription,omitempty"`
-	UnsafePaths    bool   `json:"unsafePaths,omitempty"`
-	SelectionDepth int    `json:"selectionDepth,omitempty"`
-	MaxFields      int    `json:"maxFields,omitempty"`
-	// ResponseFields is toolset -> tool key -> GraphQL response_fields,
-	// compiled into override documents in the child.
-	ResponseFields map[string]map[string][]string `json:"responseFields,omitempty"`
-}
-
-func newRequest(data []byte, format string, opts ingest.Options) request {
-	return request{
-		Spec: data, Format: format, Prefix: opts.Prefix, MaxDescription: opts.MaxDescription, UnsafePaths: opts.AllowUnsafePaths,
-		SelectionDepth: opts.SelectionDepth, MaxFields: opts.MaxFields, ResponseFields: opts.ResponseFields,
-	}
-}
-
-func (r request) options() ingest.Options {
-	return ingest.Options{
-		Prefix: r.Prefix, MaxDescription: r.MaxDescription, AllowUnsafePaths: r.UnsafePaths,
-		SelectionDepth: r.SelectionDepth, MaxFields: r.MaxFields, ResponseFields: r.ResponseFields,
-	}
+	Spec    []byte         `json:"spec"`
+	Request ingest.Request `json:"request"`
 }
 
 type response struct {
@@ -114,18 +94,17 @@ func NewRunner() (*Runner, error) {
 }
 
 // Parse is a format parse (openapi, postman, graphql-sdl, …) in a child
-// process. format names the format to use, skipping detection; "" detects.
-// opts.Logger is not used.
-func Parse(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
+// process. req.Format names the format to use, skipping detection; "" detects.
+func Parse(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
 	r, err := NewRunner()
 	if err != nil {
 		return nil, err
 	}
-	return r.Parse(ctx, data, format, opts)
+	return r.Parse(ctx, data, req)
 }
 
-// Parse runs one parse child; format is as for the package-level Parse.
-func (r *Runner) Parse(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
+// Parse runs one parse child; req is as for the package-level Parse.
+func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
 	timeout, maxOut := r.Timeout, r.MaxOutput
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -133,7 +112,7 @@ func (r *Runner) Parse(ctx context.Context, data []byte, format string, opts ing
 	if maxOut <= 0 {
 		maxOut = DefaultMaxOutput
 	}
-	req, err := json.Marshal(newRequest(data, format, opts))
+	in, err := json.Marshal(request{Spec: data, Request: req})
 	if err != nil {
 		return nil, fmt.Errorf("encoding parse request: %w", err)
 	}
@@ -142,7 +121,7 @@ func (r *Runner) Parse(ctx context.Context, data []byte, format string, opts ing
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.Exe, r.Args...) // #nosec G204 -- our own binary, fixed arguments
 	cmd.Env = append(minimalEnv(), r.Env...)
-	cmd.Stdin = bytes.NewReader(req)
+	cmd.Stdin = bytes.NewReader(in)
 	stdout := &cappedBuffer{max: maxOut, onOverflow: cancel}
 	stderr := &cappedBuffer{max: 4 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -187,7 +166,7 @@ func ChildMain(stdin io.Reader, stdout io.Writer) int {
 		return 2
 	}
 
-	m, err := ingest.Dispatch(formats.Ordered(), req.Spec, req.Format, req.options())
+	m, err := ingest.Dispatch(formats.Ordered(), req.Spec, req.Request)
 	if err != nil {
 		resp := response{Err: err.Error()}
 		for _, k := range errorKinds {
