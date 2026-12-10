@@ -12,14 +12,18 @@ import (
 )
 
 // queryShape turns a raw query string into name -> types-only schema. A
-// name that isn't literal is dropped and counted; a pair that doesn't decode
-// is dropped. gql reports a GraphQL-over-GET request (a query document, or
-// an Apollo persisted query).
-func queryShape(raw string, c *counts) (shape map[string]any, gql bool) {
+// name that isn't literal, or a pair that doesn't decode, is dropped and
+// counted; over restutil.MaxInferProps names drops them all. gql reports a
+// GraphQL-over-GET request (a query document, or an Apollo persisted
+// query). With infer false it only reports gql.
+func queryShape(raw string, c *counts, infer bool) (shape map[string]any, gql bool) {
 	if raw == "" {
 		return nil, false
 	}
-	q, _ := url.ParseQuery(raw)
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		c.dropped++ // ParseQuery keeps the pairs that decode
+	}
 	for _, v := range q["query"] {
 		if graphQLDoc(v) {
 			return nil, true
@@ -31,6 +35,13 @@ func queryShape(raw string, c *counts) (shape map[string]any, gql bool) {
 				return nil, true
 			}
 		}
+	}
+	if !infer {
+		return nil, false
+	}
+	if len(q) > restutil.MaxInferProps {
+		c.dropped += len(q)
+		return nil, false
 	}
 	for name, vs := range q {
 		if !isLiteralName(name) {
@@ -67,16 +78,17 @@ func scalarSchema(v string) map[string]any {
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
 // bodyOf shapes a request body. rpc reports a JSON-RPC body (a top-level
-// string jsonrpc or method), gql a GraphQL one. Values die here: only the
-// shape is returned.
-func bodyOf(req []byte, r *harRequest, c *counts) (b *bodyShape, rpc, gql bool) {
+// string jsonrpc or method), gql a GraphQL one. With infer false it only
+// reports gql. Values die here: only the shape is returned. The Content-Type
+// header is the fallback when postData has no mimeType.
+func bodyOf(r *harRequest, c *counts, infer bool) (b *bodyShape, rpc, gql bool) {
 	pd := r.PostData
 	if pd == nil {
 		return nil, false, false
 	}
 	ct := pd.MimeType
 	if ct == "" {
-		ct = contentType(req)
+		ct = r.Headers.contentType
 	}
 	hasText := pd.Text.tooLarge || pd.Text.text != ""
 	switch mt := mediaType(ct); {
@@ -96,33 +108,23 @@ func bodyOf(req []byte, r *harRequest, c *counts) (b *bodyShape, rpc, gql bool) 
 		if isGraphQL(v) {
 			return nil, false, true
 		}
+		if !infer {
+			return nil, false, false
+		}
 		c.dropped += badKeys(v, 1)
-		return &bodyShape{"application/json", restutil.InferSchema(v, 1, isLiteralName)}, isJSONRPC(v), false
+		s := restutil.InferSchema(v, 1, isLiteralName)
+		if nodes(s, 1) > maxBodyNodes {
+			c.tooLarge++
+			s = map[string]any{"type": "object"}
+		}
+		return &bodyShape{"application/json", s}, isJSONRPC(v), false
+	case !infer:
 	case mt == restutil.CTForm || mt == restutil.CTMultipart:
 		return formShape(mt, ct, pd, c), false, false
-	case hasText || len(pd.Params) > 0:
+	case hasText || len(pd.Params.list) > 0:
 		c.notModelled++
 	}
 	return nil, false, false
-}
-
-// contentType reads the Content-Type header value, in its own pass so no
-// other header value is ever decoded. It is used only when postData has no
-// mimeType.
-func contentType(req []byte) string {
-	var h struct {
-		Headers []struct {
-			Name  string `json:"name"`
-			Value string `json:"value"`
-		} `json:"headers"`
-	}
-	_ = json.Unmarshal(req, &h)
-	for _, x := range h.Headers {
-		if strings.EqualFold(x.Name, "Content-Type") {
-			return x.Value
-		}
-	}
-	return ""
 }
 
 // formShape shapes a form body from postData.params, or else from its text.
@@ -136,8 +138,8 @@ func formShape(mt, ct string, pd *harPostData, c *counts) *bodyShape {
 	}
 	var fields []field
 	switch {
-	case len(pd.Params) > 0:
-		for _, p := range pd.Params {
+	case len(pd.Params.list) > 0:
+		for _, p := range pd.Params.list {
 			fields = append(fields, field{p.Name, bool(p.FileName)})
 		}
 	case pd.Text.tooLarge:
@@ -146,7 +148,10 @@ func formShape(mt, ct string, pd *harPostData, c *counts) *bodyShape {
 	case pd.Text.text == "":
 		return nil
 	case mt == restutil.CTForm:
-		q, _ := url.ParseQuery(pd.Text.text)
+		q, err := url.ParseQuery(pd.Text.text)
+		if err != nil {
+			c.dropped++
+		}
 		for name := range q {
 			fields = append(fields, field{name, false})
 		}
@@ -227,12 +232,14 @@ func isGraphQL(v any) bool {
 	return ext["persistedQuery"] != nil && op
 }
 
-// graphQLDoc reports whether q starts like a GraphQL document: '{', or an
-// operation or fragment keyword followed by a non-name byte.
+// graphQLDoc reports whether q starts like a GraphQL document: '{' then
+// (after blanks) a name or a '...' spread, or an operation or fragment
+// keyword followed by a non-name byte. JSON text ('{"a":1}') is not one.
 func graphQLDoc(q string) bool {
 	q = strings.TrimLeft(q, " \t\r\n,")
-	if strings.HasPrefix(q, "{") {
-		return true
+	if rest, ok := strings.CutPrefix(q, "{"); ok {
+		rest = strings.TrimLeft(rest, " \t\r\n,")
+		return rest != "" && (rest[0] == '.' || rest[0] == '_' || isNameByte(rest[0]) && !isDigit(rest[0]))
 	}
 	for _, kw := range []string{"query", "mutation", "subscription", "fragment"} {
 		if rest, ok := strings.CutPrefix(q, kw); ok && (rest == "" || !isNameByte(rest[0])) {
@@ -254,8 +261,9 @@ func isJSONRPC(v any) bool {
 	return rpc || method
 }
 
-// badKeys counts object keys in v that aren't literal names, to maxDepth.
-// Arrays count by their first element, as InferSchema infers.
+// badKeys counts object keys in v that aren't literal names, visiting what
+// InferSchema infers: to maxDepth, arrays by their first element, and never
+// below an object InferSchema leaves bare (a rejected key or too many).
 func badKeys(v any, depth int) int {
 	if depth > maxDepth {
 		return 0
@@ -263,10 +271,15 @@ func badKeys(v any, depth int) int {
 	n := 0
 	switch x := v.(type) {
 	case map[string]any:
-		for k, e := range x {
+		for k := range x {
 			if !isLiteralName(k) {
 				n++
 			}
+		}
+		if n > 0 || len(x) > restutil.MaxInferProps {
+			return n
+		}
+		for _, e := range x {
 			n += badKeys(e, depth+1)
 		}
 	case []any:
@@ -275,4 +288,40 @@ func badKeys(v any, depth int) int {
 		}
 	}
 	return n
+}
+
+// nodes counts the schema maps in s: s itself, its properties and items.
+func nodes(s map[string]any, depth int) int {
+	if s == nil || depth > maxDepth+1 {
+		return 0
+	}
+	n := 1
+	if p, ok := s["properties"].(map[string]any); ok {
+		for _, v := range p {
+			m, _ := v.(map[string]any)
+			n += nodes(m, depth+1)
+		}
+	}
+	if it, ok := s["items"].(map[string]any); ok {
+		n += nodes(it, depth+1)
+	}
+	return n
+}
+
+// queryNodes counts the schema maps of a query shape.
+func queryNodes(q map[string]any) int {
+	n := 0
+	for _, v := range q {
+		m, _ := v.(map[string]any)
+		n += nodes(m, 1)
+	}
+	return n
+}
+
+// nodes counts the schema maps of a body shape; 0 for none.
+func (b *bodyShape) nodes() int {
+	if b == nil {
+		return 0
+	}
+	return nodes(b.Schema, 1)
 }

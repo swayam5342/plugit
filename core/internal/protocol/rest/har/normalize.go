@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/textproto"
 	"net/url"
 	"slices"
@@ -14,6 +13,24 @@ import (
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/origin"
 	"github.com/swayam5342/plugit/core/internal/schema"
+)
+
+const (
+	// maxHeaders and maxFormFields cap a request's headers and
+	// postData.params; a request over either is OverLimit and never decoded.
+	maxHeaders    = 256
+	maxFormFields = 1000
+	// maxBodyNodes caps one body's inferred schema, in schema maps; a larger
+	// one becomes a bare object (BodyTooLarge).
+	maxBodyNodes = 1000
+	// maxKeptNodes is the capture-wide budget of schema maps across every
+	// kept query and body; past it, entries keep only method and path.
+	maxKeptNodes = 100_000
+	// maxSurveyOrigins caps the survey's origins map, including the "" key
+	// that the rest are folded into.
+	maxSurveyOrigins = 1000
+	// maxAdviceHeaders caps the distinct header names held for the advice.
+	maxAdviceHeaders = 1000
 )
 
 // entry is one kept request as a value-free shape.
@@ -33,56 +50,12 @@ type bodyShape struct {
 // Counts only: never a value.
 type Skipped struct {
 	Static, Navigation, Preflight, NonHTTP, Incomplete, Method, TraceSeen, GraphQL,
-	BadURL, OverLimit, BodyTooLarge, BodyNotModelled, DroppedNames, Tampered, OutsideEndpoint int
+	BadURL, OverLimit, BodyTooLarge, BodyNotModelled, DroppedNames, Tampered, OutsideEndpoint, ShapeBudget int
 }
 
-// harRequest is all normalize decodes of a request: header names (never
-// values), and postData with its text bounded and its params' values
-// skipped.
-type harRequest struct {
-	Method   string       `json:"method"`
-	URL      string       `json:"url"`
-	Headers  []harName    `json:"headers"`
-	PostData *harPostData `json:"postData"`
-}
-
-type harName struct {
-	Name string `json:"name"`
-}
-
-type harPostData struct {
-	MimeType string      `json:"mimeType"`
-	Text     boundedText `json:"text"`
-	Params   []harParam  `json:"params"`
-}
-
-type harParam struct {
-	Name     string   `json:"name"`
-	FileName presence `json:"fileName"`
-}
-
-// boundedText is postData.text, decoded only when its raw JSON is within
-// maxBodyInfer (plus the quotes); a longer one is never materialized.
-type boundedText struct {
-	text     string
-	tooLarge bool
-}
-
-func (t *boundedText) UnmarshalJSON(raw []byte) error {
-	if len(raw) > maxBodyInfer+2 {
-		t.tooLarge = true
-		return nil
-	}
-	return json.Unmarshal(raw, &t.text)
-}
-
-// presence records that a field is set (not null) without keeping its value.
-type presence bool
-
-func (p *presence) UnmarshalJSON(raw []byte) error {
-	*p = string(raw) != "null"
-	return nil
-}
+// methodOptions is the CORS preflight method; a constant keeps net/http
+// out of this package.
+const methodOptions = "OPTIONS"
 
 var allowedMethods = map[string]bool{
 	"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true,
@@ -98,10 +71,21 @@ var staticMIMEs = map[string]bool{
 	"application/font-woff": true, "application/font-woff2": true,
 }
 
-// normalize returns value-free entries in log order, skip counts and advice
-// (header-name, JSON-RPC and GraphQL hints).
-func normalize(data []byte) ([]entry, Skipped, []string, error) {
-	n := &normalizer{headers: map[string]string{}, rpc: map[string]int{}}
+// normalize applies the skip rules to every entry in log order.
+//
+// With keep == nil it is a survey: it returns no entries, only the count of
+// entries that survive the noise rules per origin (at most maxSurveyOrigins
+// keys, the rest folded into ""), and no shape is inferred.
+//
+// Otherwise it is a scrub: an entry keep rejects counts in OutsideEndpoint
+// and nothing more is done with it. MaxEntries, the shape budget and the
+// advice (header-name, JSON-RPC and GraphQL hints) see only kept entries.
+// The origins map is nil.
+func normalize(data []byte, keep func(origin string, segments []string) bool) ([]entry, Skipped, []string, map[string]int, error) {
+	n := &normalizer{headers: map[string]string{}, rpc: map[string]int{}, keep: keep}
+	if keep == nil {
+		n.origins = map[string]int{}
+	}
 	if _, err := walkEntries(data, func(req []byte, status int, mime, rtype string) error {
 		n.add(req, status, mime, rtype)
 		return nil
@@ -110,84 +94,52 @@ func normalize(data []byte) ([]entry, Skipped, []string, error) {
 		if errors.As(err, &syn) {
 			err = ingest.MarkInvalid(err)
 		}
-		return nil, Skipped{}, nil, err
+		return nil, Skipped{}, nil, nil, err
 	}
-	return n.out, n.sk, n.advice(), nil
+	return n.out, n.sk, n.advice(), n.origins, nil
 }
 
 type normalizer struct {
+	keep     func(string, []string) bool
 	out      []entry
 	sk       Skipped
+	nodes    int               // schema maps kept so far, against maxKeptNodes
+	origins  map[string]int    // survey only
 	headers  map[string]string // lower-case name -> display name, kept entries only
 	rpc      map[string]int    // path key -> JSON-RPC bodies, kept entries only
 	rpcOrder []string
 }
 
-// add applies the skip rules, in table order, to one entry.
+// add runs one entry through the noise rules, then the survey or the scrub.
 func (n *normalizer) add(req []byte, status int, mime, rtype string) {
-	if status <= 0 {
-		n.sk.Incomplete++
+	e, r, rawQuery, ok := n.noise(req, status, mime, rtype)
+	if !ok {
 		return
 	}
-	var r harRequest
-	if req == nil || json.Unmarshal(req, &r) != nil {
-		n.sk.BadURL++
-		return
-	}
-	u, err := url.Parse(r.URL)
-	if err != nil {
-		n.sk.BadURL++
-		return
-	}
-	if s := strings.ToLower(u.Scheme); s != "http" && s != "https" {
-		n.sk.NonHTTP++
-		return
-	}
-	if u.Opaque != "" || u.Hostname() == "" {
-		n.sk.BadURL++
-		return
-	}
-	p := strings.TrimPrefix(u.EscapedPath(), "/")
-	if strings.Count(p, "/") >= maxPathSegments {
-		n.sk.OverLimit++
-		return
-	}
-	// Exact match: HTTP methods are case-sensitive (RFC 9110 §9.1), and a
-	// browser sends a non-standard spelling as written.
-	if !allowedMethods[r.Method] {
-		n.sk.Method++
-		if r.Method == http.MethodTrace {
-			n.sk.TraceSeen++
+	var c counts
+	if n.keep == nil {
+		// A survey decodes only to spot GraphQL; c is discarded.
+		if _, gql := queryShape(rawQuery, &c, false); gql {
+			n.sk.GraphQL++
+		} else if _, _, gql := bodyOf(&r, &c, false); gql {
+			n.sk.GraphQL++
+		} else {
+			o := e.origin
+			if _, seen := n.origins[o]; !seen && len(n.origins) >= maxSurveyOrigins-1 {
+				o = ""
+			}
+			n.origins[o]++
 		}
 		return
 	}
-	if r.Method == http.MethodOptions && slices.ContainsFunc(r.Headers, func(h harName) bool {
-		return strings.EqualFold(h.Name, "Access-Control-Request-Method")
-	}) {
-		n.sk.Preflight++
+	if !n.keep(e.origin, e.segments) {
+		n.sk.OutsideEndpoint++
 		return
 	}
-	mt := mediaType(mime)
-	if rtype == "document" || mt == "text/html" {
-		n.sk.Navigation++
-		return
-	}
-	if staticResourceTypes[rtype] || staticMIMEs[mt] || mt == "text/css" ||
-		hasAnyPrefix(mt, "image/", "font/", "audio/", "video/") {
-		n.sk.Static++
-		return
-	}
-	e := entry{pathKey: pathKey{origin: origin.Origin(u), method: r.Method}}
-	if p != "" {
-		e.segments = strings.Split(p, "/")
-	}
-	var c counts
-	var gql bool
-	e.query, gql = queryShape(u.RawQuery, &c)
+	var gql, rpc bool
+	e.query, gql = queryShape(rawQuery, &c, true)
 	if !gql {
-		var rpc bool
-		e.body, rpc, gql = bodyOf(req, &r, &c)
-		c.rpc = rpc
+		e.body, rpc, gql = bodyOf(&r, &c, true)
 	}
 	if gql {
 		n.sk.GraphQL++
@@ -197,16 +149,23 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 		n.sk.OverLimit++
 		return
 	}
+	if k := queryNodes(e.query) + e.body.nodes(); n.nodes+k > maxKeptNodes {
+		e.query, e.body = nil, nil
+		n.sk.ShapeBudget++
+	} else {
+		n.nodes += k
+	}
 	n.sk.DroppedNames += c.dropped
 	n.sk.BodyTooLarge += c.tooLarge
 	n.sk.BodyNotModelled += c.notModelled
 	n.out = append(n.out, e)
-	for _, h := range r.Headers {
-		if l := strings.ToLower(h.Name); suggestHeader(h.Name, l) {
+	for _, h := range r.Headers.names {
+		l := strings.ToLower(h.Name)
+		if _, held := n.headers[l]; (held || len(n.headers) < maxAdviceHeaders) && suggestHeader(h.Name, l) {
 			n.headers[l] = textproto.CanonicalMIMEHeaderKey(l)
 		}
 	}
-	if c.rpc {
+	if rpc {
 		k := e.origin + " " + e.method + " /" + strings.Join(e.segments, "/")
 		if n.rpc[k] == 0 {
 			n.rpcOrder = append(n.rpcOrder, k)
@@ -215,10 +174,77 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 	}
 }
 
+// noise applies the skip rules that need no shape, in table order. It
+// returns the entry's path key, its decoded request and its raw query.
+func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry, r harRequest, rawQuery string, ok bool) {
+	if status <= 0 {
+		n.sk.Incomplete++
+		return e, r, "", false
+	}
+	if req == nil || json.Unmarshal(req, &r) != nil {
+		n.sk.BadURL++
+		return e, r, "", false
+	}
+	if r.Headers.over || r.PostData != nil && r.PostData.Params.over {
+		n.sk.OverLimit++
+		return e, r, "", false
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		n.sk.BadURL++
+		return e, r, "", false
+	}
+	if s := strings.ToLower(u.Scheme); s != "http" && s != "https" {
+		n.sk.NonHTTP++
+		return e, r, "", false
+	}
+	if u.Opaque != "" || u.Hostname() == "" {
+		n.sk.BadURL++
+		return e, r, "", false
+	}
+	p := strings.TrimPrefix(u.EscapedPath(), "/")
+	// The cap is on the absolute path, before the endpoint's base path is
+	// known: conservative, since the relative path is never longer.
+	if strings.Count(p, "/") >= maxPathSegments {
+		n.sk.OverLimit++
+		return e, r, "", false
+	}
+	// Exact match: HTTP methods are case-sensitive (RFC 9110 §9.1), and a
+	// browser sends a non-standard spelling as written. Any spelling of
+	// TRACE still gets the rule-5 warning.
+	if !allowedMethods[r.Method] {
+		n.sk.Method++
+		if strings.EqualFold(r.Method, "TRACE") {
+			n.sk.TraceSeen++
+		}
+		return e, r, "", false
+	}
+	if r.Method == methodOptions && slices.ContainsFunc(r.Headers.names, func(h harName) bool {
+		return strings.EqualFold(h.Name, "Access-Control-Request-Method")
+	}) {
+		n.sk.Preflight++
+		return e, r, "", false
+	}
+	mt := mediaType(mime)
+	if rtype == "document" || mt == "text/html" {
+		n.sk.Navigation++
+		return e, r, "", false
+	}
+	if staticResourceTypes[rtype] || staticMIMEs[mt] || mt == "text/css" ||
+		hasAnyPrefix(mt, "image/", "font/", "audio/", "video/") {
+		n.sk.Static++
+		return e, r, "", false
+	}
+	e.pathKey = pathKey{origin: origin.Origin(u), method: r.Method}
+	if p != "" {
+		e.segments = strings.Split(p, "/")
+	}
+	return e, r, u.RawQuery, true
+}
+
 // counts are one entry's contributions to Skipped, added only if it's kept.
 type counts struct {
 	dropped, tooLarge, notModelled int
-	rpc                            bool
 }
 
 func (n *normalizer) advice() []string {
@@ -251,7 +277,10 @@ var standardHeaders = map[string]bool{
 
 // credentialWords mark a header that may carry a credential: it is never
 // suggested, whatever its value.
-var credentialWords = []string{"auth", "token", "key", "secret", "session", "cookie", "csrf", "xsrf", "signature", "password"}
+var credentialWords = []string{
+	"auth", "token", "key", "secret", "session", "cookie", "csrf", "xsrf", "signature", "password",
+	"jwt", "bearer", "credential", "pass", "otp", "nonce", "hmac",
+}
 
 // suggestHeader reports whether a header name seen on a kept entry is worth
 // suggesting as a fixed header (D3): a literal name that is neither standard

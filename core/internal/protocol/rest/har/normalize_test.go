@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,40 +29,55 @@ func post(url, mime, text string) string {
 	return harEntry(`{"method":"POST","url":"` + url + `","headers":[],"postData":{"mimeType":"` + mime + `","text":` + string(t) + `}}`)
 }
 
+// keepAll is a scrub-mode filter that accepts every origin and path.
+func keepAll(string, []string) bool { return true }
+
+// keepOrigin accepts only one origin.
+func keepOrigin(o string) func(string, []string) bool {
+	return func(origin string, _ []string) bool { return origin == o }
+}
+
 func mustNormalize(t *testing.T, data []byte) ([]entry, Skipped, []string) {
 	t.Helper()
-	es, sk, adv, err := normalize(data)
+	es, sk, adv, origins, err := normalize(data, keepAll)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
+	}
+	if origins != nil {
+		t.Errorf("scrub mode returned an origins map: %v", origins)
 	}
 	return es, sk, adv
 }
 
 // noise.har holds one or more entries for every skip-table row; these are its
-// counts. Its kept entries are the four api.example.test requests at the top.
+// counts. Its kept entries are the six api.example.test requests at the top.
 const (
-	noiseKept            = 5
-	noiseIncomplete      = 2 // status 0; no response at all
-	noiseNonHTTP         = 5 // data:, blob:, chrome-extension:, moz-extension:, wss:
-	noiseBadURL          = 3 // no host, a broken host, a request that isn't an object
-	noiseOverLimit       = 1 // 33 path segments
-	noiseMethod          = 3 // TRACE, CONNECT, lower-case get
-	noiseTraceSeen       = 1
-	noisePreflight       = 1
-	noiseNavigation      = 2 // _resourceType document; text/html from an xhr
-	noiseStatic          = 6 // image; stylesheet, script and font by MIME; ping; woff by MIME
-	noiseGraphQL         = 5 // query, mutation, { shorthand, persisted query, persisted query over GET
-	noiseBodyNotModelled = 1 // a text/plain body
-	noiseDroppedNames    = 2 // a token-like query name and a token-like form field
+	noiseKept            = 6
+	noiseIncomplete      = 2  // status 0; no response at all
+	noiseNonHTTP         = 7  // data:, blob:, chrome-extension:, moz-extension:, wss:, about:, ws:
+	noiseBadURL          = 3  // no host, a broken host, a request that isn't an object
+	noiseOverLimit       = 1  // 33 path segments
+	noiseMethod          = 4  // TRACE, CONNECT, lower-case get and trace
+	noiseTraceSeen       = 2  // TRACE and trace
+	noisePreflight       = 1  //
+	noiseNavigation      = 2  // _resourceType document; text/html from an xhr
+	noiseStatic          = 13 // image, manifest, texttrack, media, ping; CSS, JS (3 types), fonts (3), audio, video by MIME
+	noiseGraphQL         = 5  // query, mutation, { shorthand, persisted query, persisted query over GET
+	noiseBodyTooLarge    = 1  // a JSON body over maxBodyInfer
+	noiseBodyNotModelled = 1  // a text/plain body
+	noiseDroppedNames    = 2  // a token-like query name and a token-like form field
 )
+
+var noiseSkipped = Skipped{
+	Static: noiseStatic, Navigation: noiseNavigation, Preflight: noisePreflight, NonHTTP: noiseNonHTTP,
+	Incomplete: noiseIncomplete, Method: noiseMethod, TraceSeen: noiseTraceSeen, GraphQL: noiseGraphQL,
+	BadURL: noiseBadURL, OverLimit: noiseOverLimit, BodyTooLarge: noiseBodyTooLarge,
+	BodyNotModelled: noiseBodyNotModelled, DroppedNames: noiseDroppedNames,
+}
 
 func TestNormalizeSkips(t *testing.T) {
 	es, sk, adv := mustNormalize(t, readFixture(t, hostileDir+"/noise.har"))
-	want := Skipped{
-		Static: noiseStatic, Navigation: noiseNavigation, Preflight: noisePreflight, NonHTTP: noiseNonHTTP,
-		Incomplete: noiseIncomplete, Method: noiseMethod, TraceSeen: noiseTraceSeen, GraphQL: noiseGraphQL,
-		BadURL: noiseBadURL, OverLimit: noiseOverLimit, BodyNotModelled: noiseBodyNotModelled, DroppedNames: noiseDroppedNames,
-	}
+	want := noiseSkipped
 	if sk != want {
 		t.Errorf("Skipped = %+v\nwant      %+v", sk, want)
 	}
@@ -80,6 +96,70 @@ func TestNormalizeSkips(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("advice %q lacks %q", adv, wantGQL)
+	}
+}
+
+// TestNormalizeSurvey: keep == nil counts surviving entries by origin and
+// keeps no shapes.
+func TestNormalizeSurvey(t *testing.T) {
+	es, sk, adv, origins, err := normalize(readFixture(t, hostileDir+"/noise.har"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if es != nil {
+		t.Errorf("survey returned %d entries", len(es))
+	}
+	if want := map[string]int{"https://api.example.test:443": noiseKept}; !reflect.DeepEqual(origins, want) {
+		t.Errorf("origins = %v, want %v", origins, want)
+	}
+	// No inference in a survey: no body or name counts.
+	want := noiseSkipped
+	want.BodyTooLarge, want.BodyNotModelled, want.DroppedNames = 0, 0, 0
+	if sk != want {
+		t.Errorf("Skipped = %+v\nwant      %+v", sk, want)
+	}
+	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add <url> --introspect", noiseGraphQL)
+	if !reflect.DeepEqual(adv, []string{wantGQL}) {
+		t.Errorf("survey advice = %q, want only the GraphQL hint", adv)
+	}
+}
+
+func TestNormalizeSurveyOriginCap(t *testing.T) {
+	entries := make([]string, maxSurveyOrigins+5)
+	for i := range entries {
+		entries[i] = get(fmt.Sprintf("https://h%d.example.test/a", i))
+	}
+	_, _, _, origins, err := normalize(harDoc(entries...), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// At most maxSurveyOrigins keys, "" included: the last 6 origins fold.
+	if len(origins) != maxSurveyOrigins || origins[""] != 6 {
+		t.Errorf("%d origins, other = %d; want %d keys and 6 folded into \"\"", len(origins), origins[""], maxSurveyOrigins)
+	}
+}
+
+// TestNormalizeEndpointFirst: entries outside the endpoint never use up the
+// entry cap or reach the advice.
+func TestNormalizeEndpointFirst(t *testing.T) {
+	var entries []string
+	analytics := harEntry(`{"method":"POST","url":"https://metrics.example.test/collect?v=1","headers":[{"name":"X-Analytics-Site","value":"s"}],"postData":{"mimeType":"application/json","text":"{\"jsonrpc\":\"2.0\",\"method\":\"m\"}"}}`)
+	for range 6000 {
+		entries = append(entries, analytics)
+	}
+	for i := range 10 {
+		entries = append(entries, harEntry(fmt.Sprintf(`{"method":"GET","url":"https://api.example.test/v1/items/%d","headers":[{"name":"X-Tenant","value":"t"}]}`, i)))
+	}
+	es, sk, adv, _, err := normalize(harDoc(entries...), keepOrigin("https://api.example.test:443"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 10 || sk.OutsideEndpoint != 6000 || sk.OverLimit != 0 {
+		t.Errorf("kept %d, OutsideEndpoint %d, OverLimit %d; want 10, 6000, 0", len(es), sk.OutsideEndpoint, sk.OverLimit)
+	}
+	want := "requests also sent these headers: X-Tenant — if the API needs one, add it as fixed: {name: …, in: header, value: literal:…}"
+	if !reflect.DeepEqual(adv, []string{want}) {
+		t.Errorf("advice = %q, want [%q]", adv, want)
 	}
 }
 
@@ -140,6 +220,8 @@ func TestNormalizeBodies(t *testing.T) {
 			&bodyShape{restutil.CTMultipart, obj(map[string]any{"note": str, "file": map[string]any{"type": "string", "format": "binary"}})}, Skipped{}},
 		{"content type from the header", harEntry(`{"method":"POST","url":"https://api.example.test/pets","headers":[{"name":"content-type","value":"application/json"}],"postData":{"text":"{\"a\":1}"}}`),
 			&bodyShape{"application/json", obj(map[string]any{"a": map[string]any{"type": "integer"}})}, Skipped{}},
+		{"json query that is JSON, not GraphQL", post("https://api.example.test/search", "application/json", `{"query":"{\"a\":1}"}`),
+			&bodyShape{"application/json", obj(map[string]any{"query": str})}, Skipped{}},
 		{"plain text", post("https://api.example.test/pets", "text/plain", `hello`), nil, Skipped{BodyNotModelled: 1}},
 		{"empty body", post("https://api.example.test/pets", "application/json", ``), nil, Skipped{}},
 		{"too large", post("https://api.example.test/pets", "application/json", `"`+strings.Repeat("a", maxBodyInfer)+`"`), nil, Skipped{BodyTooLarge: 1}},
@@ -211,7 +293,7 @@ func TestJSONRPCHint(t *testing.T) {
 	if !reflect.DeepEqual(adv, []string{want}) {
 		t.Errorf("advice = %q, want [%q]", adv, want)
 	}
-	// Four requests to one path are below the P5 threshold.
+	// Four requests to one path are below the P5 threshold of five.
 	rpc := post("https://rpc.example.test/", "application/json", `{"jsonrpc":"2.0","method":"m","id":1}`)
 	if _, _, adv := mustNormalize(t, harDoc(rpc, rpc, rpc, rpc)); len(adv) != 0 {
 		t.Errorf("advice for 4 requests = %q", adv)
@@ -258,11 +340,21 @@ func TestNormalizeNoValues(t *testing.T) {
 	if len(planted) < 15 {
 		t.Fatalf("only %d planted secrets found", len(planted))
 	}
-	es, sk, adv, err := normalize(data)
+	es, sk, adv, _, err := normalize(data, keepOrigin("https://api.example.test:443"))
 	if err != nil || len(es) == 0 {
 		t.Fatalf("normalize: %d entries, err %v", len(es), err)
 	}
-	out := fmt.Sprintf("%#v %#v %q", es, sk, adv)
+	if !slices.ContainsFunc(adv, func(a string) bool { return strings.Contains(a, "JSON-RPC") }) {
+		t.Errorf("advice %q lacks the JSON-RPC hint the fixture plants", adv)
+	}
+	if sk.GraphQL != 2 {
+		t.Errorf("GraphQL = %d, want 2 (a POST and a GET)", sk.GraphQL)
+	}
+	_, ssk, sadv, origins, err := normalize(data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := fmt.Sprintf("%#v %#v %q %#v %#v %q", es, sk, adv, ssk, origins, sadv)
 	for _, e := range es {
 		out += fmt.Sprintf(" %#v", e.body) // %#v of es prints only the pointer
 	}
@@ -279,7 +371,7 @@ func TestNormalizeNoValues(t *testing.T) {
 	}
 	// Broken copies of the capture: an error never echoes the input.
 	for i := 0; i < len(data); i += 97 {
-		if _, _, _, err := normalize(data[:i]); err != nil && secretToken.MatchString(err.Error()) {
+		if _, _, _, _, err := normalize(data[:i], keepAll); err != nil && secretToken.MatchString(err.Error()) {
 			t.Errorf("truncated at %d: error echoes a value: %v", i, err)
 		}
 	}

@@ -143,7 +143,7 @@ func TestUnsupportedVersion(t *testing.T) {
 		if calls != 0 {
 			t.Errorf("%s: %d entries walked before the version check", doc, calls)
 		}
-		if _, _, _, err := normalize([]byte(doc)); !errors.Is(err, ErrUnsupportedHAR) {
+		if _, _, _, _, err := normalize([]byte(doc), keepAll); !errors.Is(err, ErrUnsupportedHAR) {
 			t.Errorf("normalize(%s): err = %v, want ErrUnsupportedHAR", doc, err)
 		}
 	}
@@ -193,6 +193,16 @@ func TestWalkRejects(t *testing.T) {
 	}
 }
 
+// TestWalkDeepInitiator: Chrome's _initiator async stack chains nest far
+// deeper than maxDepth; 500 levels are accepted.
+func TestWalkDeepInitiator(t *testing.T) {
+	chain := strings.Repeat(`{"parent":`, 500) + `{}` + strings.Repeat(`}`, 500)
+	got, _, err := walkAll(t, []byte(`{"log":{"entries":[{"_initiator":`+chain+`,"request":{"method":"GET","url":"https://a.example.test/"},"response":{"status":200}}]}}`))
+	if err != nil || len(got) != 1 || got[0].status != 200 {
+		t.Errorf("got %+v, err %v", got, err)
+	}
+}
+
 func TestWalkCallbackError(t *testing.T) {
 	stop := errors.New("stop")
 	calls := 0
@@ -230,7 +240,7 @@ func TestWalkSkipsResponseTextWithoutAlloc(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	entries, _, _, err := normalize(data)
+	entries, _, _, _, err := normalize(data, keepAll)
 	runtime.ReadMemStats(&after)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("normalize: %d entries, err %v", len(entries), err)
