@@ -165,6 +165,28 @@ func Encode(ctx context.Context, t model.Tool, args map[string]any, tg Target) (
 		}
 	}
 
+	if hasBodyRoot && len(bodyFields) > 0 {
+		// A nested body's fixed fields (schema.Prepare) join the model's
+		// object; the model may not set them itself, not even by a key a
+		// case-insensitive (Go, .NET) or bracket-folding (PHP, Rails)
+		// upstream reads as the same field.
+		obj, ok := bodyRoot.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%w: the body must be an object", ErrBadArgument)
+		}
+		for _, k := range slices.Sorted(maps.Keys(obj)) {
+			stem, _, _ := strings.Cut(k, "[")
+			for f := range bodyFields {
+				if strings.EqualFold(k, f) || strings.EqualFold(stem, f) {
+					return nil, fmt.Errorf("%w: body field %q is fixed and can't be set", ErrBadArgument, k)
+				}
+			}
+		}
+		merged := maps.Clone(obj)
+		maps.Copy(merged, bodyFields)
+		bodyRoot = merged
+	}
+
 	if ph := placeholderRe.FindString(path); ph != "" {
 		return nil, fmt.Errorf("%w: path parameter %s has no value", ErrBuild, ph)
 	}

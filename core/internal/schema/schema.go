@@ -10,7 +10,8 @@
 //   - Object JSON bodies are flattened into InBody parameters. A field that
 //     collides becomes body_<name>; if that collides too, the whole body is
 //     nested under one InBodyRoot parameter instead. Fields are never
-//     dropped.
+//     dropped; fixed fields of a nested body stay Hidden InBody params and
+//     are cut from the nested schema.
 //   - Model-facing names are sanitized to [A-Za-z0-9_.-] (<= 64 bytes) and
 //     unique case-insensitively; UpstreamName keeps the original.
 package schema
@@ -111,6 +112,8 @@ func Prepare(t model.Tool, opts Options) model.Tool {
 
 func bodyParams(t *model.Tool, fx fixed, ns *namespace) []model.Param {
 	sch := decode(t.HTTP.Body.Schema)
+	nested := t.HTTP.Body.Schema
+	var hidden []model.Param
 	if props, required, ok := flattenable(sch); ok {
 		trial := ns.clone()
 		var fields []model.Param
@@ -129,7 +132,7 @@ func bodyParams(t *model.Tool, fx fixed, ns *namespace) []model.Param {
 			name, ok := trial.claimBodyField(sanitize(k))
 			if !ok {
 				collided = true
-				break
+				continue // keep going: every fixed field must be collected
 			}
 			f.Name = name
 			fields = append(fields, f)
@@ -142,15 +145,33 @@ func bodyParams(t *model.Tool, fx fixed, ns *namespace) []model.Param {
 			Kind:   model.IssueBodyNested,
 			Detail: "request body nested under one parameter: flattening its fields would collide with other parameter names",
 		})
+		// Fixed fields stay hidden body params and leave the nested schema.
+		hidden = slices.DeleteFunc(fields, func(f model.Param) bool { return !f.Hidden })
+		if len(hidden) > 0 {
+			for _, f := range hidden {
+				delete(props, f.Bind.Upstream)
+			}
+			var req []any
+			for _, r := range slices.Sorted(maps.Keys(required)) {
+				if !fx.has(r, model.InBody) {
+					req = append(req, r)
+				}
+			}
+			delete(sch, "required")
+			if len(req) > 0 {
+				sch["required"] = req
+			}
+			nested = MustJSON(sch)
+		}
 	}
 
 	name := ns.claimExact("body", "body_payload")
-	return []model.Param{{
+	return append(hidden, model.Param{
 		Name:     name,
 		Bind:     model.Binding{In: model.InBodyRoot},
 		Required: t.HTTP.Body.Required,
-		Schema:   t.HTTP.Body.Schema,
-	}}
+		Schema:   nested,
+	})
 }
 
 // flattenable reports whether a body schema is a plain object whose fields

@@ -298,6 +298,7 @@ func TestPrepareIsIdempotent(t *testing.T) {
 	for name, tl := range map[string]model.Tool{
 		"body field renamed, hidden body field": collide,
 		"nested body":                           {Key: "PUT /pets/{id}", Params: []model.Param{p("id", model.InPath, true, `{}`)}, HTTP: body(true, `{"type":"object","properties":{"id":{},"body_id":{}}}`)},
+		"nested body, fixed field":              {Key: "PUT /things/{id}", Params: []model.Param{p("id", model.InPath, true, `{}`), p("body_id", model.InQuery, false, `{}`)}, HTTP: body(true, `{"type":"object","required":["api_key"],"properties":{"api_key":{},"id":{},"name":{},"secret":{}}}`)},
 		"body fields differing in case":         {Key: "POST /a", HTTP: body(true, `{"type":"object","properties":{"Name":{},"name":{}}}`)},
 		"body fields equal after sanitizing":    {Key: "POST /b", HTTP: body(true, `{"type":"object","properties":{"a b":{},"a_b":{}}}`)},
 		"array body":                            {Key: "POST /batch", HTTP: body(true, `{"type":"array","items":{"type":"string"}}`)},
@@ -313,5 +314,49 @@ func TestPrepareIsIdempotent(t *testing.T) {
 	}
 	if s := string(InputSchema(Prepare(Prepare(collide, fixed), fixed))); strings.Contains(s, "secret") || strings.Contains(s, "api_key") {
 		t.Errorf("a twice-prepared tool shows a hidden name: %s", s)
+	}
+}
+
+// A fixed body field must stay hidden when the body has to be nested: it is
+// cut from the nested schema the model sees and kept as a hidden body param,
+// so the proxy still sends its value in the body (SPEC T6).
+func TestNestedBodyKeepsFixedFieldsHidden(t *testing.T) {
+	in := model.Tool{Key: "PUT /things/{id}",
+		Params: []model.Param{
+			p("id", model.InPath, true, `{"type":"string"}`),
+			p("body_id", model.InQuery, false, `{"type":"string"}`),
+		},
+		HTTP: body(true, `{"type":"object","required":["api_key","id","zz_key"],
+			"properties":{"api_key":{"type":"string"},"id":{"type":"integer"},"name":{"type":"string"},"zz_key":{"type":"string"}}}`)}
+	before := string(in.HTTP.Body.Schema)
+	fixed := Options{Fixed: []string{"api_key", "zz_key"}}
+	out := Prepare(in, fixed)
+
+	if !hasIssue(out, model.IssueBodyNested) {
+		t.Fatal("expected the body to be nested")
+	}
+	// zz_key sorts after the colliding id: it must still be collected.
+	for _, n := range []string{"api_key", "zz_key"} {
+		key := find(t, out, n)
+		if !key.Hidden || key.Bind.In != model.InBody || key.Bind.Upstream != n {
+			t.Errorf("%s = %+v, want a hidden body param", n, key)
+		}
+	}
+	assertJSON(t, "input schema", InputSchema(out), `{
+		"type":"object",
+		"properties":{
+			"id":{"type":"string"},
+			"body_id":{"type":"string"},
+			"body":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"name":{"type":"string"}}}
+		},
+		"required":["id","body"],
+		"additionalProperties":false
+	}`)
+	if string(in.HTTP.Body.Schema) != before {
+		t.Error("input body schema mutated")
+	}
+	again := Prepare(in, fixed)
+	if !reflect.DeepEqual(again, out) {
+		t.Error("a second Prepare of the same tool differs")
 	}
 }
