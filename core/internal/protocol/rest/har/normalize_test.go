@@ -163,6 +163,28 @@ func TestNormalizeEndpointFirst(t *testing.T) {
 	}
 }
 
+// TestNormalizeGraphQLNotHidden (T18): a GraphQL request never becomes a
+// REST tool with a {query: string} body, however the document is padded.
+func TestNormalizeGraphQLNotHidden(t *testing.T) {
+	for _, tc := range []struct{ name, entry string }{
+		{"escaped blanks", post("https://api.example.test/graphql", "application/json", `{"query":"`+strings.Repeat("\\"+"u000a", 300)+`query { me }"}`)},
+		{"comment first", post("https://api.example.test/graphql", "application/json", `{"query":"# fetch me\nquery { me }"}`)},
+		{"deep padding", post("https://api.example.test/graphql", "application/json",
+			`{"query":"query { me }","pad":`+strings.Repeat("[", 600)+strings.Repeat("]", 600)+`}`)},
+		{"form", post("https://api.example.test/graphql", "application/x-www-form-urlencoded", "query=query%20%7B%20me%20%7D")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, sk, _ := mustNormalize(t, harDoc(tc.entry))
+			if len(es) != 0 || sk.GraphQL != 1 {
+				t.Errorf("kept %d, GraphQL %d; want it skipped as GraphQL", len(es), sk.GraphQL)
+			}
+			if _, sk, _, _, _ := normalize(harDoc(tc.entry), nil); sk.GraphQL != 1 {
+				t.Errorf("survey: GraphQL %d, want 1", sk.GraphQL)
+			}
+		})
+	}
+}
+
 func TestNormalizeTypesOnly(t *testing.T) {
 	es, sk, _ := mustNormalize(t, harDoc(get("https://api.example.test/v1/search?page=2&q=cats&on=true&r=1.5&id=1&id=2&neg=-3&big=1e3&nan=NaN&sp=2%20&mix=1&mix=x")))
 	if len(es) != 1 || sk != (Skipped{}) {

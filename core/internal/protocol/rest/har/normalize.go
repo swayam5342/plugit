@@ -52,10 +52,24 @@ type bodyShape struct {
 }
 
 // Skipped counts what normalize (and later the scrub) dropped, by reason.
-// Counts only: never a value.
+// Counts only: never a value. The json keys are the shapes document's.
 type Skipped struct {
-	Static, Navigation, Preflight, NonHTTP, Incomplete, Method, TraceSeen, GraphQL,
-	BadURL, OverLimit, BodyTooLarge, BodyNotModelled, DroppedNames, Tampered, OutsideEndpoint, ShapeBudget int
+	Static          int `json:"static"`
+	Navigation      int `json:"navigation"`
+	Preflight       int `json:"preflight"`
+	NonHTTP         int `json:"non_http"`
+	Incomplete      int `json:"incomplete"`
+	Method          int `json:"method"`
+	TraceSeen       int `json:"trace_seen"`
+	GraphQL         int `json:"graphql"`
+	BadURL          int `json:"bad_url"`
+	OverLimit       int `json:"over_limit"`
+	BodyTooLarge    int `json:"body_too_large"`
+	BodyNotModelled int `json:"body_not_modelled"`
+	DroppedNames    int `json:"dropped_names"`
+	Tampered        int `json:"tampered"`
+	OutsideEndpoint int `json:"outside_endpoint"`
+	ShapeBudget     int `json:"shape_budget"`
 }
 
 // methodOptions is the CORS preflight method; a constant keeps net/http

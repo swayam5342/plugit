@@ -16,4 +16,4 @@
 {"method":"TRACE","path":"/debug","count":1},
 {"method":"GET","path":"/users","count":3}
 ],
-"skipped":{"Static":-5,"Tampered":-1}}
+"skipped":{"static":-5,"tampered":-1}}

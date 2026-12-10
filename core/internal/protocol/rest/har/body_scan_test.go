@@ -28,6 +28,14 @@ func TestJSONMarkers(t *testing.T) {
 		{`{"query":"queryFoo"}`, true, false, false},
 		{`{"query":"query\n{me}"}`, true, true, false},
 		{`{"query":"` + pad + `query Q { a }"}`, true, true, false},
+		// Escaped blanks past any fixed window, comments and a BOM are ignored tokens.
+		{`{"query":"` + strings.Repeat(`\u000a`, 40) + `query { me }"}`, true, true, false},
+		{`{"query":"# a comment\n# another\r\n  { me }"}`, true, true, false},
+		{`{"query":"#only a comment"}`, true, false, false},
+		{`{"query":"\ufeffquery { a }"}`, true, true, false},
+		// Nesting past the scanner's depth anywhere in the body doesn't hide it.
+		{`{"query":"query { me }","pad":` + strings.Repeat("[", 600) + strings.Repeat("]", 600) + `}`, true, true, false},
+		{`{"pad":` + strings.Repeat(`{"a":`, 600) + "1" + strings.Repeat("}", 600) + `,"jsonrpc":"2.0"}`, true, false, true},
 		{`{"query":"query Q { a }"}`, true, true, false},
 		{`{"query":5}`, true, false, false},
 		{`{"query":"query { a }","query":"cats"}`, true, false, false}, // the last duplicate wins

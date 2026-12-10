@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -46,8 +48,10 @@ func TestScrubSurvey(t *testing.T) {
 	if !slices.Equal(s.Survey, want) {
 		t.Errorf("survey = %v, want %v", s.Survey, want)
 	}
+	// The skipped object has fixed keys ("over_limit" contains "limit").
+	body, _, _ := bytes.Cut(out, []byte(`"skipped":`))
 	for _, bad := range []string{"operations", "path", "users", "page", "limit", "event", "Ada"} {
-		if bytes.Contains(out, []byte(bad)) {
+		if bytes.Contains(body, []byte(bad)) {
 			t.Errorf("survey contains %q: %s", bad, out)
 		}
 	}
@@ -283,7 +287,7 @@ func TestDecodeShapesSanitizes(t *testing.T) {
 		"top level": strings.Replace(minDoc, `"templating":1`, `"templating":1,"SeCrEtKEY":1`, 1),
 		"operation": strings.Replace(minDoc, `"count":3`, `"count":3,"value":"SeCrEtVAL"`, 1),
 		"query":     strings.Replace(minDoc, `"name":"page"`, `"name":"page","value":"SeCrEtVAL"`, 1),
-		"skipped":   strings.Replace(minDoc, `"OutsideEndpoint":4`, `"OutsideEndpoint":4,"SeCrEtCOUNT":1`, 1),
+		"skipped":   strings.Replace(minDoc, `"outside_endpoint":4`, `"outside_endpoint":4,"SeCrEtCOUNT":1`, 1),
 		"trailing":  minDoc + `{"SeCrEt":1}`,
 		"syntax":    minDoc[:len(minDoc)/2],
 	} {
@@ -328,6 +332,31 @@ func TestScrubNoValues(t *testing.T) {
 		}
 		if ep == apiEndpoint && !strings.Contains(string(out), `"path":"/items/{items_id}"`) {
 			t.Errorf("the value path segment didn't become a param: %s", out)
+		}
+	}
+}
+
+// TestSkippedJSONTags: every Skipped count has a snake_case key in the shapes
+// document, like the document's other keys.
+func TestSkippedJSONTags(t *testing.T) {
+	snake := regexp.MustCompile(`^[a-z]+(_[a-z]+)*$`)
+	typ := reflect.TypeFor[Skipped]()
+	seen := map[string]bool{}
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		tag := f.Tag.Get("json")
+		if !snake.MatchString(tag) || seen[tag] {
+			t.Errorf("Skipped.%s has json tag %q, want a unique snake_case key", f.Name, tag)
+		}
+		seen[tag] = true
+	}
+	b, err := json.Marshal(Skipped{OutsideEndpoint: 4, BodyTooLarge: 1, ShapeBudget: 2, NonHTTP: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"outside_endpoint":4`, `"body_too_large":1`, `"shape_budget":2`, `"non_http":3`} {
+		if !strings.Contains(string(b), k) {
+			t.Errorf("%s lacks %s", b, k)
 		}
 	}
 }

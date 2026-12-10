@@ -106,9 +106,15 @@ func inspectBody(r *harRequest) bodyInfo {
 		bi.ct = r.Headers.contentType
 	}
 	bi.mt = mediaType(bi.ct)
-	if isJSONType(bi.mt) && !pd.Text.tooLarge && pd.Text.text != "" {
+	switch {
+	case pd.Text.tooLarge || pd.Text.text == "":
+	case isJSONType(bi.mt):
 		bi.json = []byte(pd.Text.text)
 		bi.valid, bi.gql, bi.rpc = jsonMarkers(bi.json)
+	case bi.mt == restutil.CTForm:
+		// A form post to a GraphQL server carries the same query field as GET.
+		q, _ := url.ParseQuery(pd.Text.text)
+		bi.gql = queryIsGraphQL(q)
 	}
 	return bi
 }
@@ -229,13 +235,14 @@ func formShape(mt, ct string, pd *harPostData, c *counts) *bodyShape {
 	return &bodyShape{mt, s}
 }
 
-// graphQLDoc reports whether q starts like a GraphQL document: '{' then
-// (after blanks) a name or a '...' spread, or an operation or fragment
-// keyword followed by a non-name byte. JSON text ('{"a":1}') is not one.
+// graphQLDoc reports whether q starts like a GraphQL document: after the
+// ignored tokens, '{' then a name or a '...' spread, or an operation or
+// fragment keyword followed by a non-name byte. JSON text ('{"a":1}') is not
+// one.
 func graphQLDoc(q string) bool {
-	q = strings.TrimLeft(q, " \t\r\n,")
+	q = skipIgnored(q)
 	if rest, ok := strings.CutPrefix(q, "{"); ok {
-		rest = strings.TrimLeft(rest, " \t\r\n,")
+		rest = skipIgnored(rest)
 		return rest != "" && (rest[0] == '.' || rest[0] == '_' || isNameByte(rest[0]) && !isDigit(rest[0]))
 	}
 	for _, kw := range []string{"query", "mutation", "subscription", "fragment"} {
@@ -244,6 +251,29 @@ func graphQLDoc(q string) bool {
 		}
 	}
 	return false
+}
+
+// utf8BOM is a byte order mark, which GraphQL ignores like a blank.
+const utf8BOM = "\xef\xbb\xbf"
+
+// skipIgnored drops GraphQL's leading ignored tokens: blanks, line ends,
+// commas, byte order marks and # comments.
+func skipIgnored(q string) string {
+	for {
+		q = strings.TrimLeft(q, " \t\r\n,")
+		switch {
+		case strings.HasPrefix(q, utf8BOM):
+			q = q[len(utf8BOM):]
+		case strings.HasPrefix(q, "#"):
+			i := strings.IndexAny(q, "\r\n")
+			if i < 0 {
+				return ""
+			}
+			q = q[i:]
+		default:
+			return q
+		}
+	}
 }
 
 func isNameByte(c byte) bool {
