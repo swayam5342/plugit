@@ -85,8 +85,8 @@ FetchSpec ──► Load ──► Select ──► NewServer ──► ServeStd
  (bytes)    (Manifest)  (Selected)   (*Server)
 ```
 
-`Invoke` makes one call without a server, and `Fetch` sends one credentialed
-request that isn't a tool call.
+`Server.Invoke` makes one call to a server's tool outside any MCP session,
+and `Fetch` sends one credentialed request that isn't a tool call.
 
 ### A minimal embedder
 
@@ -197,10 +197,11 @@ server, credential, recorder and rate limit per tenant.
 
 | Name | What it does |
 |---|---|
-| `Invoke` | Makes one call to a tool of a `ServerConfig`, with the same policy, credentials, fixed params, network settings and redaction as a server. No rate limit applies and nothing is recorded |
-| `InvokeOptions` | `Confirmed` allows a tool the policy asks to confirm; `Trace` gets a redacted copy of each request |
-| `Request` | An outgoing request as `InvokeOptions.Trace` shows it: every secret masked |
-| `Result` | A call's outcome as the model would see it: code, HTTP status, error flag and the shaped, redacted text |
+| `Server.Invoke` | Makes one call to a tool of the server, with its policy, credential, fixed params, network settings and redaction, reusing its clients. No rate limit applies and nothing is recorded. Safe to call concurrently; refused after `Server.Close` |
+| `Server.Tools` | The tools the server lists, as the model sees them (final names, no fixed or credential params, mode and `deny` applied), in `tools/list` order. Copies |
+| `InvokeOptions` | `Confirmed` allows a tool the policy asks to confirm (never a denied one); `Trace` gets a redacted copy of each request |
+| `TracedRequest` | An outgoing request as `InvokeOptions.Trace` shows it: every secret masked |
+| `CallResult` | A call's outcome as the model would see it: code, HTTP status, error flag and the shaped, redacted text. The zero value means the call was refused before it was tried |
 | `Decide` | What a server in a mode does with a tool of a safety class and policy: `allow`, `confirm` or `deny`, and why |
 | `Fetch` | Sends one request that isn't a tool call (a GraphQL introspection query) through the hardened client, with the credential bound to the endpoint origin. Refuses a body that contains a secret |
 | `FetchOptions` | `Fetch`'s endpoint, credentials, extra secrets and network settings |
@@ -212,7 +213,7 @@ server, credential, recorder and rate limit per tenant.
 |---|---|
 | `CredentialSource` | Supplies a server's credential (contract below) |
 | `Credential` | A resolved credential: none, bearer, header, query or basic, or a per-call `Token` function (OAuth). Values to redact that are never sent go in `Extra` |
-| `Credential.Close` | Releases what the source opened (an OAuth token client). Servers, `Invoke` and `Fetch` close the credentials they get; close one you got by calling `CredentialSource.Credential` yourself |
+| `Credential.Close` | Releases what the source opened (an OAuth token client). Servers and `Fetch` close the credentials they get; close one you got by calling `CredentialSource.Credential` yourself |
 | `OAuthCredentials` | A `CredentialSource` of OAuth access tokens for an `OAuthConfig`: cached, refreshed before expiry, dropped on a 401 |
 | `OAuthConfig` | An OAuth 2.0 client: `client_credentials` or `device_code`, its URLs (always https, or http to loopback), client, scopes, the `RefreshStore` and network settings |
 | `RefreshStore` | Keeps the device flow's refresh token (contract below) |
@@ -222,7 +223,7 @@ server, credential, recorder and rate limit per tenant.
 
 ### Checks and display helpers
 
-These are the checks `Select`, `NewServer` and `Invoke` apply, exported so an
+These are the checks `Select`, `NewServer` and `Server.Invoke` apply, exported so an
 app can check its own settings first and name the bad field.
 
 | Name | What it does |
@@ -276,8 +277,9 @@ library; `Load` also marks GraphQL's refusals with `ErrUnsupportedSpec`.
 
 ### Contracts for the interfaces you implement
 
-**`CredentialSource.Credential`** is called once per `NewServer`, `Invoke`
-or `Fetch`, with that call's context. It returns the credential to attach;
+**`CredentialSource.Credential`** is called once per `NewServer` or
+`Fetch`, with that call's context (a server's calls, `Server.Invoke`
+included, share it). It returns the credential to attach;
 its error fails the call that asked. Return everything that is a secret in
 `Secret` or `Extra` (or produce it from `Token`): only those values are
 redacted by value. Core never reads a secret from the environment or a
@@ -480,8 +482,8 @@ how. Until then, pin the version you build against.
 
 1. **Add its row to the protocol table** in `core/model` (`model.Protocols()`
    lists it). A protocol in the table that this build can't serve is refused
-   with `ErrProtocolUnsupported` by `CheckProtocol`, `NewServer` and
-   `Invoke`, before any credential is resolved. gRPC is in that state today.
+   with `ErrProtocolUnsupported` by `CheckProtocol` and `NewServer`, before
+   any credential is resolved. gRPC is in that state today.
 2. **Write the protocol package** under `core/internal/protocol/<name>/`,
    implementing `protocol.Protocol`: `Name`, `Encode` (a validated call into
    an `*http.Request`, with no credential and no network), `Decode` (the

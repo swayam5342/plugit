@@ -47,10 +47,19 @@ func TestZeroValueOptionsAreSafe(t *testing.T) {
 		if mc.Mode != policy.ReadOnly {
 			t.Errorf("zero Mode = %q, want read-only", mc.Mode)
 		}
-		if _, err := Invoke(t.Context(), server("https://api.example.test"), write.Name, nil, InvokeOptions{}); err == nil || !strings.Contains(err.Error(), "denied") {
+		invoke := func(endpoint, name string) error {
+			srv, err := NewServer(t.Context(), server(endpoint))
+			if err != nil {
+				return err
+			}
+			defer func() { _ = srv.Close() }()
+			_, err = srv.Invoke(t.Context(), name, nil, InvokeOptions{})
+			return err
+		}
+		if err := invoke("https://api.example.test", write.Name); err == nil || !strings.Contains(err.Error(), "denied") {
 			t.Errorf("a write tool with zero Mode: err = %v, want denied", err)
 		}
-		if _, err := Invoke(t.Context(), server("http://127.0.0.1:9"), tool.Name, nil, InvokeOptions{}); !errors.Is(err, ErrPrivateAddress) {
+		if err := invoke("http://127.0.0.1:9", tool.Name); !errors.Is(err, ErrPrivateAddress) {
 			t.Errorf("a loopback endpoint with zero Network: err = %v, want ErrPrivateAddress", err)
 		}
 	})

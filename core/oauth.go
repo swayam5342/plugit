@@ -18,9 +18,9 @@ import (
 // "device_code", a missing or malformed ClientID, a scope with spaces, a
 // DeviceURL with client_credentials or none with device_code, and a TokenURL
 // or DeviceURL that isn't https (or http to loopback), whatever
-// Network.AllowInsecure says. Each NewServer and each Invoke gets its own
-// source, so every Invoke fetches a fresh token (and the device flow
-// rotates the refresh token).
+// Network.AllowInsecure says. Each NewServer and each Fetch gets its own
+// credential and token cache (and the device flow rotates the refresh
+// token); a server's calls, Server.Invoke included, share it.
 func OAuthCredentials(cfg OAuthConfig) CredentialSource { return oauthSource{cfg} }
 
 type oauthSource struct{ cfg OAuthConfig }

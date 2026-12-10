@@ -94,15 +94,8 @@ func serveAPI(ctx context.Context, s serveSettings, d runDeps) error {
 	var closeLog func()
 	rec.Recorder, closeLog = openCallLog(ctx, s.paths, a.cfg, logger)
 	defer closeLog()
-	tools, overrides := a.server.Selected.Tools(), a.cfg.Toolsets[a.toolset].Tools
-	listed := 0
-	for _, t := range tools {
-		if core.ModeLists(t.Safety, a.cfg.PolicyMode()) && overrides[string(t.Key)].Policy != "deny" {
-			listed++
-		}
-	}
 	logger.Info("plugit serve serving",
-		"api", a.cfg.Name, "toolset", a.toolset, "selected", len(tools), "listed", listed, "mode", a.cfg.Policy.Mode,
+		"api", a.cfg.Name, "toolset", a.toolset, "selected", len(a.server.Selected.Tools()), "listed", len(srv.Tools()), "mode", a.cfg.Policy.Mode,
 		"endpoint", a.cfg.Endpoint)
 	if r := a.cfg.Policy.RateLimit; r != "" {
 		logger.Info("rate limit", "rate_limit", r, "scope", "this serve process")

@@ -417,8 +417,12 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 	m := load(t)
 	sel := selectAll(t, m)
 	invoke := func(endpoint string, net core.NetworkOptions, cred core.CredentialSource) error {
-		_, err := core.Invoke(ctx, core.ServerConfig{Manifest: m, Selected: sel, Endpoint: endpoint, Network: net, Credentials: cred},
-			"getPetById", map[string]any{"petId": 1}, core.InvokeOptions{})
+		srv, err := core.NewServer(ctx, core.ServerConfig{Manifest: m, Selected: sel, Endpoint: endpoint, Network: net, Credentials: cred})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = srv.Close() }()
+		_, err = srv.Invoke(ctx, "getPetById", map[string]any{"petId": 1}, core.InvokeOptions{})
 		return err
 	}
 	plain, _ := upstream(t, nil)

@@ -253,6 +253,7 @@ var mayNotBlock = map[string]string{
 	"OAuthCredentials":       "only builds a source; tokens are fetched by Credential(ctx) and at call time",
 	"Selected.Tools":         "an accessor",
 	"Selected.Missing":       "an accessor",
+	"Server.Tools":           "an accessor: decodes the tools NewServer encoded",
 	"Server.Handler":         "returns the handler; each request carries its own context",
 	"Credential.Close":       "only closes idle connections of the token client; nothing waits",
 	"Server.Close":           "cancels first, then waits only for the cancelled in-flight handlers to return (bounded by the upstream timeout)",

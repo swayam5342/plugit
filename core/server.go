@@ -25,8 +25,8 @@ import (
 	"github.com/swayam5342/plugit/core/model"
 )
 
-// ServerConfig configures a server (and Invoke). The zero value of every
-// setting is the safe one; Manifest, Selected and Endpoint are required.
+// ServerConfig configures a server. The zero value of every setting is the
+// safe one; Manifest, Selected and Endpoint are required.
 type ServerConfig struct {
 	Name, Version string // the MCP server's name and version; the User-Agent is plugit/<Version>
 	// API and Toolset name this server in each CallRecord; Toolset also
@@ -51,6 +51,8 @@ type ServerConfig struct {
 // NewServer was given: cancelling it, or Close, stops it.
 type Server struct {
 	mcp    *mcp.Server
+	cfg    mcpserver.Config // read-only after NewServer; Invoke uses it
+	tools  []byte           // the listed tools as JSON, for Tools
 	http   http.Handler
 	client upstream
 	logger *slog.Logger
@@ -72,8 +74,13 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	tools, err := listedJSON(mc)
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
 	sctx, cancel := context.WithCancel(ctx)
-	s := &Server{mcp: srv, http: mcpserver.StreamableHandler(srv, mc.Logger), client: client, logger: mc.Logger, ctx: sctx, cancel: cancel}
+	s := &Server{mcp: srv, cfg: mc, tools: tools, http: mcpserver.StreamableHandler(srv, mc.Logger), client: client, logger: mc.Logger, ctx: sctx, cancel: cancel}
 	context.AfterFunc(sctx, s.shutdown)
 	return s, nil
 }

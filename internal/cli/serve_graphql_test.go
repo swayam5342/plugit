@@ -175,13 +175,18 @@ func overrideDoc(a *active, key string) string {
 	return a.server.Manifest.GraphQL.OverrideDocs[a.server.Toolset][key]
 }
 
-// sentDoc calls tool through a's server config and returns the document the
+// sentDoc calls tool through a server for a's config and returns the document the
 // upstream received.
 func sentDoc(t *testing.T, a *active, up *gqlUpstream, tool string) string {
 	t.Helper()
 	cfg := a.server
 	cfg.Logger = nil
-	if _, err := core.Invoke(t.Context(), cfg, tool, map[string]any{"id": "1"}, core.InvokeOptions{}); err != nil {
+	srv, err := core.NewServer(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+	if _, err := srv.Invoke(t.Context(), tool, map[string]any{"id": "1"}, core.InvokeOptions{}); err != nil {
 		t.Fatalf("invoke %s: %v", tool, err)
 	}
 	return up.body(t).Query

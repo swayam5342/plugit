@@ -87,7 +87,7 @@ var (
 	// ErrSecretInResponse: Fetch refused a body that carries the credential
 	// or a secret.
 	ErrSecretInResponse = invoke.ErrSecretInResponse
-	// ErrResponseFields: NewServer (or Invoke) refused a toolset because a
+	// ErrResponseFields: NewServer refused a toolset because a
 	// selected GraphQL tool's response_fields didn't compile against the
 	// schema (model.GraphQLSchema.OverrideErrors). The error names the
 	// toolset and each tool with why.

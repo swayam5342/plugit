@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/swayam5342/plugit/core/internal/invoke"
 	"github.com/swayam5342/plugit/core/internal/mcpserver"
@@ -17,30 +19,30 @@ import (
 	"github.com/swayam5342/plugit/core/model"
 )
 
-// Result is one call's outcome as the model would see it: Text is shaped
-// and redacted, IsError marks a failed call, Code is the call-log code
-// ("HTTP 200", "transport error", a GraphQL code) and Status the HTTP
+// CallResult is one call's outcome as the model would see it: Text is
+// shaped and redacted, IsError marks a failed call, Code is the call-log
+// code ("HTTP 200", "transport error", a GraphQL code) and Status the HTTP
 // status (0 when the call failed before any response).
-type Result struct {
+type CallResult struct {
 	Code    string
 	Status  int
 	IsError bool
 	Text    string
 }
 
-// InvokeOptions adjust one Invoke. The zero value is the safe default.
+// InvokeOptions adjust one Server.Invoke. The zero value is the safe default.
 type InvokeOptions struct {
 	// Confirmed allows a tool the policy asks to confirm (the caller asked
 	// its user first). A denied tool is refused whatever it says.
 	Confirmed bool
 	// Trace, when set, gets a redacted copy of each request before it is
 	// sent (to show it).
-	Trace func(Request)
+	Trace func(TracedRequest)
 }
 
-// Request is an outgoing request, as InvokeOptions.Trace shows it: every
-// secret and credential is masked in the URL, the headers and the body.
-type Request struct {
+// TracedRequest is an outgoing request, as InvokeOptions.Trace shows it:
+// every secret and credential is masked in the URL, the headers and the body.
+type TracedRequest struct {
 	Method, URL string
 	Header      http.Header
 	Body        []byte
@@ -69,24 +71,27 @@ func Decide(s model.Safety, mode, policyName string) (decision, reason string) {
 	return "deny", d.Reason
 }
 
-// Invoke makes one call to a tool of cfg (by name or operation key), with
-// cfg's policy, credentials, fixed params, network settings and redaction,
-// as a server would (a one-off: no rate limit applies and nothing is
-// recorded). It refuses a denied tool, and one that needs confirmation
-// unless opts.Confirmed. The error is non-nil when the call is refused or its
-// arguments are invalid, and when it fails getting a credential or on the
-// network: then the Result says what the model would see, and the error
-// matches ErrPrivateAddress, ErrRedirectBlocked, ErrTooManyRedirects, the
-// context's error or the credential source's error with errors.Is. Its text
-// is redacted. The Result is the zero value exactly when Invoke refused
-// before trying the call (a bad cfg, an unknown tool, the policy, invalid
-// arguments); once the call is tried it is set, even on failure.
-func Invoke(ctx context.Context, cfg ServerConfig, tool string, args map[string]any, opts InvokeOptions) (Result, error) {
-	mc, client, err := build(ctx, cfg)
-	if err != nil {
-		return Result{}, err
+// Invoke makes one call to a tool of the server (by name or operation key),
+// with its policy, credential, fixed params, network settings and
+// redaction, reusing its clients. It is out-of-band: no rate limit applies
+// and nothing is recorded. It refuses a denied tool, and one that needs
+// confirmation unless opts.Confirmed. The error is non-nil when the call is
+// refused or its arguments are invalid, and when it fails getting a
+// credential or on the network: then the CallResult says what the model
+// would see, and the error matches ErrPrivateAddress, ErrRedirectBlocked,
+// ErrTooManyRedirects, the context's error or the credential source's error
+// with errors.Is. Its text is redacted. The CallResult is the zero value
+// exactly when Invoke refused before trying the call (a closed server, an
+// unknown tool, the policy, invalid arguments); once the call is tried it is
+// set, even on failure. Close cancels a call in flight. Calls may run at once.
+func (s *Server) Invoke(ctx context.Context, tool string, args map[string]any, opts InvokeOptions) (CallResult, error) {
+	if s.ctx.Err() != nil {
+		return CallResult{}, http.ErrServerClosed
 	}
-	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
+	mc, client := &s.cfg, s.client
 	var st mcpserver.Tool
 	found := false
 	for _, t := range mc.Tools {
@@ -96,28 +101,28 @@ func Invoke(ctx context.Context, cfg ServerConfig, tool string, args map[string]
 		}
 	}
 	if !found {
-		return Result{}, fmt.Errorf("no tool %q in the selection", tool)
+		return CallResult{}, fmt.Errorf("no tool %q in the selection", tool)
 	}
 	t := st.Tool
 	switch dec := policy.Check(t.Safety, mc.Mode, st.Override); dec.Decision {
 	case policy.Allow:
 	case policy.Confirm:
 		if !opts.Confirmed {
-			return Result{}, fmt.Errorf("%s: %s and needs confirmation (InvokeOptions.Confirmed)", t.Name, dec.Reason)
+			return CallResult{}, fmt.Errorf("%s: %s and needs confirmation (InvokeOptions.Confirmed)", t.Name, dec.Reason)
 		}
 	default:
-		return Result{}, fmt.Errorf("%s: denied by policy: %s", t.Name, dec.Reason)
+		return CallResult{}, fmt.Errorf("%s: denied by policy: %s", t.Name, dec.Reason)
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return Result{}, fmt.Errorf("%s: %w", t.Name, err)
+		return CallResult{}, fmt.Errorf("%s: %w", t.Name, err)
 	}
 	if err := schema.NewValidator(t).Validate(raw); err != nil {
-		return Result{}, errors.New(mc.Redactor.String(t.Name + ": " + err.Error()))
+		return CallResult{}, errors.New(mc.Redactor.String(t.Name + ": " + err.Error()))
 	}
 	decoded, err := schema.DecodeArgs(raw)
 	if err != nil {
-		return Result{}, fmt.Errorf("%s: %w", t.Name, err)
+		return CallResult{}, fmt.Errorf("%s: %w", t.Name, err)
 	}
 
 	// Capture why a call failed before any response, for errors.Is.
@@ -151,16 +156,41 @@ func Invoke(ctx context.Context, cfg ServerConfig, tool string, args map[string]
 	}
 	r := invoke.Perform(ctx, invoke.Deps{Proto: mc.Proto, Doer: doer, Cred: cred, Endpoint: mc.Endpoint, Redactor: mc.Redactor},
 		t, decoded, st.Fields)
-	res := Result{Code: r.Code, Status: r.Status, IsError: r.IsError, Text: r.Text}
+	res := CallResult{Code: r.Code, Status: r.Status, IsError: r.IsError, Text: r.Text}
 	if cause != nil {
 		return res, callError{msg: r.Text, causes: cause}
 	}
 	return res, nil
 }
 
+// Tools returns the tools the server lists, as the model sees them (final
+// names, without the fixed and credential params, the mode and "deny"
+// policies applied), in tools/list order. They are copies: changing them
+// changes nothing in the server.
+func (s *Server) Tools() []model.Tool {
+	var out []model.Tool
+	_ = json.Unmarshal(s.tools, &out) // NewServer encoded them, so this can't fail; decoding makes a deep copy
+	return out
+}
+
+// listedJSON is the tools mc lists, in tools/list order (the MCP SDK sorts
+// by name), as the JSON a manifest stores them in.
+func listedJSON(mc mcpserver.Config) ([]byte, error) {
+	out := []model.Tool{}
+	for _, st := range mc.Tools {
+		if policy.Lists(st.Tool.Safety, mc.Mode) && st.Override != policy.OverrideDeny {
+			t := st.Tool
+			t.Params = slices.DeleteFunc(slices.Clone(t.Params), func(p model.Param) bool { return p.Hidden })
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b model.Tool) int { return strings.Compare(a.Name, b.Name) })
+	return json.Marshal(out)
+}
+
 // traced is req as Trace shows it, redacted.
-func traced(req *http.Request, red *redact.Redactor) Request {
-	r := Request{Method: req.Method, URL: red.URL(req.URL), Header: red.Header(req.Header)}
+func traced(req *http.Request, red *redact.Redactor) TracedRequest {
+	r := TracedRequest{Method: req.Method, URL: red.URL(req.URL), Header: red.Header(req.Header)}
 	if req.GetBody != nil {
 		if body, err := req.GetBody(); err == nil {
 			data, _ := io.ReadAll(body)

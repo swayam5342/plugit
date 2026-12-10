@@ -86,7 +86,7 @@ func parseEndpoint(raw, what string) (*url.URL, error) {
 
 // InsecureEndpoint reports whether a credential sent to raw would cross the
 // network unencrypted: raw is a plain-http URL whose host isn't localhost or
-// a loopback IP. NewServer, Invoke and Fetch refuse to send credentials
+// a loopback IP. NewServer and Fetch refuse to send credentials
 // there unless NetworkOptions.AllowInsecure; OAuth URLs never may be. An
 // unparsable URL is false (the endpoint checks refuse it).
 func InsecureEndpoint(raw string) bool {

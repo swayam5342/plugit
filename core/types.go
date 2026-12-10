@@ -103,16 +103,16 @@ type Credential struct {
 }
 
 // Close releases what the source opened for c (an OAuth token client's
-// connections). NewServer, Invoke and Fetch close the credentials they get;
-// a caller that calls CredentialSource.Credential itself closes it when
-// done. It is safe on any Credential.
+// connections). A Server (on Close) and Fetch close the credentials they
+// get; a caller that calls CredentialSource.Credential itself closes it
+// when done. It is safe on any Credential.
 func (c Credential) Close() {
 	if c.release != nil {
 		c.release()
 	}
 }
 
-// CredentialSource supplies the server's credential. NewServer and Invoke
+// CredentialSource supplies the server's credential. NewServer and Fetch
 // call it once.
 type CredentialSource interface {
 	Credential(ctx context.Context) (Credential, error)

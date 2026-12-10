@@ -93,13 +93,12 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 		return err
 	}
 	// Build the server once, as serve would, so a setup error shows before
-	// any call and its warnings show once; calls then log nothing more.
+	// any call and its warnings show once; every call of the session uses it.
 	srv, err := newServer(ctx, a)
 	if err != nil {
 		return err
 	}
-	_ = srv.Close()
-	a.server.Logger = nil
+	defer func() { _ = srv.Close() }()
 	raw, err := findTool(a.server.Selected.Tools(), toolName, a.toolset)
 	if err != nil {
 		return err
@@ -121,7 +120,9 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 		// The form asks for the confirmation itself before it sends.
 		return d.form(ctx, tui.TryInput{API: a.cfg.Name, Tool: raw, Hidden: a.hidden, Mode: a.cfg.PolicyMode(), Confirm: confirm,
 			Describe: core.Describe,
-			Send:     func(ctx context.Context, values map[string]string) tui.TryResult { return formSend(ctx, a, t, values) }})
+			Send: func(ctx context.Context, values map[string]string) tui.TryResult {
+				return formSend(ctx, a, srv, t, values)
+			}})
 	}
 
 	if decision == "confirm" {
@@ -140,7 +141,7 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 		}
 	}
 
-	r, err := callTool(ctx, a, t, f.args, d.out)
+	r, err := callTool(ctx, srv, t, f.args, d.out)
 	if err != nil {
 		return err
 	}
@@ -156,21 +157,21 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 // callTool turns name=value arguments into a call of t (prepared) and makes
 // it, writing the redacted request to reqOut. Policy has already been
 // checked, and a confirmation asked for, so the call is Confirmed.
-func callTool(ctx context.Context, a *active, t model.Tool, kv []string, reqOut io.Writer) (core.Result, error) {
+func callTool(ctx context.Context, srv *core.Server, t model.Tool, kv []string, reqOut io.Writer) (core.CallResult, error) {
 	args, err := parseTryArgs(t, kv)
 	if err != nil {
-		return core.Result{}, fmt.Errorf("%s: %w", t.Name, err)
+		return core.CallResult{}, fmt.Errorf("%s: %w", t.Name, err)
 	}
 	printed := false
 	var werr error
-	r, err := core.Invoke(ctx, a.server, t.Name, args, core.InvokeOptions{Confirmed: true, Trace: func(req core.Request) {
+	r, err := srv.Invoke(ctx, t.Name, args, core.InvokeOptions{Confirmed: true, Trace: func(req core.TracedRequest) {
 		printed = true
 		if werr == nil {
 			werr = printRequest(reqOut, req)
 		}
 	}})
-	if err != nil && r == (core.Result{}) {
-		return r, err // the zero Result: refused before trying the call (Invoke's contract)
+	if err != nil && r == (core.CallResult{}) {
+		return r, err // the zero CallResult: refused before trying the call (Invoke's contract)
 	}
 	if werr != nil {
 		return r, werr
@@ -185,13 +186,13 @@ func callTool(ctx context.Context, a *active, t model.Tool, kv []string, reqOut 
 
 // formSend is the Try it screen's Send: field values as typed become
 // name=value arguments, exactly as with --arg.
-func formSend(ctx context.Context, a *active, t model.Tool, values map[string]string) tui.TryResult {
+func formSend(ctx context.Context, a *active, srv *core.Server, t model.Tool, values map[string]string) tui.TryResult {
 	kv := make([]string, 0, len(values))
 	for _, k := range slices.Sorted(maps.Keys(values)) {
 		kv = append(kv, k+"="+values[k])
 	}
 	var req bytes.Buffer
-	r, err := callTool(ctx, a, t, kv, &req)
+	r, err := callTool(ctx, srv, t, kv, &req)
 	if err != nil {
 		return tui.TryResult{Request: a.redact(req.String()), Err: a.redact(err.Error())}
 	}
@@ -262,7 +263,7 @@ func isStringParam(t model.Tool, name string) bool {
 
 // printRequest writes req (already redacted) as try shows it: the method
 // and URL, the headers, and the body up to maxShownBody bytes.
-func printRequest(w io.Writer, req core.Request) error {
+func printRequest(w io.Writer, req core.TracedRequest) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "→ %s %s\n", req.Method, req.URL)
 	for _, k := range slices.Sorted(maps.Keys(req.Header)) {

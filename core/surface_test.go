@@ -101,10 +101,15 @@ func TestSurface(t *testing.T) {
 		RateLimit:   "100/min", Recorder: rec, LogArgs: "redacted", LogPreview: true,
 		Now: time.Now, Logger: nil,
 	}
-	var res core.Result
-	var traced []core.Request
-	trace := func(r core.Request) { traced = append(traced, r) }
-	if res, err = core.Invoke(ctx, cfg, "pet", map[string]any{"petId": 7}, core.InvokeOptions{Confirmed: false, Trace: trace}); err != nil || res.IsError ||
+	var srv *core.Server
+	srv, err = core.NewServer(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res core.CallResult
+	var traced []core.TracedRequest
+	trace := func(r core.TracedRequest) { traced = append(traced, r) }
+	if res, err = srv.Invoke(ctx, "pet", map[string]any{"petId": 7}, core.InvokeOptions{Confirmed: false, Trace: trace}); err != nil || res.IsError ||
 		!strings.Contains(res.Text, `"id": 7`) || strings.Contains(res.Text, "rex") || res.Code == "" || res.Status != http.StatusOK {
 		t.Fatalf("Invoke = %+v, %v", res, err)
 	}
@@ -112,15 +117,13 @@ func TestSurface(t *testing.T) {
 		strings.Contains(traced[0].Header.Get("X-Api-Key"), "test-token-123") || traced[0].Body != nil {
 		t.Errorf("Trace = %+v", traced)
 	}
+	if tools := srv.Tools(); len(tools) != 1 || tools[0].Name != "pet" {
+		t.Errorf("Tools = %+v", tools)
+	}
 	if d, why := core.Decide(model.Write, "confirm-writes", ""); d != "confirm" || why == "" {
 		t.Errorf("Decide = %q %q", d, why)
 	}
 
-	var srv *core.Server
-	srv, err = core.NewServer(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if srv.Handler() == nil {
 		t.Error("no Handler")
 	}
@@ -173,7 +176,7 @@ func TestSurface(t *testing.T) {
 	select {
 	case c := <-rec.got:
 		_, _, _, _, _, _, _, _, _, _, _, _ = c.Time, c.API, c.Toolset, c.Tool, c.Op, c.Outcome, c.Code, c.Duration, c.Bytes, c.Args, c.Preview, c.Error
-	default: // Invoke records nothing, and the server served no call
+	default: // Invoke records nothing, and the server served no MCP call
 	}
 
 	for _, e := range []error{core.ErrUnsupportedFormat, core.ErrInvalidSpec, core.ErrUnsupportedSpec, core.ErrParseTimeout,
