@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,25 +29,53 @@ import (
 
 // Decide is policy.Check for every safety, mode and override, by name.
 func TestDecideMatchesPolicy(t *testing.T) {
-	names := map[policy.Decision]string{policy.Allow: "allow", policy.Confirm: "confirm", policy.Deny: "deny"}
+	names := map[policy.Decision]core.Decision{policy.Allow: core.DecisionAllow, policy.Confirm: core.DecisionConfirm, policy.Deny: core.DecisionDeny}
 	for _, s := range []model.Safety{model.ReadOnly, model.Write, model.Destructive} {
 		for _, mode := range []policy.Mode{policy.ReadOnly, policy.ConfirmWrites, policy.Full} {
-			for _, o := range []string{"", "allow", "confirm", "deny"} {
-				po, _ := policy.ParseOverride(o)
+			for _, o := range []core.Policy{"", core.PolicyAllow, core.PolicyConfirm, core.PolicyDeny} {
+				po, _ := policy.ParseOverride(string(o))
 				want := policy.Check(s, mode, po)
-				if d, why := core.Decide(s, string(mode), o); d != names[want.Decision] || why != want.Reason {
+				if d, why := core.Decide(s, core.Mode(mode), o); d != names[want.Decision] || why != want.Reason {
 					t.Errorf("Decide(%v, %s, %q) = %q %q, want %q %q", s, mode, o, d, why, names[want.Decision], want.Reason)
 				}
 			}
 		}
 	}
-	if d, _ := core.Decide(model.Write, "", ""); d != "deny" {
+	if d, _ := core.Decide(model.Write, "", ""); d != core.DecisionDeny {
 		t.Errorf(`Decide with mode "" = %q, want read-only's deny`, d)
 	}
-	for _, bad := range [][2]string{{"yolo", ""}, {"full", "never"}} {
-		if d, why := core.Decide(model.ReadOnly, bad[0], bad[1]); d != "deny" || why == "" {
-			t.Errorf("Decide(%q, %q) = %q %q, want deny with a reason", bad[0], bad[1], d, why)
+	for _, bad := range []struct {
+		mode core.Mode
+		p    core.Policy
+	}{{"yolo", ""}, {core.ModeFull, "never"}} {
+		if d, why := core.Decide(model.ReadOnly, bad.mode, bad.p); d != core.DecisionDeny || why == "" {
+			t.Errorf("Decide(%q, %q) = %q %q, want deny with a reason", bad.mode, bad.p, d, why)
 		}
+	}
+}
+
+// "" is read-only in every facade function that takes a mode: the same
+// answers as ModeReadOnly, and CheckMode accepts it.
+func TestEmptyModeIsReadOnlyEverywhere(t *testing.T) {
+	cases := map[string]func(core.Mode) string{
+		"CheckMode": func(m core.Mode) string { return fmt.Sprint(core.CheckMode(m)) },
+	}
+	for _, s := range []model.Safety{model.ReadOnly, model.Write, model.Destructive} {
+		cases[fmt.Sprintf("ModeLists(%v)", s)] = func(m core.Mode) string { return fmt.Sprint(core.ModeLists(s, m)) }
+		for _, p := range []core.Policy{"", core.PolicyAllow, core.PolicyConfirm, core.PolicyDeny} {
+			cases[fmt.Sprintf("Decide(%v, %q)", s, p)] = func(m core.Mode) string {
+				d, why := core.Decide(s, m, p)
+				return string(d) + " " + why
+			}
+		}
+	}
+	for name, f := range cases {
+		if got, want := f(""), f(core.ModeReadOnly); got != want {
+			t.Errorf(`%s: "" gives %q, read-only gives %q`, name, got, want)
+		}
+	}
+	if err := core.CheckMode(""); err != nil {
+		t.Errorf(`CheckMode("") = %v, want nil (the default, read-only)`, err)
 	}
 }
 

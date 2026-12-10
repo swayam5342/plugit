@@ -174,7 +174,8 @@ server, credential, recorder and rate limit per tenant.
 |---|---|
 | `Select` | Applies a `Selection` to a manifest's tools: final names, descriptions and per-tool settings. Fails on a clashing or overlong name, or an override that doesn't parse |
 | `Selection` | Which tools are served: keys with their overrides, narrowed by tags, methods (REST only) and safety classes |
-| `Override` | One tool's name, description, policy (`allow`, `confirm`, `deny`: it can tighten the server's mode, never lift it), rate limit, response fields and ignored lint rules |
+| `Override` | One tool's name, description, `Policy`, rate limit, response fields and ignored lint rules |
+| `Policy` | An `Override`'s per-tool policy: `""` (the mode decides), `PolicyAllow`, `PolicyConfirm` or `PolicyDeny`. It can tighten the server's mode, never lift it |
 | `Selected` | The result of `Select`. `Selected.Tools` returns the tools with their final names; `Selected.Missing` returns the listed keys the manifest no longer has |
 
 ### Serving
@@ -182,11 +183,12 @@ server, credential, recorder and rate limit per tenant.
 | Name | What it does |
 |---|---|
 | `NewServer` | Builds a `Server` from a `ServerConfig`. It calls the `CredentialSource` once |
-| `ServerConfig` | The manifest and selection, the policy mode, the `Endpoint` (credentials go only to its origin), credentials, fixed params, network settings, a server-wide rate limit, the recorder and its settings, a logger |
+| `ServerConfig` | The manifest and selection, the policy `Mode`, the `Endpoint` (credentials go only to its origin), credentials, fixed params, network settings, a server-wide rate limit, the recorder and its settings, a logger |
 | `Server` | One MCP server. It may serve several sessions at once. It is bound to the context `NewServer` got |
 | `Server.ServeStdio` | Serves one session over a reader and writer (newline-delimited JSON-RPC). Nothing else is written to the writer |
 | `Server.Handler` | An `http.Handler` serving MCP over Streamable HTTP. It has **no access control** (section 4) |
 | `Server.ServeLoopback` | Serves Streamable HTTP on a loopback address with a bearer token, a Host check and an Origin check, for one local client |
+| `Mode` | A policy mode: `ModeReadOnly` (also `""`, everywhere), `ModeConfirmWrites` or `ModeFull` |
 | `Server.Close` | Stops the server: sessions end, in-flight calls are cancelled, and serving is refused from then on |
 | `ListenAddr` | Checks and normalizes a `Server.ServeLoopback` address (loopback only) |
 | `NetworkOptions` | The upstream network settings; the zero value is the safe default (section 4) |
@@ -202,7 +204,8 @@ server, credential, recorder and rate limit per tenant.
 | `InvokeOptions` | `Confirmed` allows a tool the policy asks to confirm (never a denied one); `Trace` gets a redacted copy of each request |
 | `TracedRequest` | An outgoing request as `InvokeOptions.Trace` shows it: every secret masked |
 | `CallResult` | A call's outcome as the model would see it: code, HTTP status, error flag and the shaped, redacted text. The zero value means the call was refused before it was tried |
-| `Decide` | What a server in a mode does with a tool of a safety class and policy: `allow`, `confirm` or `deny`, and why |
+| `Decide` | What a server in a mode does with a tool of a safety class and policy, and why |
+| `Decision` | `Decide`'s answer: `DecisionAllow`, `DecisionConfirm` (it asks first) or `DecisionDeny` |
 | `Fetch` | Sends one request that isn't a tool call (a GraphQL introspection query) through the hardened client, with the credential bound to the endpoint origin. Refuses a body that contains a secret |
 | `FetchOptions` | `Fetch`'s endpoint, credentials, extra secrets and network settings |
 | `Redact` | Masks given secrets (raw, percent-encoded, base64, JSON-escaped) and well-known token formats in a string |
@@ -228,8 +231,8 @@ app can check its own settings first and name the bad field.
 
 | Name | What it does |
 |---|---|
-| `CheckMode` | Is the string a policy mode: `read-only`, `confirm-writes` or `full` |
-| `CheckPolicy` | Is the string an `Override` policy |
+| `CheckMode` | Is the value a policy `Mode` (`""` is valid: read-only) |
+| `CheckPolicy` | Is the value an `Override` `Policy` |
 | `CheckRate` | Is the string a rate limit: `N/sec`, `N/min` or `N/hour` |
 | `CheckProtocol` | Does this build serve the protocol (otherwise the error wraps `ErrProtocolUnsupported`) |
 | `ValidateResponseFields` | Is the list an `Override`'s response fields |

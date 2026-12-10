@@ -105,13 +105,13 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 	}
 	t := core.Prepare(raw, a.hidden)
 
-	decision, reason := core.Decide(t.Safety, a.cfg.PolicyMode(), a.cfg.Toolsets[a.toolset].Tools[string(t.Key)].Policy)
-	if decision == "deny" {
+	decision, reason := core.Decide(t.Safety, core.Mode(a.cfg.PolicyMode()), a.cfg.Toolsets[a.toolset].Tools[string(t.Key)].Policy)
+	if decision == core.DecisionDeny {
 		return fmt.Errorf("%s: denied by policy: %s (see policy.mode and the toolset's policy overrides in plugit.yaml)", t.Name, reason)
 	}
 	if d.form != nil && len(f.args) == 0 {
 		confirm := ""
-		if decision == "confirm" && !f.yes {
+		if decision == core.DecisionConfirm && !f.yes {
 			confirm = "This tool needs confirmation"
 			if reason != "" {
 				confirm = strings.ToUpper(reason[:1]) + reason[1:]
@@ -125,7 +125,7 @@ func tryTool(ctx context.Context, s serveSettings, toolName string, f tryFlags, 
 			}})
 	}
 
-	if decision == "confirm" {
+	if decision == core.DecisionConfirm {
 		ok := f.yes
 		if !ok && d.confirm == nil {
 			return fmt.Errorf("%s: %s and needs confirmation: run it from a terminal, or pass --yes", t.Name, reason)

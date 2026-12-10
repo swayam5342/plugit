@@ -24,6 +24,10 @@ func TestRunSettingsDefaults(t *testing.T) {
 	if s.mode != "read-only" || s.maxTools != 40 || s.timeout != 30*time.Second || s.allowPrivate || s.allowInsecure {
 		t.Errorf("defaults = %+v", s)
 	}
+	// An empty --mode is the default, as everywhere in core.
+	if s, err := resolveRunSettings(runFlags{spec: "api.json"}, map[string]bool{"mode": true}, env(nil)); err != nil || s.mode != "read-only" {
+		t.Errorf(`--mode "": mode %q, err %v; want read-only`, s.mode, err)
+	}
 }
 
 func TestRunSettingsPrecedence(t *testing.T) {

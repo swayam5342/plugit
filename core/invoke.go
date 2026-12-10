@@ -1,7 +1,6 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,26 +48,25 @@ type TracedRequest struct {
 }
 
 // Decide is what a server in mode does with a call to a tool of safety s
-// whose Override.Policy is policy: "allow", "confirm" (it asks first) or
-// "deny", and why for the last two. mode "" is read-only; a mode or policy
-// that doesn't parse denies.
-func Decide(s model.Safety, mode, policyName string) (decision, reason string) {
-	m, err := policy.ParseMode(cmp.Or(mode, string(policy.ReadOnly)))
+// whose Override.Policy is p, and why when it isn't DecisionAllow. mode ""
+// is read-only; a mode or policy that doesn't parse denies.
+func Decide(s model.Safety, mode Mode, p Policy) (Decision, string) {
+	m, err := mode.parse()
 	if err != nil {
-		return "deny", err.Error()
+		return DecisionDeny, err.Error()
 	}
-	o, err := policy.ParseOverride(policyName)
+	o, err := policy.ParseOverride(string(p))
 	if err != nil {
-		return "deny", err.Error()
+		return DecisionDeny, err.Error()
 	}
 	d := policy.Check(s, m, o)
 	switch d.Decision {
 	case policy.Allow:
-		return "allow", d.Reason
+		return DecisionAllow, d.Reason
 	case policy.Confirm:
-		return "confirm", d.Reason
+		return DecisionConfirm, d.Reason
 	}
-	return "deny", d.Reason
+	return DecisionDeny, d.Reason
 }
 
 // Invoke makes one call to a tool of the server (by name or operation key),

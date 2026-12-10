@@ -33,15 +33,15 @@ func errText(err error) string {
 // the same verdicts and the same messages (config's errors pin them), and
 // policy errors stay errors.Is ErrInvalidPolicy.
 func TestSettingChecksMatchLibrary(t *testing.T) {
-	for _, s := range []string{"", "read-only", "confirm-writes", "full", "yolo", "Read-Only"} {
+	for _, s := range []string{"read-only", "confirm-writes", "full", "yolo", "Read-Only"} { // "": TestEmptyModeIsReadOnlyEverywhere
 		_, want := policy.ParseMode(s)
-		if got := CheckMode(s); errText(got) != errText(want) || (got != nil && !errors.Is(got, ErrInvalidPolicy)) {
+		if got := CheckMode(Mode(s)); errText(got) != errText(want) || (got != nil && !errors.Is(got, ErrInvalidPolicy)) {
 			t.Errorf("CheckMode(%q) = %v, want %v", s, got, want)
 		}
 	}
 	for _, s := range []string{"", "allow", "confirm", "deny", "never"} {
 		_, want := policy.ParseOverride(s)
-		if got := CheckPolicy(s); errText(got) != errText(want) || (got != nil && !errors.Is(got, ErrInvalidPolicy)) {
+		if got := CheckPolicy(Policy(s)); errText(got) != errText(want) || (got != nil && !errors.Is(got, ErrInvalidPolicy)) {
 			t.Errorf("CheckPolicy(%q) = %v, want %v", s, got, want)
 		}
 	}
@@ -155,11 +155,11 @@ func TestToolDisplayMatchesLibrary(t *testing.T) {
 	}
 	for _, s := range []model.Safety{model.ReadOnly, model.Write, model.Destructive} {
 		for _, mode := range []string{"read-only", "confirm-writes", "full", "yolo"} {
-			if got, want := ModeLists(s, mode), policy.Lists(s, policy.Mode(mode)); got != want {
+			if got, want := ModeLists(s, Mode(mode)), policy.Lists(s, policy.Mode(mode)); got != want {
 				t.Errorf("ModeLists(%v, %q) = %v, want %v", s, mode, got, want)
 			}
 		}
-		if ModeLists(s, "") != ModeLists(s, "read-only") {
+		if ModeLists(s, "") != ModeLists(s, ModeReadOnly) {
 			t.Errorf("ModeLists(%v, \"\") isn't read-only's", s)
 		}
 	}

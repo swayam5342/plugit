@@ -21,7 +21,7 @@ import (
 var errTooManyTools = errors.New("too many tools selected")
 
 // defaultMode is the policy mode when none is given: the safe one.
-const defaultMode = "read-only"
+const defaultMode = string(core.ModeReadOnly)
 
 const defaultMaxTools = 40
 
@@ -73,8 +73,8 @@ func resolveRunSettings(f runFlags, changed map[string]bool, lookup func(string)
 		return s, errors.New("no spec given: pass a file or URL, or set PLUGIT_SPEC")
 	}
 
-	s.mode = str("mode", f.mode, "PLUGIT_MODE", defaultMode)
-	if err := core.CheckMode(s.mode); err != nil {
+	s.mode = cmp.Or(str("mode", f.mode, "PLUGIT_MODE", defaultMode), defaultMode) // --mode "" is the default
+	if err := core.CheckMode(core.Mode(s.mode)); err != nil {
 		return s, err
 	}
 
@@ -323,7 +323,7 @@ func selectTools(all []model.Tool, proto model.Protocol, mode string, tags, meth
 	}
 	var out []model.Tool
 	for _, t := range all {
-		if !core.ModeLists(t.Safety, mode) {
+		if !core.ModeLists(t.Safety, core.Mode(mode)) {
 			continue
 		}
 		if len(tags) > 0 && !slices.ContainsFunc(t.Tags, func(tag string) bool {

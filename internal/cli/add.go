@@ -100,10 +100,10 @@ the credential) instead of reading a schema file.`,
 				return err
 			}
 			s.name, s.spec = args[0], args[1]
-			if err := core.CheckMode(mode); err != nil {
+			if err := core.CheckMode(core.Mode(mode)); err != nil {
 				return err
 			}
-			s.mode = mode
+			s.mode = cmp.Or(mode, defaultMode) // --mode "" is the default
 			d := addDeps{
 				paths:    p,
 				out:      cmd.OutOrStdout(),
@@ -445,7 +445,7 @@ func initialSelection(tools []model.Tool, mode string) config.Toolset {
 	ts := config.Toolset{Tools: map[string]config.ToolOverride{}}
 	var listable []model.Tool
 	for _, t := range tools {
-		if core.ModeLists(t.Safety, mode) {
+		if core.ModeLists(t.Safety, core.Mode(mode)) {
 			listable = append(listable, t)
 		}
 	}

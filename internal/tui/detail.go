@@ -90,7 +90,7 @@ func (p *Picker) detailBody(w int) []string {
 		meta = append(meta, th.Warn.Render("deprecated"))
 	}
 	if o := p.over[t.Key]; o.Policy != "" {
-		meta = append(meta, "policy: "+th.policy(o.Policy).Render(safe(o.Policy)))
+		meta = append(meta, "policy: "+th.policy(o.Policy).Render(safe(string(o.Policy))))
 	}
 	add("  " + th.Dim.Render(strings.Join(meta, " · ")))
 

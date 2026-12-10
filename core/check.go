@@ -24,25 +24,60 @@ const MaxNameLen = naming.MaxNameLen
 // Override's Description to it.
 const MaxDescription = naming.DefaultMaxDescription
 
+// Mode is a server's policy mode. "" is ModeReadOnly, everywhere.
+type Mode string
+
+// The policy modes.
+const (
+	ModeReadOnly      Mode = "read-only"      // lists and runs read-only tools only
+	ModeConfirmWrites Mode = "confirm-writes" // asks before each write
+	ModeFull          Mode = "full"           // runs every tool
+)
+
+// parse is m as the library's mode ("" is read-only).
+func (m Mode) parse() (policy.Mode, error) { return policy.ParseMode(string(cmp.Or(m, ModeReadOnly))) }
+
+// Policy is an Override's per-tool policy: "" (the mode decides),
+// PolicyAllow, PolicyConfirm or PolicyDeny. It can tighten the server's
+// mode, never lift it.
+type Policy string
+
+// The per-tool policies.
+const (
+	PolicyAllow   Policy = "allow"
+	PolicyConfirm Policy = "confirm"
+	PolicyDeny    Policy = "deny"
+)
+
+// Decision is what a server does with a call: Decide's answer.
+type Decision string
+
+// The decisions.
+const (
+	DecisionAllow   Decision = "allow"
+	DecisionConfirm Decision = "confirm" // it asks first
+	DecisionDeny    Decision = "deny"
+)
+
 // ModeLists reports whether a server in mode lists a tool of safety s: the
 // mode allows it or asks to confirm it ("" is read-only). An Override's
-// Policy "deny" hides a tool in any mode.
-func ModeLists(s model.Safety, mode string) bool {
-	return policy.Lists(s, policy.Mode(cmp.Or(mode, string(policy.ReadOnly))))
+// PolicyDeny hides a tool in any mode.
+func ModeLists(s model.Safety, mode Mode) bool {
+	return policy.Lists(s, policy.Mode(cmp.Or(mode, ModeReadOnly)))
 }
 
-// CheckMode reports whether mode is a policy mode: "read-only",
-// "confirm-writes" or "full". "" is refused (ServerConfig's zero Mode is a
-// default, not a value). The error wraps ErrInvalidPolicy.
-func CheckMode(mode string) error {
-	_, err := policy.ParseMode(mode)
+// CheckMode reports whether mode is a policy mode: "" (the default,
+// read-only), ModeReadOnly, ModeConfirmWrites or ModeFull. The error wraps
+// ErrInvalidPolicy.
+func CheckMode(mode Mode) error {
+	_, err := mode.parse()
 	return err
 }
 
-// CheckPolicy reports whether p is an Override.Policy: "", "allow",
-// "confirm" or "deny". The error wraps ErrInvalidPolicy.
-func CheckPolicy(p string) error {
-	_, err := policy.ParseOverride(p)
+// CheckPolicy reports whether p is an Override.Policy: "", PolicyAllow,
+// PolicyConfirm or PolicyDeny. The error wraps ErrInvalidPolicy.
+func CheckPolicy(p Policy) error {
+	_, err := policy.ParseOverride(string(p))
 	return err
 }
 

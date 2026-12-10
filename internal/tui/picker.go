@@ -307,7 +307,7 @@ func (p *Picker) recompute() {
 		if t.Safety != model.ReadOnly {
 			p.writes++
 		}
-		if core.ModeLists(t.Safety, p.policyMode) && p.over[t.Key].Policy != "deny" {
+		if core.ModeLists(t.Safety, core.Mode(p.policyMode)) && p.over[t.Key].Policy != core.PolicyDeny {
 			p.offered++
 			p.budget += n
 		}

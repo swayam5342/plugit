@@ -26,7 +26,7 @@ func TestInvokeConfirmedNeverOverridesDeny(t *testing.T) {
 	m := load(t)
 	key := model.NewOpKey("POST", "/pet")
 	up, hits := upstream(t, nil)
-	srv := func(mode, pol string) *core.Server {
+	srv := func(mode core.Mode, pol core.Policy) *core.Server {
 		sel, err := core.Select(m, core.Selection{Tools: map[model.OpKey]core.Override{key: {Policy: pol}}}, "")
 		if err != nil {
 			t.Fatal(err)
@@ -35,17 +35,19 @@ func TestInvokeConfirmedNeverOverridesDeny(t *testing.T) {
 	}
 	args := map[string]any{"name": "rex", "photoUrls": []any{}}
 	for _, tc := range []struct {
-		mode, policy string
-		confirmed    bool
-		want         string // "" calls upstream
+		mode      core.Mode
+		policy    core.Policy
+		confirmed bool
+		want      string // "" calls upstream
 	}{
-		{"confirm-writes", "", false, "needs confirmation"},
-		{"confirm-writes", "", true, ""},
-		{"full", "confirm", false, "needs confirmation"},
-		{"full", "confirm", true, ""},
-		{"read-only", "", true, "denied"},
-		{"full", "deny", true, "denied"},
-		{"confirm-writes", "deny", true, "denied"},
+		{core.ModeConfirmWrites, "", false, "needs confirmation"},
+		{core.ModeConfirmWrites, "", true, ""},
+		{core.ModeFull, core.PolicyConfirm, false, "needs confirmation"},
+		{core.ModeFull, core.PolicyConfirm, true, ""},
+		{core.ModeReadOnly, "", true, "denied"},
+		{"", "", true, "denied"},
+		{core.ModeFull, core.PolicyDeny, true, "denied"},
+		{core.ModeConfirmWrites, core.PolicyDeny, true, "denied"},
 	} {
 		before := hits.Load()
 		r, err := srv(tc.mode, tc.policy).Invoke(t.Context(), "addPet", args, core.InvokeOptions{Confirmed: tc.confirmed})

@@ -34,7 +34,7 @@ type ServerConfig struct {
 	API, Toolset string
 	Manifest     *model.Manifest
 	Selected     Selected
-	Mode         string // "read-only" (also ""), "confirm-writes" or "full"
+	Mode         Mode   // "" is ModeReadOnly
 	Endpoint     string // the upstream base URL; credentials go only to its origin
 	Credentials  CredentialSource
 	Fixed        []Fixed
@@ -174,12 +174,9 @@ func build(ctx context.Context, cfg ServerConfig) (mcpserver.Config, upstream, e
 	if m == nil {
 		return mc, nil, errors.New("server: no Manifest")
 	}
-	mode := policy.ReadOnly
-	if cfg.Mode != "" {
-		var err error
-		if mode, err = policy.ParseMode(cfg.Mode); err != nil {
-			return mc, nil, err
-		}
+	mode, err := cfg.Mode.parse()
+	if err != nil {
+		return mc, nil, err
 	}
 	switch cfg.LogArgs {
 	case "", string(mcpserver.LogArgsNone), string(mcpserver.LogArgsRedacted), string(mcpserver.LogArgsFull):

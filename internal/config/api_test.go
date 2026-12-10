@@ -153,6 +153,19 @@ func TestParseAPIDefaults(t *testing.T) {
 	}
 }
 
+// policy.mode accepts and refuses what it did before core.CheckMode took
+// "": an empty mode is the default, read-only (applyDefaults), and an
+// unknown one is refused (TestParseAPIRejects "bad mode").
+func TestParseAPIEmptyModeIsReadOnly(t *testing.T) {
+	c, err := ParseAPI([]byte(minimalConfig + "policy: {mode: \"\"}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PolicyMode() != "read-only" {
+		t.Errorf(`mode "" loads as %q, want read-only`, c.PolicyMode())
+	}
+}
+
 func TestParseAPIRejects(t *testing.T) {
 	const secret = "test-token-123"
 	base := minimalConfig

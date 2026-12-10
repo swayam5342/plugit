@@ -183,12 +183,12 @@ func (t Toolset) Selection() core.Selection {
 
 // ToolOverride customizes one tool. Empty fields keep the generated value.
 type ToolOverride struct {
-	Name           string   `yaml:"name,omitempty"`
-	Description    string   `yaml:"description,omitempty"`
-	Policy         string   `yaml:"policy,omitempty"`
-	RateLimit      string   `yaml:"rate_limit,omitempty"`
-	ResponseFields []string `yaml:"response_fields,omitempty"`
-	LintIgnore     []string `yaml:"lint_ignore,omitempty"`
+	Name           string      `yaml:"name,omitempty"`
+	Description    string      `yaml:"description,omitempty"`
+	Policy         core.Policy `yaml:"policy,omitempty"`
+	RateLimit      string      `yaml:"rate_limit,omitempty"`
+	ResponseFields []string    `yaml:"response_fields,omitempty"`
+	LintIgnore     []string    `yaml:"lint_ignore,omitempty"`
 }
 
 // IsZero reports whether the override changes nothing.

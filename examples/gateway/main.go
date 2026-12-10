@@ -24,12 +24,12 @@ import (
 // file: token_env names the environment variable that holds the bearer
 // token.
 type tenantFile struct {
-	Spec      string   `json:"spec"`       // path to the API description
-	Endpoint  string   `json:"endpoint"`   // the upstream base URL
-	Mode      string   `json:"mode"`       // "read-only" (also ""), "confirm-writes" or "full"
-	RateLimit string   `json:"rate_limit"` // "N/sec", "N/min" or "N/hour"
-	TokenEnv  string   `json:"token_env"`  // "" sends no credential
-	Safety    []string `json:"safety"`     // which tools to serve; empty is ["read-only"]
+	Spec      string    `json:"spec"`       // path to the API description
+	Endpoint  string    `json:"endpoint"`   // the upstream base URL
+	Mode      core.Mode `json:"mode"`       // "read-only" (also ""), "confirm-writes" or "full"
+	RateLimit string    `json:"rate_limit"` // "N/sec", "N/min" or "N/hour"
+	TokenEnv  string    `json:"token_env"`  // "" sends no credential
+	Safety    []string  `json:"safety"`     // which tools to serve; empty is ["read-only"]
 }
 
 func main() {

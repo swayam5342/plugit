@@ -127,7 +127,7 @@ func (c *API) Validate() error {
 		}
 	}
 
-	if err := core.CheckMode(c.Policy.Mode); err != nil {
+	if err := core.CheckMode(core.Mode(c.Policy.Mode)); err != nil {
 		wrap("policy.mode", err)
 	}
 	if c.Policy.RateLimit != "" {

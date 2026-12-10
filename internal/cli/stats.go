@@ -164,7 +164,7 @@ func apiBudget(p config.Paths, name string, info BuildInfo) string {
 	hidden := hiddenParams(cfg.Auth, cfg.Fixed)
 	n, budget := 0, 0
 	for _, t := range sel.Tools() {
-		if core.ModeLists(t.Safety, cfg.PolicyMode()) && ts.Tools[string(t.Key)].Policy != "deny" {
+		if core.ModeLists(t.Safety, core.Mode(cfg.PolicyMode())) && ts.Tools[string(t.Key)].Policy != core.PolicyDeny {
 			n++
 			budget += core.EstimateToolTokens(t, hidden)
 		}

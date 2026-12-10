@@ -81,7 +81,7 @@ func (p *Picker) rowSegs(r row, cursor bool) []seg {
 	}
 
 	t := p.tools[r.tool]
-	offered := core.ModeLists(t.Safety, p.policyMode)
+	offered := core.ModeLists(t.Safety, core.Mode(p.policyMode))
 	on := p.selected[t.Key]
 	box := seg{"○ ", th.Dim}
 	if on {
@@ -108,7 +108,7 @@ func (p *Picker) rowSegs(r row, cursor bool) []seg {
 		ss = append(ss, seg{"  ✎", th.Accent})
 	}
 	if o := p.over[t.Key]; o.Policy != "" {
-		ss = append(ss, seg{"  " + safe(o.Policy), th.policy(o.Policy)})
+		ss = append(ss, seg{"  " + safe(string(o.Policy)), th.policy(o.Policy)})
 	}
 	if n := len(p.over[t.Key].ResponseFields); n > 0 {
 		unit := "fields"

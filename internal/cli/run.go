@@ -221,7 +221,7 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 	network.Timeout = s.timeout
 	srv, err := core.NewServer(ctx, core.ServerConfig{
 		Name: "plugit-run", Version: d.info.withDefaults().Version,
-		Manifest: m, Selected: sel, Mode: s.mode, Endpoint: baseURL.String(),
+		Manifest: m, Selected: sel, Mode: core.Mode(s.mode), Endpoint: baseURL.String(),
 		Credentials: creds.creds, Fixed: creds.fixed, Network: network, Logger: logger,
 	})
 	if err != nil {

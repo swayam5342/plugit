@@ -134,7 +134,7 @@ func (p *Picker) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		k := p.tools[r.tool].Key
 		o := p.over[k]
-		o.Policy = map[string]string{"": "confirm", "confirm": "deny", "deny": "allow", "allow": ""}[o.Policy]
+		o.Policy = map[core.Policy]core.Policy{"": core.PolicyConfirm, core.PolicyConfirm: core.PolicyDeny, core.PolicyDeny: core.PolicyAllow, core.PolicyAllow: ""}[o.Policy]
 		p.setOverride(k, o)
 	case "s", "ctrl+s":
 		return p.save()

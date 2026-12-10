@@ -7,6 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/swayam5342/plugit/core"
 )
 
 type theme struct {
@@ -77,11 +79,11 @@ func (t theme) pill(m string) string {
 }
 
 // policy colours a per-tool policy override.
-func (t theme) policy(p string) lipgloss.Style {
+func (t theme) policy(p core.Policy) lipgloss.Style {
 	switch p {
-	case "deny":
+	case core.PolicyDeny:
 		return t.Err
-	case "allow":
+	case core.PolicyAllow:
 		return t.OK
 	}
 	return t.Warn

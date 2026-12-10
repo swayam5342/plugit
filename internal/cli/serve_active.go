@@ -76,7 +76,7 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 		toolset: tsName,
 		server: core.ServerConfig{
 			Name: "plugit-" + cfg.Name, Version: d.info.withDefaults().Version, API: cfg.Name, Toolset: tsName,
-			Manifest: m, Selected: sel, Mode: cfg.PolicyMode(), Endpoint: cfg.Endpoint,
+			Manifest: m, Selected: sel, Mode: core.Mode(cfg.PolicyMode()), Endpoint: cfg.Endpoint,
 			Credentials: r.creds, Fixed: r.fixed,
 			Network: core.NetworkOptions{AllowPrivate: cfg.Network.AllowPrivate, AllowInsecure: cfg.Network.AllowInsecure,
 				Timeout: cfg.Network.Timeout, MaxResponseBytes: cfg.Network.MaxResponseBytes},

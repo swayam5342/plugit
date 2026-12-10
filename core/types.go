@@ -16,14 +16,17 @@ import (
 )
 
 // Override customizes one selected tool. Empty fields keep the generated
-// value. Policy is "", "allow", "confirm" or "deny" (it can tighten the
-// server's mode, never lift it); RateLimit is "N/sec", "N/min" or "N/hour";
-// ResponseFields keeps only those fields of a REST tool's result (GraphQL
-// compiles them into its document at Load: LoadOptions.ResponseFields);
-// LintIgnore hides those lint rules for the tool.
+// value. Policy can tighten the server's mode, never lift it; RateLimit is
+// "N/sec", "N/min" or "N/hour"; ResponseFields keeps only those fields of a
+// REST tool's result (GraphQL compiles them into its document at Load:
+// LoadOptions.ResponseFields); LintIgnore hides those lint rules for the
+// tool.
 type Override struct {
-	Name, Description, Policy, RateLimit string
-	ResponseFields, LintIgnore           []string
+	Name, Description string
+	Policy            Policy
+	RateLimit         string
+	ResponseFields    []string
+	LintIgnore        []string
 }
 
 // Selection says which of a manifest's tools are served: the listed keys,
@@ -64,7 +67,7 @@ func Select(m *model.Manifest, sel Selection, prefix string) (Selected, error) {
 		return Selected{}, errors.New("select: no manifest")
 	}
 	for k, o := range sel.Tools {
-		if _, err := policy.ParseOverride(o.Policy); err != nil {
+		if _, err := policy.ParseOverride(string(o.Policy)); err != nil {
 			return Selected{}, fmt.Errorf("tool %s: policy: %w", k, err)
 		}
 		if o.RateLimit != "" {

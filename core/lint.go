@@ -20,7 +20,7 @@ type LintInput struct {
 	// every toolset in it, and a tool's LintIgnore hides rules for it.
 	Selection     map[string]Selection
 	Prefix        string   // the tool-name prefix (naming rules)
-	Mode          string   // the policy mode ("" is read-only)
+	Mode          Mode     // the policy mode ("" is read-only)
 	HasCredential bool     // credentials are sent (a credential, or a secret fixed value)
 	Endpoint      string   // the upstream base URL
 	AllowInsecure bool     // NetworkOptions.AllowInsecure: plain http with credentials is a warning, not an error
@@ -51,7 +51,7 @@ func Lint(in LintInput) (findings []Finding, ignored int) {
 		sel[name] = s.curate()
 	}
 	fs, ignored := lint.RunCounting(lint.Input{
-		Tools: in.Tools, Selection: sel, Prefix: in.Prefix, Mode: policy.Mode(cmp.Or(in.Mode, string(policy.ReadOnly))),
+		Tools: in.Tools, Selection: sel, Prefix: in.Prefix, Mode: policy.Mode(cmp.Or(in.Mode, ModeReadOnly)),
 		HasCredential: in.HasCredential, Endpoint: in.Endpoint, AllowInsecure: in.AllowInsecure,
 		Ignore: in.Ignore, Hidden: in.Hidden, Unsupported: in.Unsupported,
 	})
@@ -155,7 +155,8 @@ func (s Selection) curate() curate.Selection {
 	if s.Tools != nil {
 		cs.Tools = make(map[model.OpKey]curate.Override, len(s.Tools))
 		for k, o := range s.Tools {
-			cs.Tools[k] = curate.Override(o)
+			cs.Tools[k] = curate.Override{Name: o.Name, Description: o.Description, Policy: string(o.Policy),
+				RateLimit: o.RateLimit, ResponseFields: o.ResponseFields, LintIgnore: o.LintIgnore}
 		}
 	}
 	return cs

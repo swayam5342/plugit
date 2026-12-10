@@ -25,7 +25,7 @@ func InputFrom(cfg config.API, tools []model.Tool, hidden []string, uns []model.
 		sel[name] = ts.Selection()
 	}
 	return core.LintInput{
-		Tools: tools, Selection: sel, Prefix: cfg.Prefix, Mode: cfg.PolicyMode(),
+		Tools: tools, Selection: sel, Prefix: cfg.Prefix, Mode: core.Mode(cfg.PolicyMode()),
 		HasCredential: sendsSecrets(cfg), Endpoint: cfg.Endpoint, AllowInsecure: cfg.Network.AllowInsecure,
 		Ignore: cfg.Lint.Ignore, Hidden: hidden, Unsupported: uns,
 	}

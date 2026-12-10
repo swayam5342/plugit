@@ -74,7 +74,7 @@ func TestSurface(t *testing.T) {
 	key := model.NewOpKey("GET", "/pet/{petId}")
 	var sel core.Selected
 	sel, err = core.Select(m, core.Selection{
-		Tools: map[model.OpKey]core.Override{key: {Name: "pet", Description: "Get one pet.", Policy: "allow",
+		Tools: map[model.OpKey]core.Override{key: {Name: "pet", Description: "Get one pet.", Policy: core.PolicyAllow,
 			RateLimit: "10/min", ResponseFields: []string{"id"}, LintIgnore: []string{"L017"}}},
 		IncludeTags: nil, Methods: nil, Safety: nil,
 	}, "")
@@ -94,7 +94,7 @@ func TestSurface(t *testing.T) {
 	rec := embedderRecorder{got: make(chan core.CallRecord, 1)}
 	cfg := core.ServerConfig{
 		Name: "pets", Version: "1.0.0", API: "pets", Toolset: "default",
-		Manifest: m, Selected: sel, Mode: "read-only", Endpoint: api.URL,
+		Manifest: m, Selected: sel, Mode: core.ModeReadOnly, Endpoint: api.URL,
 		Credentials: embedderCreds{},
 		Fixed:       []core.Fixed{{Name: "tenant", In: "header", Value: "acme", Secret: false}},
 		Network:     core.NetworkOptions{AllowPrivate: true, AllowInsecure: false, Timeout: 5 * time.Second, MaxResponseBytes: 1 << 16},
@@ -120,8 +120,18 @@ func TestSurface(t *testing.T) {
 	if tools := srv.Tools(); len(tools) != 1 || tools[0].Name != "pet" {
 		t.Errorf("Tools = %+v", tools)
 	}
-	if d, why := core.Decide(model.Write, "confirm-writes", ""); d != "confirm" || why == "" {
-		t.Errorf("Decide = %q %q", d, why)
+	var dec core.Decision
+	if dec, why := core.Decide(model.Write, core.ModeConfirmWrites, ""); dec != core.DecisionConfirm || why == "" {
+		t.Errorf("Decide = %q %q", dec, why)
+	}
+	if dec, _ = core.Decide(model.Write, core.ModeFull, core.PolicyDeny); dec != core.DecisionDeny {
+		t.Errorf("Decide with PolicyDeny = %q", dec)
+	}
+	if dec, _ = core.Decide(model.ReadOnly, core.ModeFull, core.PolicyConfirm); dec != core.DecisionConfirm {
+		t.Errorf("Decide with PolicyConfirm = %q", dec)
+	}
+	if dec, _ = core.Decide(model.ReadOnly, "", ""); dec != core.DecisionAllow {
+		t.Errorf(`Decide in mode "" = %q`, dec)
 	}
 
 	if srv.Handler() == nil {
@@ -290,7 +300,8 @@ func surfaceChecks(t *testing.T) {
 	if err := core.CheckMode("yolo"); !errors.Is(err, core.ErrInvalidPolicy) {
 		t.Errorf("CheckMode = %v", err)
 	}
-	if core.CheckMode("full") != nil || core.CheckPolicy("deny") != nil || core.CheckPolicy("never") == nil {
+	if core.CheckMode(core.ModeFull) != nil || core.CheckMode("") != nil || core.CheckMode(core.Mode("Full")) == nil ||
+		core.CheckPolicy(core.PolicyDeny) != nil || core.CheckPolicy(core.Policy("never")) == nil {
 		t.Error("CheckMode/CheckPolicy")
 	}
 	if core.CheckRate("5/min") != nil || core.CheckRate("lots") == nil {
@@ -319,7 +330,7 @@ func surfaceChecks(t *testing.T) {
 	if n := core.EstimateToolTokens(tool, nil); n <= 0 || !strings.HasPrefix(core.FormatTokens(n), "≈") {
 		t.Errorf("EstimateToolTokens = %d (%s)", n, core.FormatTokens(n))
 	}
-	if core.ModeLists(tool.Safety, "read-only") || !core.ModeLists(tool.Safety, "full") {
+	if core.ModeLists(tool.Safety, core.ModeReadOnly) || !core.ModeLists(tool.Safety, core.ModeFull) {
 		t.Error("ModeLists")
 	}
 	if len([]rune(core.CleanText(strings.Repeat("x", 2*core.MaxDescription), core.MaxDescription))) != core.MaxDescription {
