@@ -164,8 +164,9 @@ func (s *Server) Invoke(ctx context.Context, tool string, args map[string]any, o
 }
 
 // Tools returns the tools the server lists, as the model sees them (final
-// names, without the fixed and credential params, the mode and "deny"
-// policies applied), in tools/list order. They are copies: changing them
+// names, without the fixed and credential params or a body left with no
+// field to set, the mode and "deny" policies applied), in tools/list order.
+// InputSchema(t, nil) of each is its tools/list schema. They are copies: changing them
 // changes nothing in the server.
 func (s *Server) Tools() []model.Tool {
 	var out []model.Tool
@@ -181,6 +182,15 @@ func listedJSON(mc mcpserver.Config) ([]byte, error) {
 		if policy.Lists(st.Tool.Safety, mc.Mode) && st.Override != policy.OverrideDeny {
 			t := st.Tool
 			t.Params = slices.DeleteFunc(slices.Clone(t.Params), func(p model.Param) bool { return p.Hidden })
+			// A body whose every field is fixed can't be sent by the model; left
+			// in, Prepare would flatten it again and show the fixed fields.
+			if t.HTTP != nil && t.HTTP.Body != nil && !slices.ContainsFunc(t.Params, func(p model.Param) bool {
+				return p.Bind.In == model.InBody || p.Bind.In == model.InBodyRoot
+			}) {
+				h := *t.HTTP
+				h.Body = nil
+				t.HTTP = &h
+			}
 			out = append(out, t)
 		}
 	}

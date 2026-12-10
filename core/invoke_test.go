@@ -3,6 +3,9 @@ package core_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -11,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
@@ -192,8 +196,10 @@ func TestServerInvokeConcurrent(t *testing.T) {
 }
 
 // Tools is the server's tools/list as model.Tools: the same names in the
-// same order, the same input schemas (fixed params hidden), the mode and
-// deny filtering applied. The tools are copies.
+// same order, the same input schemas (re-prepared with no hidden names, as
+// an embedder would), the mode and deny filtering applied, and never a
+// fixed param, even one that was a tool's only body field. The tools are
+// copies.
 func TestServerToolsMatchesToolsList(t *testing.T) {
 	m := load(t)
 	sel := core.Selection{Tools: map[model.OpKey]core.Override{}}
@@ -201,35 +207,61 @@ func TestServerToolsMatchesToolsList(t *testing.T) {
 		sel.Tools[tl.Key] = core.Override{}
 	}
 	sel.Tools[model.NewOpKey("GET", "/pet/{petId}")] = core.Override{Policy: "deny"}
-	s, err := core.Select(m, sel, "")
+	pets, err := core.Select(m, sel, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newServer(t, core.ServerConfig{Manifest: m, Selected: s, Endpoint: "https://rest.example.test",
-		Fixed: []core.Fixed{{Name: "status", In: "query", Value: "available"}}})
-	cs, _ := connect(t, srv)
-	listed := listTools(t, cs)
+	keys := model.Tool{Key: "POST /keys", Name: "getKeysOnly", Safety: model.Write, HTTP: &model.HTTPOp{Method: "POST", Path: "/keys",
+		Body: &model.Body{ContentType: "application/json", Required: true,
+			Schema: json.RawMessage(`{"type":"object","properties":{"api_key":{"type":"string"}},"required":["api_key"]}`)}}}
+	km := &model.Manifest{Protocol: model.REST, Tools: []model.Tool{keys}}
+	ksel, err := core.Select(km, core.Selection{Tools: map[model.OpKey]core.Override{keys.Key: {}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  core.ServerConfig
+	}{
+		{"petstore read-only", core.ServerConfig{Manifest: m, Selected: pets, Fixed: []core.Fixed{{Name: "status", In: "query", Value: "available"}}}},
+		{"only body field fixed", core.ServerConfig{Manifest: km, Selected: ksel, Mode: "full",
+			Fixed: []core.Fixed{{Name: "api_key", Value: "test-token-123", Secret: true}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.cfg.Endpoint = "https://rest.example.test"
+			srv := newServer(t, tc.cfg)
+			cs, _ := connect(t, srv)
+			listed := listTools(t, cs)
+			tools := srv.Tools()
+			if len(tools) == 0 || len(tools) != len(listed) {
+				t.Fatalf("Tools = %d tools, tools/list %d", len(tools), len(listed))
+			}
+			for i, tl := range tools {
+				if tl.Name != listed[i].Name {
+					t.Errorf("tool %d: Tools %s, tools/list %s", i, tl.Name, listed[i].Name)
+					continue
+				}
+				if tl.Name == "getPetById" || (tc.cfg.Mode == "" && tl.Safety != model.ReadOnly) {
+					t.Errorf("Tools has %s (%v): want only listed tools", tl.Name, tl.Safety)
+				}
+				var a, b any
+				raw, _ := json.Marshal(listed[i].InputSchema)
+				if json.Unmarshal(core.InputSchema(tl, nil), &a) != nil || json.Unmarshal(raw, &b) != nil || !reflect.DeepEqual(a, b) {
+					t.Errorf("%s: input schema %s, tools/list %s", tl.Name, core.InputSchema(tl, nil), raw)
+				}
+				var props struct{ Properties map[string]any }
+				_ = json.Unmarshal(core.InputSchema(tl, nil), &props)
+				for _, f := range tc.cfg.Fixed {
+					if _, ok := props.Properties[f.Name]; ok {
+						t.Errorf("%s shows the fixed param %s: %s", tl.Name, f.Name, core.InputSchema(tl, nil))
+					}
+				}
+			}
+		})
+	}
+
+	srv := newServer(t, core.ServerConfig{Manifest: m, Selected: pets, Endpoint: "https://rest.example.test"})
 	tools := srv.Tools()
-	if len(tools) == 0 || len(tools) != len(listed) {
-		t.Fatalf("Tools = %d tools, tools/list %d", len(tools), len(listed))
-	}
-	for i, tl := range tools {
-		if tl.Name != listed[i].Name {
-			t.Errorf("tool %d: Tools %s, tools/list %s", i, tl.Name, listed[i].Name)
-			continue
-		}
-		if tl.Safety != model.ReadOnly || tl.Name == "getPetById" {
-			t.Errorf("Tools has %s (%v): want only listed read-only tools", tl.Name, tl.Safety)
-		}
-		var a, b any
-		raw, _ := json.Marshal(listed[i].InputSchema)
-		if json.Unmarshal(core.InputSchema(tl, nil), &a) != nil || json.Unmarshal(raw, &b) != nil || !reflect.DeepEqual(a, b) {
-			t.Errorf("%s: input schema %s, tools/list %s", tl.Name, core.InputSchema(tl, nil), raw)
-		}
-		if tl.Name == "findPetsByStatus" && strings.Contains(string(core.InputSchema(tl, nil)), "status") {
-			t.Errorf("findPetsByStatus shows the fixed param status: %s", core.InputSchema(tl, nil))
-		}
-	}
 	i := slices.IndexFunc(tools, func(tl model.Tool) bool { return len(tl.Params) > 0 })
 	if i < 0 {
 		t.Fatal("no listed tool has params")
@@ -238,5 +270,79 @@ func TestServerToolsMatchesToolsList(t *testing.T) {
 	tools[i].Params[0].Name = "changed"
 	if again := srv.Tools(); again[i].Name == "changed" || again[i].Params[0].Name == "changed" {
 		t.Error("Tools returned the server's own tools, not copies")
+	}
+}
+
+// Close cancels a call in flight: Invoke returns an error matching
+// context.Canceled.
+func TestServerInvokeCancelledByClose(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+	m := load(t)
+	up, _ := upstream(t, func(_ http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	})
+	sel, err := core.Select(m, core.Selection{Tools: map[model.OpKey]core.Override{model.NewOpKey("GET", "/pet/{petId}"): {}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(t, core.ServerConfig{Manifest: m, Selected: sel, Endpoint: up.URL, Network: core.NetworkOptions{AllowPrivate: true}})
+	done := make(chan error, 1)
+	go func() {
+		_, err := srv.Invoke(t.Context(), "getPetById", map[string]any{"petId": 1}, core.InvokeOptions{})
+		done <- err
+	}()
+	<-entered
+	_ = srv.Close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Invoke after Close mid-call: err = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Invoke did not return after Close")
+	}
+}
+
+// A server's OAuth token is reused across Invoke calls; a 401 drops it, so
+// the next call fetches a new one and the one after reuses that.
+func TestServerInvokeReusesOAuthToken(t *testing.T) {
+	var fetches atomic.Int32
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := fetches.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"access_token":"test-token-%d","token_type":"Bearer","expires_in":3600}`, n)
+	}))
+	t.Cleanup(auth.Close)
+	var calls atomic.Int32
+	m := load(t)
+	up, _ := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "expired", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":1}`)
+	})
+	sel, err := core.Select(m, core.Selection{Tools: map[model.OpKey]core.Override{model.NewOpKey("GET", "/pet/{petId}"): {}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	net := core.NetworkOptions{AllowPrivate: true}
+	srv := newServer(t, core.ServerConfig{Manifest: m, Selected: sel, Endpoint: up.URL, Network: net,
+		Credentials: core.OAuthCredentials(core.OAuthConfig{Flow: "client_credentials", TokenURL: auth.URL + "/token",
+			ClientID: "c", ClientSecret: "test-secret-123", Network: net})})
+	var got []int32
+	for range 3 {
+		_, _ = srv.Invoke(t.Context(), "getPetById", map[string]any{"petId": 1}, core.InvokeOptions{})
+		got = append(got, fetches.Load())
+	}
+	if !slices.Equal(got, []int32{1, 2, 2}) || calls.Load() != 3 {
+		t.Errorf("token fetches after each call = %v (%d upstream calls), want [1 2 2] (3)", got, calls.Load())
 	}
 }
