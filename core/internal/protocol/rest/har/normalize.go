@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/origin"
@@ -139,7 +140,7 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 	q, bad := parseQuery(rawQuery)
 	if n.keep == nil {
 		// A survey only scans for GraphQL: no body is decoded.
-		if queryIsGraphQL(q) || inspectBody(&r).gql {
+		if queryIsGraphQL(q) || graphQLPath(e.segments) || inspectBody(&r).gql {
 			n.sk.GraphQL++
 			return
 		}
@@ -150,12 +151,8 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 		n.origins[o]++
 		return
 	}
-	if !n.keep(e.origin, e.segments) {
-		n.sk.OutsideEndpoint++
-		return
-	}
 	bi := inspectBody(&r)
-	if queryIsGraphQL(q) || bi.gql {
+	if queryIsGraphQL(q) || graphQLPath(e.segments) || bi.gql {
 		n.sk.GraphQL++
 		return
 	}
@@ -198,6 +195,9 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 
 // noise applies the skip rules that need no shape, in table order. It
 // returns the entry's path key, its decoded request and its raw query.
+// In a scrub the endpoint filter runs as soon as the origin and path are
+// known, so the per-host rules after it count only the endpoint's entries;
+// the rules before it can't name a host and stay global.
 func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry, r harRequest, rawQuery string, ok bool) {
 	if status <= 0 {
 		n.sk.Incomplete++
@@ -220,7 +220,11 @@ func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry,
 		n.sk.NonHTTP++
 		return e, r, "", false
 	}
-	if u.Opaque != "" || u.Hostname() == "" {
+	// A non-ASCII or %-escaped host (IDN, IPv6 zone) would put control or
+	// bidi characters in a survey and a shapes document.
+	if h := u.Hostname(); u.Opaque != "" || h == "" || strings.IndexFunc(h, func(c rune) bool {
+		return c >= utf8.RuneSelf || c == '%'
+	}) >= 0 {
 		n.sk.BadURL++
 		return e, r, "", false
 	}
@@ -230,6 +234,15 @@ func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry,
 	// known: conservative, since the relative path is never longer.
 	if len(ep) > maxPathBytes || strings.Count(p, "/") >= maxPathSegments {
 		n.sk.OverLimit++
+		return e, r, "", false
+	}
+	e.pathKey = pathKey{origin: origin.Origin(u), method: r.Method}
+	if p != "" {
+		// A copy: the segments must not pin the whole URL string.
+		e.segments = strings.Split(strings.Clone(p), "/")
+	}
+	if n.keep != nil && !n.keep(e.origin, e.segments) {
+		n.sk.OutsideEndpoint++
 		return e, r, "", false
 	}
 	// Exact match: HTTP methods are case-sensitive (RFC 9110 §9.1), and a
@@ -257,11 +270,6 @@ func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry,
 		hasAnyPrefix(mt, "image/", "font/", "audio/", "video/") {
 		n.sk.Static++
 		return e, r, "", false
-	}
-	e.pathKey = pathKey{origin: origin.Origin(u), method: r.Method}
-	if p != "" {
-		// A copy: the segments must not pin the whole URL string.
-		e.segments = strings.Split(strings.Clone(p), "/")
 	}
 	return e, r, u.RawQuery, true
 }

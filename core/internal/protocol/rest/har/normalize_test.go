@@ -167,11 +167,19 @@ func TestNormalizeEndpointFirst(t *testing.T) {
 // REST tool with a {query: string} body, however the document is padded.
 func TestNormalizeGraphQLNotHidden(t *testing.T) {
 	for _, tc := range []struct{ name, entry string }{
-		{"escaped blanks", post("https://api.example.test/graphql", "application/json", `{"query":"`+strings.Repeat("\\"+"u000a", 300)+`query { me }"}`)},
-		{"comment first", post("https://api.example.test/graphql", "application/json", `{"query":"# fetch me\nquery { me }"}`)},
-		{"deep padding", post("https://api.example.test/graphql", "application/json",
+		{"escaped blanks", post("https://api.example.test/api/q", "application/json", `{"query":"`+strings.Repeat("\\"+"u000a", 300)+`query { me }"}`)},
+		{"comment first", post("https://api.example.test/api/q", "application/json", `{"query":"# fetch me\nquery { me }"}`)},
+		{"deep padding", post("https://api.example.test/api/q", "application/json",
 			`{"query":"query { me }","pad":`+strings.Repeat("[", 600)+strings.Repeat("]", 600)+`}`)},
-		{"form", post("https://api.example.test/graphql", "application/x-www-form-urlencoded", "query=query%20%7B%20me%20%7D")},
+		{"form", post("https://api.example.test/api/q", "application/x-www-form-urlencoded", "query=query%20%7B%20me%20%7D")},
+		// A GraphQL multipart upload carries the document in an operations field.
+		{"multipart params", harEntry(`{"method":"POST","url":"https://api.example.test/upload","postData":{"mimeType":"multipart/form-data; boundary=zz","params":[{"name":"operations","value":"x"},{"name":"map","value":"{}"},{"name":"0","fileName":"a.png"}]}}`)},
+		{"multipart text", post("https://api.example.test/upload", "multipart/form-data; boundary=zz",
+			"--zz\r\nContent-Disposition: form-data; name=\"Operations\"\r\n\r\n{}\r\n--zz--\r\n")},
+		// Any request to a /graphql path is GraphQL, whatever its body.
+		{"graphql path, plain text", post("https://api.example.test/v1/graphql", "text/plain", "query { me }")},
+		{"graphql path, form params only", harEntry(`{"method":"POST","url":"https://api.example.test/GraphQL/","postData":{"mimeType":"application/x-www-form-urlencoded","params":[{"name":"query","value":"x"}]}}`)},
+		{"graphql path, escaped", get("https://api.example.test/api/%67raphql?q=1")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			es, sk, _ := mustNormalize(t, harDoc(tc.entry))
@@ -182,6 +190,59 @@ func TestNormalizeGraphQLNotHidden(t *testing.T) {
 				t.Errorf("survey: GraphQL %d, want 1", sk.GraphQL)
 			}
 		})
+	}
+}
+
+// TestNormalizeHosts: a host with a non-ASCII byte or a '%' (an IPv6 zone,
+// an escaped byte) is BadURL, so a survey never shows control or bidi
+// characters and a fresh capture never trips the shapes sanitizer.
+func TestNormalizeHosts(t *testing.T) {
+	for _, tc := range []struct {
+		url string
+		bad bool
+	}{
+		{"https://api.example.test/a", false},
+		{"https://b\xc3\xbccher.example.test/a", true},
+		{"https://b%C3%BCcher.example.test/a", true},
+		{"https://a%E2%80%AEb.example.test/a", true},
+		{"https://a%C2%85b.example.test/a", true},
+		{"https://a%25b.example.test/a", true},
+		{"https://[fe80::1%25en0]:8443/a", true},
+		{"https://[::1]:8443/a", false},
+	} {
+		for _, keep := range []func(string, []string) bool{keepAll, nil} {
+			es, sk, _, origins, err := normalize(harDoc(get(tc.url)), keep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sk.BadURL == 1 && len(es) == 0 && len(origins) == 0; got != tc.bad {
+				t.Errorf("%q (survey %v): BadURL %d, kept %d, origins %v; want bad %v", tc.url, keep == nil, sk.BadURL, len(es), origins, tc.bad)
+			}
+		}
+	}
+}
+
+// TestNormalizeEndpointCounters: in a scrub, an entry outside the endpoint
+// counts only in OutsideEndpoint, whatever per-host rule it would also hit;
+// rules that can't name a host stay global.
+func TestNormalizeEndpointCounters(t *testing.T) {
+	trace := harEntry(`{"method":"TRACE","url":"https://cdn.example.test/x"}`)
+	img := `{"_resourceType":"image","request":{"method":"GET","url":"https://cdn.example.test/a.png"},"response":{"status":200,"content":{"mimeType":"image/png"}}}`
+	pre := `{"request":{"method":"OPTIONS","url":"https://cdn.example.test/x","headers":[{"name":"Access-Control-Request-Method","value":"GET"}]},"response":{"status":204}}`
+	gql := post("https://cdn.example.test/graphql", "application/json", `{"query":"query { a }"}`)
+	incomplete := `{"request":{"method":"GET","url":"https://cdn.example.test/y"},"response":{"status":0}}`
+	keep := func(o string, segs []string) bool {
+		return o == "https://api.example.test:443" && len(segs) > 0 && segs[0] == "v1"
+	}
+	es, sk, adv, _, err := normalize(harDoc(trace, img, pre, gql, incomplete, get("https://api.example.test/v1/users")), keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Skipped{OutsideEndpoint: 4, Incomplete: 1}); len(es) != 1 || sk != want {
+		t.Errorf("kept %d, skipped %+v; want 1 and %+v", len(es), sk, want)
+	}
+	if len(adv) != 0 {
+		t.Errorf("advice %q from entries outside the endpoint", adv)
 	}
 }
 

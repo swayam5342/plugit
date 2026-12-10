@@ -6,6 +6,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/restutil"
@@ -23,6 +24,18 @@ func parseQuery(raw string) (q url.Values, bad bool) {
 
 // queryIsGraphQL reports a GraphQL-over-GET request: a query document, or an
 // Apollo persisted query.
+// graphQLPath reports whether the last non-empty path segment is graphql,
+// in any case or escaping: such an endpoint is GraphQL whatever its body.
+func graphQLPath(segs []string) bool {
+	for i := len(segs) - 1; i >= 0; i-- {
+		if segs[i] != "" {
+			s, _ := url.PathUnescape(segs[i])
+			return strings.EqualFold(s, "graphql")
+		}
+	}
+	return false
+}
+
 func queryIsGraphQL(q url.Values) bool {
 	for _, v := range q["query"] {
 		if graphQLDoc(v) {
@@ -107,6 +120,8 @@ func inspectBody(r *harRequest) bodyInfo {
 	}
 	bi.mt = mediaType(bi.ct)
 	switch {
+	case strings.HasPrefix(bi.mt, "multipart/"):
+		bi.gql = hasOperationsField(bi.ct, pd)
 	case pd.Text.tooLarge || pd.Text.text == "":
 	case isJSONType(bi.mt):
 		bi.json = []byte(pd.Text.text)
@@ -117,6 +132,32 @@ func inspectBody(r *harRequest) bodyInfo {
 		bi.gql = queryIsGraphQL(q)
 	}
 	return bi
+}
+
+// hasOperationsField reports whether a multipart body has an operations
+// field, where a GraphQL multipart request carries its document.
+func hasOperationsField(ct string, pd *harPostData) bool {
+	isOps := func(name string) bool { return strings.EqualFold(name, "operations") }
+	if slices.ContainsFunc(pd.Params.list, func(p harParam) bool { return isOps(p.Name) }) {
+		return true
+	}
+	if pd.Text.tooLarge || pd.Text.text == "" {
+		return false
+	}
+	_, params, err := mime.ParseMediaType(ct)
+	if err != nil || params["boundary"] == "" {
+		return false
+	}
+	mr := multipart.NewReader(strings.NewReader(pd.Text.text), params["boundary"])
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			return false
+		}
+		if isOps(part.FormName()) {
+			return true
+		}
+	}
 }
 
 func isJSONType(mt string) bool { return mt == "application/json" || strings.HasSuffix(mt, "+json") }

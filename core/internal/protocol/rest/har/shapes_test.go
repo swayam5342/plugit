@@ -96,10 +96,11 @@ func TestScrubKeepsOnlyEndpoint(t *testing.T) {
 	if s.Endpoint != apiEndpoint {
 		t.Errorf("Endpoint = %q, want %q", s.Endpoint, apiEndpoint)
 	}
-	// The app's config fetch, /v10/legacy and the two analytics POSTs; the
-	// page and its script are noise before the endpoint filter.
-	if s.Skipped.OutsideEndpoint != 4 {
-		t.Errorf("OutsideEndpoint = %d, want 4", s.Skipped.OutsideEndpoint)
+	// The app's page, script and config fetch, /v10/legacy and the two
+	// analytics POSTs: the endpoint filter runs before the per-host rules, so
+	// the page and script count here, not as navigation or static.
+	if s.Skipped.OutsideEndpoint != 6 || s.Skipped.Navigation != 0 || s.Skipped.Static != 0 {
+		t.Errorf("skipped %+v, want outside_endpoint 6, navigation 0, static 0", s.Skipped)
 	}
 	var got []string
 	for _, op := range s.Operations {
