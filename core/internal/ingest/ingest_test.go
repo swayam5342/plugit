@@ -259,3 +259,27 @@ func TestDispatchNoScrubberNilSnapshot(t *testing.T) {
 		t.Errorf("SnapshotFor = %q, want the input", got)
 	}
 }
+
+func TestJSONHasRootKey(t *testing.T) {
+	for _, tc := range []struct {
+		name, data string
+		keys       []string
+		want       bool
+	}{
+		{"root key", `{"a":1,"log":{}}`, []string{"log"}, true},
+		{"one of several", `{"swagger":"2.0"}`, []string{"openapi", "swagger"}, true},
+		{"BOM and blanks", "\xef\xbb\xbf \n{\"log\":{}}", []string{"log"}, true},
+		{"array root", `[1]`, []string{"log"}, false},
+		{"truncated", `{"x":`, []string{"log"}, false},
+		{"key before a truncated value", `{"log":`, []string{"log"}, true},
+		{"nested one level", `{"a":{"log":{}}}`, []string{"log"}, false},
+		{"syntax error first", `{"a":tru,"log":{}}`, []string{"log"}, false},
+		{"empty", ``, []string{"log"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ingest.JSONHasRootKey([]byte(tc.data), tc.keys...); got != tc.want {
+				t.Errorf("JSONHasRootKey(%q, %q) = %v, want %v", tc.data, tc.keys, got, tc.want)
+			}
+		})
+	}
+}

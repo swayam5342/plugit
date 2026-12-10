@@ -73,14 +73,16 @@ jobs:
       - name: go test -race
         run: go test -race -count=1 -timeout 30m ./...
       - name: go test (race off) for the allocation bounds
-        # Skipped under -race: DetectSDL's zero-allocation cheap reject and
+        # Skipped under -race: DetectSDL's zero-allocation cheap reject,
         # redact's streaming quote scan (memory independent of the number of
-        # quotes). Deterministic, so they run on every OS. bash (with -e) so a
-        # failure in the first command fails the step on Windows too.
+        # quotes) and the HAR walker skipping a 50 MiB response body unread.
+        # Deterministic, so they run on every OS. bash (with -e) so a failure
+        # in the first command fails the step on Windows too.
         shell: bash
         run: |
           go test -count=1 -run '^TestDetectSDLCheapReject$' ./core/internal/protocol/graphql
           go test -count=1 -run '^TestCanonicalStringsStreamsQuotes$' ./core/internal/redact
+          go test -count=1 -run '^TestWalkSkipsResponseTextWithoutAlloc$' ./core/internal/protocol/rest/har
       - name: go test (race off) for the SPEC's 2 s ingest bounds
         # Loosened under -race. Wall-clock bounds run on Linux only, where the
         # runners are the least noisy.

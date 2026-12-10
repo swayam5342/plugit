@@ -2,7 +2,6 @@ package openapi
 
 import (
 	"bytes"
-	"encoding/json"
 
 	"github.com/swayam5342/plugit/core/internal/ingest"
 )
@@ -39,7 +38,7 @@ var rootKeys = [...]string{"openapi", "swagger"}
 func IsOpenAPI(data []byte) bool {
 	data = ingest.TrimBOM(data)
 	if trimmed := bytes.TrimLeft(data, " \t\r\n"); len(trimmed) > 0 && trimmed[0] == '{' {
-		return jsonHasRootKey(trimmed)
+		return ingest.JSONHasRootKey(trimmed, rootKeys[:]...)
 	}
 	seenEntry := false
 	for len(data) > 0 {
@@ -57,35 +56,6 @@ func IsOpenAPI(data []byte) bool {
 		}
 		if yamlRootKey(line) {
 			return true
-		}
-	}
-	return false
-}
-
-// jsonHasRootKey streams the keys of the top-level JSON object in data. It
-// stops at the first root key or at the first syntax error.
-func jsonHasRootKey(data []byte) bool {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return false
-	}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return false
-		}
-		key, ok := tok.(string)
-		if !ok {
-			return false
-		}
-		for _, k := range rootKeys {
-			if key == k {
-				return true
-			}
-		}
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			return false
 		}
 	}
 	return false

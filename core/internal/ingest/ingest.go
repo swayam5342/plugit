@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/swayam5342/plugit/core/model"
 )
@@ -140,4 +141,33 @@ var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 // TrimBOM drops one leading UTF-8 byte order mark from data, if present.
 func TrimBOM(data []byte) []byte {
 	return bytes.TrimPrefix(data, utf8BOM)
+}
+
+// JSONHasRootKey reports whether data (after a UTF-8 BOM and whitespace) is
+// a JSON object with one of keys at its top level. It streams the root keys,
+// skipping each value unread, and stops at the first match or the first
+// syntax error. A key nested deeper never counts.
+func JSONHasRootKey(data []byte, keys ...string) bool {
+	dec := json.NewDecoder(bytes.NewReader(TrimBOM(data)))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return false
+		}
+		if slices.Contains(keys, key) {
+			return true
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false
+		}
+	}
+	return false
 }
