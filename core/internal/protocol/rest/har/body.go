@@ -134,11 +134,16 @@ func inspectBody(r *harRequest) bodyInfo {
 	return bi
 }
 
-// hasOperationsField reports whether a multipart body has an operations
-// field, where a GraphQL multipart request carries its document.
+// hasOperationsField reports whether a multipart body has both an
+// operations and a map field, as a GraphQL multipart request does.
 func hasOperationsField(ct string, pd *harPostData) bool {
-	isOps := func(name string) bool { return strings.EqualFold(name, "operations") }
-	if slices.ContainsFunc(pd.Params.list, func(p harParam) bool { return isOps(p.Name) }) {
+	var ops, mp bool
+	see := func(name string) bool {
+		ops = ops || strings.EqualFold(name, "operations")
+		mp = mp || strings.EqualFold(name, "map")
+		return ops && mp
+	}
+	if slices.ContainsFunc(pd.Params.list, func(p harParam) bool { return see(p.Name) }) {
 		return true
 	}
 	if pd.Text.tooLarge || pd.Text.text == "" {
@@ -154,7 +159,7 @@ func hasOperationsField(ct string, pd *harPostData) bool {
 		if err != nil {
 			return false
 		}
-		if isOps(part.FormName()) {
+		if see(part.FormName()) {
 			return true
 		}
 	}

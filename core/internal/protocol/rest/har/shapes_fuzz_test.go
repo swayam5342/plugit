@@ -17,7 +17,9 @@ import (
 //     same bytes;
 //   - a fresh scrub or survey of a raw capture never counts anything as
 //     tampered;
-//   - reversing a capture's entries never changes the output.
+//   - reversing a capture's entries never changes the output. This holds only
+//     below MaxEntries and the shape and decode budgets (maxKeptNodes,
+//     maxDecodedBodyBytes): past one, which entries are kept depends on order.
 func FuzzScrubIdempotent(f *testing.F) {
 	for _, p := range []string{
 		formatsDir + "/har/multi-origin.har",
@@ -45,7 +47,7 @@ func FuzzScrubIdempotent(f *testing.F) {
 		if !bytes.Equal(once, twice) {
 			t.Fatalf("not idempotent:\n%s\n%s", once, twice)
 		}
-		if shapesMarkerFirst(data) {
+		if IsShapes(data) {
 			return
 		}
 		var d Shapes

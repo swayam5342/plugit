@@ -153,11 +153,17 @@ func template(version int, keys []pathKey, params []string) ([]string, error) {
 	return out, nil
 }
 
+// maxParamPatterns caps the P1 patterns one capture is templated with.
+const maxParamPatterns = 256
+
 // parsePatterns checks each P1 pattern. A malformed one is an error, never
 // skipped: it is the user's own choice, and dropping it silently would keep
 // a literal they asked to hide. The error names the pattern by position
 // only, so a value typed into the config isn't echoed.
 func parsePatterns(params []string) ([][]string, error) {
+	if len(params) > maxParamPatterns {
+		return nil, fmt.Errorf("more than %d patterns: %w", maxParamPatterns, ErrParamPattern)
+	}
 	out := make([][]string, 0, len(params))
 	for i, p := range params {
 		rest, ok := strings.CutPrefix(p, "/")

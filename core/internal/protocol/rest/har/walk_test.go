@@ -73,6 +73,12 @@ func TestDetect(t *testing.T) {
 		{"openapi yaml", readFixture(t, formatsDir+"/openapi/openapi.yaml"), false, false},
 		{"introspection", readFixture(t, formatsDir+"/graphql-introspection/user.introspection.json"), false, false},
 		{"log nested", []byte(`{"a":{"log":{}}}`), false, false},
+		// Raw keys, as Scrub reads them: whichever marker comes first wins,
+		// and an escaped marker is no marker.
+		{"shapes first", []byte(`{"plugit_har_shapes":1,"log":{}}`), false, true},
+		{"log first", []byte(`{"log":{},"plugit_har_shapes":1}`), true, false},
+		{"escaped shapes key", []byte(`{"plugit\u005fhar_shapes":1}`), false, false},
+		{"escaped log key", []byte(`{"l\u006fg":{}}`), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Detect(tc.data); got != tc.detect {

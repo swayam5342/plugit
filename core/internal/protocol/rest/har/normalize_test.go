@@ -89,7 +89,7 @@ func TestNormalizeSkips(t *testing.T) {
 			t.Errorf("kept an entry on %s", e.origin)
 		}
 	}
-	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add <url> --introspect", noiseGraphQL)
+	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add URL --introspect", noiseGraphQL)
 	found := false
 	for _, a := range adv {
 		found = found || a == wantGQL
@@ -118,7 +118,7 @@ func TestNormalizeSurvey(t *testing.T) {
 	if sk != want {
 		t.Errorf("Skipped = %+v\nwant      %+v", sk, want)
 	}
-	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add <url> --introspect", noiseGraphQL)
+	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add URL --introspect", noiseGraphQL)
 	if !reflect.DeepEqual(adv, []string{wantGQL}) {
 		t.Errorf("survey advice = %q, want only the GraphQL hint", adv)
 	}
@@ -175,7 +175,7 @@ func TestNormalizeGraphQLNotHidden(t *testing.T) {
 		// A GraphQL multipart upload carries the document in an operations field.
 		{"multipart params", harEntry(`{"method":"POST","url":"https://api.example.test/upload","postData":{"mimeType":"multipart/form-data; boundary=zz","params":[{"name":"operations","value":"x"},{"name":"map","value":"{}"},{"name":"0","fileName":"a.png"}]}}`)},
 		{"multipart text", post("https://api.example.test/upload", "multipart/form-data; boundary=zz",
-			"--zz\r\nContent-Disposition: form-data; name=\"Operations\"\r\n\r\n{}\r\n--zz--\r\n")},
+			"--zz\r\nContent-Disposition: form-data; name=\"Operations\"\r\n\r\n{}\r\n--zz\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--zz--\r\n")},
 		// Any request to a /graphql path is GraphQL, whatever its body.
 		{"graphql path, plain text", post("https://api.example.test/v1/graphql", "text/plain", "query { me }")},
 		{"graphql path, form params only", harEntry(`{"method":"POST","url":"https://api.example.test/GraphQL/","postData":{"mimeType":"application/x-www-form-urlencoded","params":[{"name":"query","value":"x"}]}}`)},

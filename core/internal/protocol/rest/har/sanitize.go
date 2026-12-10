@@ -22,11 +22,54 @@ import (
 var errShapes = errors.New("invalid HAR shapes document: bad syntax or an unknown field")
 
 // maxShapesBytes caps a shapes document. Scrub writes at most MaxEntries
-// operations of bounded size, far below it; a larger one is refused before
-// any decode.
+// operations of bounded size, far below it, and refuses to write more
+// (fitShapes); a larger one is refused before any decode.
 const maxShapesBytes = 32 << 20
 
-var errShapesTooLarge = errors.New("HAR shapes document is over 32 MiB: re-run plugit sync")
+// fitShapes refuses a Scrub output over limit, so a snapshot decodeShapes
+// would refuse is never written.
+func fitShapes(out []byte, limit int) error {
+	if len(out) > limit {
+		return errScrubTooLarge
+	}
+	return nil
+}
+
+var (
+	errShapesTooLarge   = errors.New("HAR shapes document is over 32 MiB: re-run plugit sync")
+	errScrubTooLarge    = errors.New("the scrubbed HAR shapes document would be over 32 MiB: pin a narrower endpoint")
+	errShapesTooComplex = errors.New("HAR shapes document has more structure than a capture can produce: re-run plugit sync")
+)
+
+// maxShapesValues caps the '{', '[' and ',' bytes outside strings in a
+// shapes document, so decoding it costs about its size, not a multiple. A
+// Scrub output stays under it: each of at most maxKeptNodes schema maps
+// costs at most 6 (its '{', 3 commas for type/format/properties-or-items,
+// its properties map's '{', the comma before it in its parent) plus 3 for
+// a query wrapper around it; each of at most MaxEntries operations at most
+// 9 (its '{', 4 commas, query '[', body '{' and comma, the comma before
+// it); each survey origin 3; each P1 pattern 1; the root, skipped and
+// their arrays under 64.
+const maxShapesValues = 9*maxKeptNodes + 9*MaxEntries + 3*maxSurveyOrigins + maxParamPatterns + 64
+
+// tooManyValues reports whether data has more than maxShapesValues '{',
+// '[' or ',' bytes outside strings. It reads bytes only, never allocating.
+func tooManyValues(data []byte) bool {
+	n, inStr := 0, false
+	for i := 0; i < len(data); i++ {
+		switch c := data[i]; {
+		case inStr && c == '\\':
+			i++
+		case c == '"':
+			inStr = !inStr
+		case !inStr && (c == '{' || c == '[' || c == ','):
+			if n++; n > maxShapesValues {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // paramSegment is a {name} path segment as render writes it.
 var paramSegment = regexp.MustCompile(`^\{[a-z][a-z0-9_]{0,63}\}$`)
@@ -35,7 +78,7 @@ var paramSegment = regexp.MustCompile(`^\{[a-z][a-z0-9_]{0,63}\}$`)
 var bodyTypes = map[string]bool{"application/json": true, restutil.CTForm: true, restutil.CTMultipart: true}
 
 // decodeShapes decodes a shapes document, then sanitizes it. A document
-// over maxShapesBytes is refused before any decode. A version other than
+// over maxShapesBytes or maxShapesValues is refused before any decode. A version other than
 // ShapesVersion wraps ErrUnsupportedHAR. An unknown field anywhere outside a
 // schema rejects the whole document (fail closed): the format has no
 // optional extensions, so one means a hand edit or a newer writer. Field
@@ -45,6 +88,9 @@ var bodyTypes = map[string]bool{"application/json": true, restutil.CTForm: true,
 func decodeShapes(data []byte) (Shapes, error) {
 	if len(data) > maxShapesBytes {
 		return Shapes{}, ingest.MarkInvalid(errShapesTooLarge)
+	}
+	if tooManyValues(data) {
+		return Shapes{}, ingest.MarkInvalid(errShapesTooComplex)
 	}
 	data = ingest.TrimBOM(data)
 	var v struct {

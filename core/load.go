@@ -10,13 +10,14 @@ import (
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/isolate"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/model"
 )
 
 // LoadOptions configure Load. The zero value detects the format and parses
 // in the isolated child.
 type LoadOptions struct {
-	Format           string // "openapi", "postman", "graphql-sdl", "graphql-introspection"; "" detects
+	Format           string // "openapi", "postman", "har", "graphql-sdl", "graphql-introspection"; "" detects
 	Prefix           string // tool-name prefix
 	AllowUnsafePaths bool   // accept REST paths with spaces, ".." or backslashes
 	// GraphQL: selection depth and field budget of the generated documents
@@ -60,7 +61,8 @@ func (r LoadResult) SnapshotFor(input []byte) []byte {
 }
 
 // Load parses an API description (OpenAPI 3.x, Swagger 2.0, a Postman
-// collection, a GraphQL SDL schema or introspection result) into a manifest.
+// collection, a HAR capture, a GraphQL SDL schema or introspection result)
+// into a manifest.
 // The input is untrusted: it is parsed in a child process (see the package
 // doc) unless o.Trusted. Errors wrap ErrUnsupportedFormat, ErrInvalidSpec,
 // ErrUnsupportedSpec, ErrParseTimeout, ErrParserCrashed or ErrNoChildHook
@@ -112,11 +114,13 @@ func parseInProcess(data []byte, req ingest.Request) (res ingest.Result, err err
 	return isolate.Dispatch(data, req)
 }
 
-// markUnsupported makes a GraphQL refusal match ErrUnsupportedSpec too, so
-// callers branch on one sentinel for both protocols. A schema gqlparser
-// rejected, or a broken introspection result, is ErrInvalidSpec instead.
+// markUnsupported makes a GraphQL refusal or an unsupported HAR match
+// ErrUnsupportedSpec too, so callers branch on one sentinel for every
+// format. A schema gqlparser rejected, or a broken introspection result, is
+// ErrInvalidSpec instead.
 func markUnsupported(err error) error {
-	if errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, ErrUnsupportedSpec) && !errors.Is(err, ErrInvalidSpec) {
+	if (errors.Is(err, graphql.ErrUnsupportedSpec) || errors.Is(err, har.ErrUnsupportedHAR)) &&
+		!errors.Is(err, ErrUnsupportedSpec) && !errors.Is(err, ErrInvalidSpec) {
 		return marked{err: err, also: ErrUnsupportedSpec}
 	}
 	return err

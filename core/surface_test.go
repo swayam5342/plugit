@@ -198,7 +198,8 @@ func TestSurface(t *testing.T) {
 
 	for _, e := range []error{core.ErrUnsupportedFormat, core.ErrInvalidSpec, core.ErrUnsupportedSpec, core.ErrParseTimeout,
 		core.ErrParserCrashed, core.ErrNoChildHook, core.ErrProtocolUnsupported, core.ErrRefreshSave,
-		core.ErrPrivateAddress, core.ErrRedirectBlocked, core.ErrTooManyRedirects, core.ErrInvalidPolicy, core.ErrNoRefreshToken, model.ErrProtocolUnsupported} {
+		core.ErrPrivateAddress, core.ErrRedirectBlocked, core.ErrTooManyRedirects, core.ErrInvalidPolicy, core.ErrNoRefreshToken, model.ErrProtocolUnsupported,
+		core.ErrUnsupportedHAR, core.ErrHAREndpointMismatch, core.ErrHARRetemplateNeedsCapture, core.ErrHARTemplatingVersion} {
 		if e == nil || !errors.Is(e, e) {
 			t.Errorf("sentinel %v", e)
 		}

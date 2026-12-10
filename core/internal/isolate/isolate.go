@@ -37,6 +37,7 @@ import (
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/naming"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
 	"github.com/swayam5342/plugit/core/model"
 )
@@ -137,23 +138,32 @@ var errorKinds = []struct {
 	{"crashed", ErrParserCrashed},
 	{"invalid", openapi.ErrInvalidSpec},
 	{"graphql-unsupported", graphql.ErrUnsupportedSpec},
+	{"har-unsupported", har.ErrUnsupportedHAR},
+	{"har-endpoint", har.ErrEndpointMismatch},
+	{"har-retemplate", har.ErrRetemplateNeedsCapture},
+	{"har-templating-version", har.ErrTemplatingVersion},
+}
+
+// notInvalid are the refusals that aren't malformed input: an unsupported
+// format or version, or a HAR snapshot that needs re-reading the capture.
+var notInvalid = []error{
+	ingest.ErrUnsupportedFormat, openapi.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec,
+	har.ErrUnsupportedHAR, har.ErrEndpointMismatch, har.ErrRetemplateNeedsCapture, har.ErrTemplatingVersion,
 }
 
 // Dispatch parses data with the module's formats in this process: the
 // child's parse, and core's trusted one. A recovered libopenapi panic
 // (openapi.ErrParserPanic) also matches ErrParserCrashed; a recovered
 // gqlparser panic stays graphql.ErrUnsupportedSpec. Any other parser
-// failure that isn't a refusal of the format or an unsupported spec also
-// matches ingest.ErrInvalidSpec: the parser recognized the input and
-// rejected it as malformed.
+// failure that isn't one of notInvalid also matches ingest.ErrInvalidSpec:
+// the parser recognized the input and rejected it as malformed.
 func Dispatch(data []byte, req ingest.Request) (ingest.Result, error) {
 	res, err := ingest.Dispatch(formats.Ordered(), data, req)
 	switch {
 	case err == nil:
 	case errors.Is(err, openapi.ErrParserPanic):
 		err = crashedError{err}
-	case !errors.Is(err, ingest.ErrUnsupportedFormat) && !errors.Is(err, openapi.ErrUnsupportedSpec) &&
-		!errors.Is(err, graphql.ErrUnsupportedSpec):
+	case !slices.ContainsFunc(notInvalid, func(e error) bool { return errors.Is(err, e) }):
 		err = ingest.MarkInvalid(err)
 	}
 	res.Advice = cleanAdvice(res.Advice)

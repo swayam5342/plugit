@@ -1,6 +1,7 @@
 package formats
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/model"
 )
 
@@ -26,7 +28,7 @@ func TestOrderedNames(t *testing.T) {
 	for _, f := range Ordered() {
 		got = append(got, f.Name())
 	}
-	want := []string{"postman", "openapi", "graphql-introspection", "graphql-sdl"}
+	want := []string{"postman", "har", "openapi", "graphql-introspection", "graphql-sdl"}
 	if len(got) != len(want) {
 		t.Fatalf("Ordered() = %v, want %v", got, want)
 	}
@@ -68,9 +70,7 @@ func TestEveryFormatHasFixtures(t *testing.T) {
 }
 
 func TestFixtureDirsMatchFormats(t *testing.T) {
-	// shortcut: har's fixtures land before the format is registered (M9 Task 6
-	// adds it to Ordered() and drops this entry).
-	names := map[string]bool{"har": true}
+	names := map[string]bool{}
 	for _, f := range Ordered() {
 		names[f.Name()] = true
 	}
@@ -154,6 +154,28 @@ func TestDispatchDetectsGraphQL(t *testing.T) {
 	}
 }
 
+// TestDispatchDetectsHAR: a raw capture is detected as har, Parse sees the
+// scrubbed shapes document, and that document is the snapshot.
+func TestDispatchDetectsHAR(t *testing.T) {
+	data := readFixture(t, filepath.Join(formatsDir, "har", "multi-origin.har"))
+	req := ingest.Request{Options: ingest.Options{Endpoint: "https://api.example.test/v1"}}
+	res, err := ingest.Dispatch(Ordered(), data, req)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if m := res.Manifest; m.Format != "har" || m.Protocol != model.REST || len(m.Tools) == 0 {
+		t.Errorf("format %q, protocol %q, %d tools", m.Format, m.Protocol, len(m.Tools))
+	}
+	if !har.IsShapes(res.Snapshot) || har.Detect(res.Snapshot) {
+		t.Errorf("snapshot is not a shapes document: %.80s", res.Snapshot)
+	}
+	// The snapshot re-parses to the same manifest.
+	again, err := ingest.Dispatch(Ordered(), res.Snapshot, req)
+	if err != nil || !bytes.Equal(again.Snapshot, res.Snapshot) || len(again.Manifest.Tools) != len(res.Manifest.Tools) {
+		t.Errorf("re-parse: err %v, %d tools", err, len(again.Manifest.Tools))
+	}
+}
+
 func TestForceGraphQLFormat(t *testing.T) {
 	sdl := readFixture(t, filepath.Join(formatsDir, "graphql-sdl", "user.graphql"))
 	intro := readFixture(t, filepath.Join(formatsDir, "graphql-introspection", "user.introspection.json"))
@@ -216,7 +238,7 @@ func TestDispatchUnclaimedInput(t *testing.T) {
 
 func TestNamesFor(t *testing.T) {
 	for p, want := range map[model.Protocol][]string{
-		model.REST:    {"postman", "openapi"},
+		model.REST:    {"postman", "har", "openapi"},
 		model.GraphQL: {"graphql-introspection", "graphql-sdl"},
 		model.GRPC:    nil,
 	} {

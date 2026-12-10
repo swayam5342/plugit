@@ -36,7 +36,7 @@ The library under `core/internal/`:
 | `formats` | The ordered list of formats (`Ordered`); no `init()` registration |
 | `isolate` | The parse child: untrusted input is parsed in a separate process |
 | `protocol` | The `Protocol` interface: `Encode` a call into a request, `Decode` the response |
-| `protocol/rest`, `rest/openapi`, `rest/postman`, `rest/restutil` | REST: OpenAPI 3.x, Swagger 2.0 and Postman ingest; the REST encoder and decoder |
+| `protocol/rest`, `rest/openapi`, `rest/postman`, `rest/har`, `rest/restutil` | REST: OpenAPI 3.x, Swagger 2.0, Postman and HAR-capture ingest; the REST encoder and decoder |
 | `protocol/graphql` | GraphQL: SDL and introspection ingest, document building, encoder and decoder |
 | `invoke` | The one call pipeline: credentials bound to the endpoint origin, the network call, redaction |
 | `httpx` | The only dialer: the hardened HTTP client (SSRF guard, redirects, limits) |
@@ -163,7 +163,7 @@ server, credential, recorder and rate limit per tenant.
 | Name | What it does |
 |---|---|
 | `FetchSpec` | Reads an API description from an http(s) URL (through the hardened client) or a local file. Returns the bytes and their SHA-256. The bytes are untrusted: hand them to `Load` |
-| `Load` | Parses OpenAPI 3.x, Swagger 2.0, a Postman collection, a GraphQL SDL schema or an introspection result into a `LoadResult`, in the parse child (section 3) |
+| `Load` | Parses OpenAPI 3.x, Swagger 2.0, a Postman collection, a HAR capture, a GraphQL SDL schema or an introspection result into a `LoadResult`, in the parse child (section 3). A HAR capture is scrubbed to a value-free shapes document first: that is `LoadResult.Snapshot`, and it re-loads only for the same `Endpoint` |
 | `LoadResult` | The `model.Manifest`, the `Snapshot` to save instead of the input when the format scrubs it (`nil` keeps the input), and `Advice`: hints to print, never to save or send to the model |
 | `LoadResult.SnapshotFor` | What to save as the input's snapshot: `Snapshot`, or the input itself when it is `nil` |
 | `LoadOptions` | The format (`""` detects it), the tool-name prefix, GraphQL selection settings and response fields, the endpoint to record, `Trusted`, and the `Runner` |
@@ -263,7 +263,8 @@ app can check its own settings first and name the bad field.
 
 Branch on these with `errors.Is`. Each but `ErrResponseFields` is an
 internal sentinel's value, so `errors.Is` matches errors from anywhere in the
-library; `Load` also marks GraphQL's refusals with `ErrUnsupportedSpec`. A
+library; `Load` also marks GraphQL's refusals and `ErrUnsupportedHAR` with
+`ErrUnsupportedSpec`. A
 `Load` failure matches at most one of `ErrUnsupportedFormat`,
 `ErrInvalidSpec` and `ErrUnsupportedSpec`, and none of them when the parser
 didn't run to an answer (a timeout, a crash, a missing hook). Input is
@@ -289,6 +290,10 @@ broken one is `ErrInvalidSpec`; anything else forced through
 | `ErrInvalidPolicy` | `CheckMode` or `CheckPolicy` refused a value |
 | `ErrSecretInResponse` | `Fetch` refused a body that carries the credential or a secret |
 | `ErrResponseFields` | A selected GraphQL tool's response fields don't compile against the schema |
+| `ErrUnsupportedHAR` | Not a HAR 1.1 or 1.2 capture, or a shapes document of an unknown version. Also matches `ErrUnsupportedSpec` |
+| `ErrHAREndpointMismatch` | A HAR shapes snapshot was scrubbed for another endpoint than `LoadOptions.Endpoint`, or is a survey: re-run `plugit sync`, which re-reads the capture. Matches no other spec error |
+| `ErrHARRetemplateNeedsCapture` | A HAR shapes snapshot was templated with another version or other param patterns: that needs the raw capture. Matches no other spec error |
+| `ErrHARTemplatingVersion` | A HAR templating version this build doesn't know. Matches no other spec error |
 
 ### Contracts for the interfaces you implement
 

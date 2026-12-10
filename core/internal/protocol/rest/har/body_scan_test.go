@@ -154,3 +154,25 @@ func decodeJSON(text string) (any, bool) {
 	}
 	return v, true
 }
+
+// TestMultipartNeedsOperationsAndMap: a GraphQL multipart request carries
+// both an operations and a map field; one alone is an ordinary form.
+func TestMultipartNeedsOperationsAndMap(t *testing.T) {
+	for _, tc := range []struct {
+		name, entry string
+		gql         bool
+	}{
+		{"params, both", harEntry(`{"method":"POST","url":"https://api.example.test/up","postData":{"mimeType":"multipart/form-data; boundary=zz","params":[{"name":"operations","value":"x"},{"name":"MAP","value":"{}"}]}}`), true},
+		{"params, operations only", harEntry(`{"method":"POST","url":"https://api.example.test/up","postData":{"mimeType":"multipart/form-data; boundary=zz","params":[{"name":"operations","value":"x"}]}}`), false},
+		{"params, map only", harEntry(`{"method":"POST","url":"https://api.example.test/up","postData":{"mimeType":"multipart/form-data; boundary=zz","params":[{"name":"map","value":"x"}]}}`), false},
+		{"text, operations only", post("https://api.example.test/up", "multipart/form-data; boundary=zz",
+			"--zz\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n{}\r\n--zz--\r\n"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, sk, _ := mustNormalize(t, harDoc(tc.entry))
+			if gql := sk.GraphQL == 1; gql != tc.gql || (len(es) == 1) == tc.gql {
+				t.Errorf("kept %d, GraphQL %d; want GraphQL %v", len(es), sk.GraphQL, tc.gql)
+			}
+		})
+	}
+}

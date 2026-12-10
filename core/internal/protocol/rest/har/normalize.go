@@ -295,7 +295,7 @@ func (n *normalizer) advice() []string {
 		}
 	}
 	if n.sk.GraphQL > 0 {
-		adv = append(adv, fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add <url> --introspect", n.sk.GraphQL))
+		adv = append(adv, fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add URL --introspect", n.sk.GraphQL))
 	}
 	return adv
 }

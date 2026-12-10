@@ -27,6 +27,7 @@ import (
 	"github.com/swayam5342/plugit/core/internal/oauth"
 	"github.com/swayam5342/plugit/core/internal/policy"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
 	"github.com/swayam5342/plugit/core/model"
 )
@@ -463,6 +464,14 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 				return err
 			}
 		}
+		// A shapes document loaded for endpoint ep.
+		shapes := func(doc, ep string) func() error {
+			return func() error {
+				_, err := core.Load(ctx, []byte(`{"plugit_har_shapes":1,`+doc+`"skipped":{}}`), core.LoadOptions{Endpoint: ep, Trusted: trusted})
+				return err
+			}
+		}
+		const harEP = `"endpoint":"https://api.example.test/v1",`
 		for _, r := range []row{
 			{"unsupported format", core.ErrUnsupportedFormat, ingest.ErrUnsupportedFormat, ld(string(data), "nope"), nil},
 			{"invalid spec", core.ErrInvalidSpec, openapi.ErrInvalidSpec, ld(invalid, ""), nil},
@@ -480,9 +489,22 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 			// Not an introspection result (no __schema object): still a refusal.
 			{"unsupported spec (not introspection)", core.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec, ld(`{"data":{"__schema":null}}`, "graphql-introspection"), nil},
 			{"parser panic", core.ErrParserCrashed, openapi.ErrParserPanic, ld(openapi.TestPanicSpec, ""), nil},
+			// HAR: a shapes document of an unknown version is an unsupported
+			// spec; the other HAR refusals match no spec sentinel.
+			{"unsupported spec (HAR)", core.ErrUnsupportedSpec, har.ErrUnsupportedHAR, ld(`{"plugit_har_shapes":2}`, ""), nil},
+			{"unsupported HAR", core.ErrUnsupportedHAR, har.ErrUnsupportedHAR, ld(`{"plugit_har_shapes":2}`, "har"),
+				[]error{core.ErrUnsupportedFormat, core.ErrInvalidSpec}},
+			{"HAR endpoint mismatch", core.ErrHAREndpointMismatch, har.ErrEndpointMismatch,
+				shapes(`"templating":1,`+harEP, "https://other.example.test/v1"), nil},
+			{"HAR retemplate", core.ErrHARRetemplateNeedsCapture, har.ErrRetemplateNeedsCapture,
+				shapes(`"templating":1,"params":["/users/{}"],`+harEP, "https://api.example.test/v1"), nil},
+			{"HAR templating version", core.ErrHARTemplatingVersion, har.ErrTemplatingVersion,
+				shapes(`"templating":2,`+harEP, "https://api.example.test/v1"), nil},
 		} {
 			r.name += where
-			r.not = others(r.public)
+			if r.not == nil {
+				r.not = others(r.public)
+			}
 			rows = append(rows, r)
 		}
 	}
