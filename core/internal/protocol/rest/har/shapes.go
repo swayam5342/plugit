@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/swayam5342/plugit/core/internal/ingest"
@@ -89,7 +90,7 @@ func Scrub(data []byte, opts ingest.Options) ([]byte, []string, error) {
 	if version < 1 || version > LatestTemplating {
 		return nil, nil, fmt.Errorf("templating version %d: %w", version, ErrTemplatingVersion)
 	}
-	if IsShapes(data) {
+	if shapesMarkerFirst(data) {
 		out, err := rescrub(data, opts, version)
 		return out, nil, err
 	}
@@ -102,6 +103,12 @@ func Scrub(data []byte, opts ingest.Options) ([]byte, []string, error) {
 		}
 		d.Skipped, adv = sk, a
 		for o, c := range origins {
+			// An origin no endpoint could pin (port 0443 or 99999, say) is
+			// a bad URL, not a candidate.
+			if o != "" && !canonicalOrigin(displayOrigin(o)) {
+				d.Skipped.BadURL += c
+				continue
+			}
 			d.Survey = append(d.Survey, OriginRef{displayOrigin(o), c})
 		}
 	} else {
@@ -125,7 +132,7 @@ func Scrub(data []byte, opts ingest.Options) ([]byte, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		d.Endpoint, d.Params, d.Skipped, adv = ep.display, opts.HARParams, sk, a
+		d.Endpoint, d.Params, d.Skipped, adv = ep.display, canonicalParams(opts.HARParams), sk, a
 		d.Operations = aggregate(es, tpls, &d.Skipped)
 	}
 	// The fresh document goes through the same sanitize as a decoded one, so
@@ -135,6 +142,33 @@ func Scrub(data []byte, opts ingest.Options) ([]byte, []string, error) {
 	}
 	out, err := json.Marshal(d)
 	return out, adv, err
+}
+
+// errMarker stops the root scan in shapesMarkerFirst.
+var errMarker = errors.New("marker found")
+
+// shapesMarkerFirst reports whether data's root object names
+// plugit_har_shapes before log (raw keys, as walkEntries reads them). It
+// scans without copying a value, so a large capture or an oversized shapes
+// document costs no allocation before its size is checked.
+func shapesMarkerFirst(data []byte) bool {
+	s := &scanner{b: ingest.TrimBOM(data)}
+	i := s.ws(0)
+	if i >= len(s.b) || s.b[i] != '{' {
+		return false
+	}
+	shapes := false
+	_, _ = s.object(i, 0, func(k []byte, v int) (int, error) {
+		switch string(k) {
+		case "plugit_har_shapes":
+			shapes = true
+			return v, errMarker
+		case "log":
+			return v, errMarker
+		}
+		return s.skip(v, 1)
+	})
+	return shapes
 }
 
 // rescrub checks a shapes document against the request, then re-encodes it.
@@ -153,7 +187,7 @@ func rescrub(data []byte, opts ingest.Options, version int) ([]byte, error) {
 	if ep.display != d.Endpoint {
 		return nil, ErrEndpointMismatch
 	}
-	if d.Templating != version || !slices.Equal(d.Params, opts.HARParams) {
+	if d.Templating != version || !slices.Equal(d.Params, canonicalParams(opts.HARParams)) {
 		return nil, ErrRetemplateNeedsCapture
 	}
 	return json.Marshal(d)
@@ -240,15 +274,35 @@ func parseEndpoint(s string) (endpoint, error) {
 		return endpoint{}, errEndpoint
 	}
 	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
+	if scheme != "http" && scheme != "https" || !validPort(u.Port()) {
 		return endpoint{}, errEndpoint
+	}
+	// ASCII only: the survey shows a host in its punycode form to copy.
+	for _, c := range []byte(u.Hostname()) {
+		if c >= 0x80 {
+			return endpoint{}, errEndpoint
+		}
 	}
 	ep := endpoint{origin: origin.Origin(u), display: displayOrigin(origin.Origin(u))}
 	if p := strings.TrimRight(u.EscapedPath(), "/"); p != "" {
 		ep.display += p
 		ep.base = strings.Split(strings.TrimPrefix(p, "/"), "/")
 	}
+	for _, seg := range ep.base {
+		if dec, err := url.PathUnescape(seg); err != nil || dec == "." || dec == ".." {
+			return endpoint{}, errEndpoint
+		}
+	}
 	return ep, nil
+}
+
+// validPort accepts no port, or 1-65535 written without a leading zero.
+func validPort(p string) bool {
+	if p == "" {
+		return true
+	}
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == p
 }
 
 // displayOrigin turns an origin.Origin string into canonical form: the

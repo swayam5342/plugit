@@ -21,18 +21,31 @@ import (
 // echoes the input.
 var errShapes = errors.New("invalid HAR shapes document: bad syntax or an unknown field")
 
+// maxShapesBytes caps a shapes document. Scrub writes at most MaxEntries
+// operations of bounded size, far below it; a larger one is refused before
+// any decode.
+const maxShapesBytes = 32 << 20
+
+var errShapesTooLarge = errors.New("HAR shapes document is over 32 MiB: re-run plugit sync")
+
 // paramSegment is a {name} path segment as render writes it.
 var paramSegment = regexp.MustCompile(`^\{[a-z][a-z0-9_]{0,63}\}$`)
 
 // bodyTypes are the body media types normalize models.
 var bodyTypes = map[string]bool{"application/json": true, restutil.CTForm: true, restutil.CTMultipart: true}
 
-// decodeShapes decodes a shapes document strictly, then sanitizes it. A
-// version other than ShapesVersion wraps ErrUnsupportedHAR. An unknown field
-// anywhere outside a schema rejects the whole document (fail closed): the
-// format has no optional extensions, so one means a hand edit or a newer
-// writer. Inside a schema, unknown keys are dropped by sanitize.
+// decodeShapes decodes a shapes document, then sanitizes it. A document
+// over maxShapesBytes is refused before any decode. A version other than
+// ShapesVersion wraps ErrUnsupportedHAR. An unknown field anywhere outside a
+// schema rejects the whole document (fail closed): the format has no
+// optional extensions, so one means a hand edit or a newer writer. Field
+// names match case-insensitively, as encoding/json does; that is harmless,
+// since the output is always re-encoded. Inside a schema, unknown keys are
+// dropped by sanitize.
 func decodeShapes(data []byte) (Shapes, error) {
+	if len(data) > maxShapesBytes {
+		return Shapes{}, ingest.MarkInvalid(errShapesTooLarge)
+	}
 	data = ingest.TrimBOM(data)
 	var v struct {
 		Version *int `json:"plugit_har_shapes"`
@@ -72,6 +85,7 @@ func sanitize(d *Shapes) error {
 	if _, err := parsePatterns(d.Params); err != nil {
 		return err
 	}
+	d.Params = canonicalParams(d.Params)
 	tampered := 0
 	sk := reflect.ValueOf(&d.Skipped).Elem()
 	for i := range sk.NumField() {
@@ -227,4 +241,13 @@ func validTemplate(p string) bool {
 func canonicalOrigin(o string) bool {
 	ep, err := parseEndpoint(o)
 	return err == nil && ep.base == nil && ep.display == o
+}
+
+// canonicalParams is a sorted, deduplicated copy of P1 patterns: their order
+// never changes templating, so it never makes a re-scrub fail.
+func canonicalParams(p []string) []string {
+	if len(p) == 0 {
+		return nil
+	}
+	return slices.Compact(slices.Sorted(slices.Values(p)))
 }
