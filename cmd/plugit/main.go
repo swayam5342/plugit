@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/cli"
 )
 
@@ -16,6 +17,10 @@ var (
 )
 
 func main() {
+	// First, before anything else runs: a parse child only parses.
+	if core.IsParseChild() {
+		os.Exit(core.RunParseChild())
+	}
 	info := cli.BuildInfo{Version: version, Commit: commit, Date: date}
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		info = info.Fill(bi)

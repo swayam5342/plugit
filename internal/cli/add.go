@@ -17,19 +17,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/naming"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
 	"github.com/swayam5342/plugit/internal/secrets"
-	"github.com/swayam5342/plugit/internal/spec"
-	"github.com/swayam5342/plugit/internal/tokens"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
@@ -37,7 +28,7 @@ type addSettings struct {
 	name, spec           string
 	baseURL              string
 	prefix               string
-	mode                 policy.Mode
+	mode                 string // a policy mode (core.CheckMode)
 	allowPrivate         bool
 	allowInsecure        bool
 	timeout              time.Duration
@@ -53,17 +44,17 @@ type addSettings struct {
 
 type pickResult struct {
 	toolset config.Toolset
-	mode    policy.Mode
+	mode    string
 }
 
 type pickInput struct {
 	api      string
-	tools    []model.Tool
+	tools    []model.Tool // as loaded; the picker prepares them with hidden
+	hidden   []string     // fixed and credential parameter names
 	prefix   string
-	mode     policy.Mode
+	mode     string
 	selected config.Toolset
-	lint     func(config.Toolset) []lint.Finding
-	proto    model.Protocol
+	lint     func(config.Toolset) []core.Finding
 }
 
 type addDeps struct {
@@ -109,15 +100,16 @@ the credential) instead of reading a schema file.`,
 				return err
 			}
 			s.name, s.spec = args[0], args[1]
-			if s.mode, err = policy.ParseMode(mode); err != nil {
+			if err := core.CheckMode(core.Mode(mode)); err != nil {
 				return err
 			}
+			s.mode = cmp.Or(mode, defaultMode) // --mode "" is the default
 			d := addDeps{
 				paths:    p,
 				out:      cmd.OutOrStdout(),
 				stderr:   cmd.ErrOrStderr(),
 				confirm:  terminalConfirm(cmd),
-				parse:    isolate.Parse,
+				parse:    core.Load,
 				info:     info,
 				resolver: secrets.NewResolver(),
 			}
@@ -130,10 +122,10 @@ the credential) instead of reading a schema file.`,
 	fl := cmd.Flags()
 	fl.StringVar(&s.baseURL, "endpoint", "", "API base URL to pin (default: the spec's server, after confirmation)")
 	fl.StringVar(&s.prefix, "prefix", "", "tool name prefix, e.g. gh -> gh_listIssues")
-	fl.StringVar(&mode, "mode", string(policy.ReadOnly), "policy mode: read-only, confirm-writes or full")
+	fl.StringVar(&mode, "mode", defaultMode, "policy mode: read-only, confirm-writes or full")
 	fl.BoolVar(&s.allowPrivate, "allow-private", false, "allow loopback and private-network addresses")
 	fl.BoolVar(&s.allowInsecure, "allow-insecure", false, "accept what plugit otherwise refuses: credentials over plain http to a remote host, and spec paths with spaces, '..' or backslashes")
-	fl.DurationVar(&s.timeout, "timeout", httpx.DefaultTimeout, "per-request timeout")
+	fl.DurationVar(&s.timeout, "timeout", config.DefaultTimeout, "per-request timeout")
 	fl.StringArrayVar(&s.headers, "header", nil, "credential header Name=env:VAR or Name=keyring:service/key")
 	fl.StringArrayVar(&s.fixed, "fixed", nil, "fixed hidden parameter name=literal:V, name=env:VAR or name=keyring:service/key")
 	fl.BoolVar(&s.fromRun, "from-run", false, "select tools like plugit run (no picker)")
@@ -181,12 +173,16 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 		}
 	}
 
-	prepared := prepareAll(m.Tools, hiddenParams(auth, fixed))
+	hidden := hiddenParams(auth, fixed)
+	prepared := prepareAll(m.Tools, hidden)
 
 	var ts config.Toolset
 	mode := s.mode
 	if s.fromRun {
-		sel := selectTools(prepared, s.mode, s.tags, s.methods, s.paths)
+		sel, err := selectTools(prepared, m.Protocol, s.mode, s.tags, s.methods, s.paths)
+		if err != nil {
+			return err
+		}
 		if err := checkToolCount(sel, s.maxTools); err != nil {
 			return err
 		}
@@ -195,9 +191,9 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 			ts.Tools[string(t.Key)] = config.ToolOverride{}
 		}
 	} else {
-		draft := config.API{Name: s.name, Endpoint: baseURL, Prefix: s.prefix, Auth: auth, Fixed: fixed, Policy: config.Policy{Mode: string(s.mode)}}
-		res, err := d.pick(ctx, pickInput{api: s.name, tools: prepared, prefix: s.prefix, mode: s.mode, selected: initialSelection(prepared, s.mode),
-			lint: pickerLint(draft, defaultToolset, m.Tools), proto: m.Protocol})
+		draft := config.API{Name: s.name, Endpoint: baseURL, Prefix: s.prefix, Auth: auth, Fixed: fixed, Policy: config.Policy{Mode: s.mode}}
+		res, err := d.pick(ctx, pickInput{api: s.name, tools: m.Tools, hidden: hidden, prefix: s.prefix, mode: s.mode, selected: initialSelection(prepared, s.mode),
+			lint: pickerLint(draft, defaultToolset, m.Tools)})
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(d.out, "Cancelled; nothing saved.")
 			return err
@@ -234,7 +230,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 		Fixed:    fixed,
 		Network:  config.Network{AllowPrivate: s.allowPrivate, AllowInsecure: s.allowInsecure, Timeout: s.timeout},
 		Auth:     auth,
-		Policy:   config.Policy{Mode: string(mode)},
+		Policy:   config.Policy{Mode: mode},
 		Toolsets: map[string]config.Toolset{defaultToolset: ts},
 	}
 	if cfg.Network.Timeout == 0 {
@@ -242,24 +238,24 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	}
 	cfg.Network.MaxResponseBytes = config.DefaultMaxResponseBytes
 	cfg.Log.Args = config.LogArgsRedacted
-	active, err := curate.Apply(prepared, ts, s.prefix)
+	active, err := core.Select(&model.Manifest{Tools: prepared}, ts.Selection(), s.prefix)
 	if err != nil {
 		return err
 	}
-	if len(active.Tools) == 0 {
+	if len(active.Tools()) == 0 {
 		return errors.New("no tools selected; nothing saved")
 	}
 	if _, err := config.MarshalAPI(cfg); err != nil {
 		return err
 	}
-	if m, err = compileResponseFields(ctx, d.parse, cfg, src.snapshot, m, nil, d.stderr); err != nil {
+	if m, err = compileResponseFields(ctx, d.parse, cfg, src.snapshot, m, src.req, nil, d.stderr); err != nil {
 		return err
 	}
 
 	if err := saveAPIFiles(d.paths, cfg, src.snapshot, m, parserID(d.info)); err != nil {
 		return err
 	}
-	return printAddSummary(d.out, cfg, active)
+	return printAddSummary(d.out, cfg, active, hidden)
 }
 
 // printManifestWarnings writes each manifest warning (an operation skipped,
@@ -271,7 +267,7 @@ func printManifestWarnings(w io.Writer, warnings []string) {
 		return
 	}
 	for _, msg := range warnings {
-		_, _ = fmt.Fprintf(w, "warning: %s\n", naming.CleanText(msg, maxWarningPrint))
+		_, _ = fmt.Fprintf(w, "warning: %s\n", core.CleanText(msg, maxWarningPrint))
 	}
 }
 
@@ -287,6 +283,7 @@ type addSource struct {
 	sha256   string
 	m        *model.Manifest
 	endpoint string
+	req      core.LoadOptions // the options m was parsed with
 }
 
 // loadAddSource loads and parses (in the isolate child) the source add
@@ -296,21 +293,22 @@ type addSource struct {
 // configured credential, and the raw result is parsed as
 // graphql-introspection.
 func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Auth, fixed []config.Fixed) (addSource, error) {
-	opts := ingest.Options{Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure}
+	// No config exists yet: the parse request comes from the flags.
+	req := core.LoadOptions{Format: s.format, Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure, Endpoint: s.baseURL}
 	if !s.introspect {
-		sp, err := spec.New(spec.Options{AllowPrivate: s.allowPrivate}).Load(ctx, s.spec)
+		data, sum, err := core.FetchSpec(ctx, s.spec, core.NetworkOptions{AllowPrivate: s.allowPrivate})
 		if err != nil {
 			return addSource{}, err
 		}
-		m, err := d.parse(ctx, sp.Bytes, s.format, opts)
+		m, err := d.parse(ctx, data, req)
 		if err != nil {
 			return addSource{}, err
 		}
-		return addSource{snapshot: sp.Bytes, sha256: sp.SHA256, m: m}, nil
+		return addSource{snapshot: data, sha256: sum, m: m, req: req}, nil
 	}
 
-	if s.format != "" && s.format != graphql.FormatIntrospection {
-		return addSource{}, fmt.Errorf("--introspect reads an introspection result; --format %s doesn't apply", naming.CleanText(s.format, 40))
+	if s.format != "" && s.format != formatIntrospection {
+		return addSource{}, fmt.Errorf("--introspect reads an introspection result; --format %s doesn't apply", core.CleanText(s.format, 40))
 	}
 	endpoint, err := introspectEndpoint(s.spec, s.baseURL)
 	if err != nil {
@@ -323,31 +321,37 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 	if err != nil {
 		return addSource{}, err
 	}
-	m, err := d.parse(ctx, raw, graphql.FormatIntrospection, opts)
+	req.Format, req.Endpoint = formatIntrospection, endpoint.String()
+	m, err := d.parse(ctx, raw, req)
 	if err != nil {
 		return addSource{}, fmt.Errorf("introspection result from %s: %w", endpoint, err)
 	}
-	return addSource{snapshot: raw, sha256: sum, m: m, endpoint: endpoint.String()}, nil
+	return addSource{snapshot: raw, sha256: sum, m: m, endpoint: endpoint.String(), req: req}, nil
 }
 
-// compileResponseFields re-parses a GraphQL snapshot in the isolate child
-// with cfg's toolset response_fields, so the saved manifest carries their
-// compiled documents (and matches cfg's cache key). Those that don't compile
-// in a toolset being written (only, or every toolset when only is nil) are
-// an error naming the toolset, tool and path; those in other toolsets are
-// warnings on stderr, since serve refuses only those toolsets. A manifest of any other
-// protocol, or one with nothing to compile and no compiled documents left
-// over, is returned as is.
+// compileResponseFields re-parses the snapshot in the isolate child with
+// cfg.ParseRequest() when m was parsed with other options (used), so the
+// saved manifest is the one cfg's cache key names; for GraphQL that compiles
+// the toolsets' response_fields. Those that don't compile in a toolset being
+// written (only, or every toolset when only is nil) are an error naming the
+// toolset, tool and path; those in other toolsets are warnings on stderr,
+// since serve refuses only those toolsets. When used is cfg's request, m is
+// returned as is.
 func compileResponseFields(ctx context.Context, parse parseFunc, cfg *config.API, snapshot []byte, m *model.Manifest,
-	only []string, stderr io.Writer) (*model.Manifest, error) {
-	if m.Protocol != model.GraphQL {
+	used core.LoadOptions, only []string, stderr io.Writer) (*model.Manifest, error) {
+	req := cfg.ParseRequest()
+	want, err := req.CacheKey()
+	if err != nil {
+		return nil, fmt.Errorf("encoding the parse request: %w", err)
+	}
+	got, err := used.CacheKey()
+	if err != nil {
+		return nil, fmt.Errorf("encoding the previous parse request: %w", err)
+	}
+	if want == got {
 		return m, nil
 	}
-	stale := m.GraphQL != nil && (len(m.GraphQL.OverrideDocs) > 0 || len(m.GraphQL.OverrideErrors) > 0)
-	if cfg.GraphQLResponseFields() == nil && !stale {
-		return m, nil
-	}
-	m, err := parse(ctx, snapshot, cfg.Source.Format, parseOptions(cfg))
+	m, err = parse(ctx, snapshot, req)
 	if err != nil {
 		return nil, err
 	}
@@ -372,14 +376,16 @@ func compileResponseFields(ctx context.Context, parse parseFunc, cfg *config.API
 	return m, nil
 }
 
-// pickerLint lints a picker selection as toolset ts of api. tools are the
-// manifest's tools as parsed (lint prepares them itself).
-func pickerLint(api config.API, ts string, tools []model.Tool) func(config.Toolset) []lint.Finding {
-	hidden := hiddenParams(api.Auth, api.Fixed)
-	return func(sel config.Toolset) []lint.Finding {
-		a := api
-		a.Toolsets = map[string]config.Toolset{ts: sel}
-		return lint.Toolset(lint.Input{API: a, Tools: tools, Hidden: hidden}, ts)
+// pickerLint lints a picker selection as toolset ts of api: that
+// toolset's findings, not the API's own. tools are the manifest's tools as
+// parsed (lint prepares them itself).
+func pickerLint(api config.API, ts string, tools []model.Tool) func(config.Toolset) []core.Finding {
+	base := InputFrom(api, tools, hiddenParams(api.Auth, api.Fixed), nil)
+	return func(sel config.Toolset) []core.Finding {
+		in := base
+		in.Selection = map[string]core.Selection{ts: sel.Selection()}
+		fs, _ := core.Lint(in)
+		return slices.DeleteFunc(fs, func(f core.Finding) bool { return f.Toolset != ts })
 	}
 }
 
@@ -401,24 +407,27 @@ func saveAPIFiles(p config.Paths, cfg *config.API, snapshot []byte, m *model.Man
 	if err != nil {
 		return err
 	}
+	key, err := cfg.CacheKey(sum, parser)
+	if err != nil {
+		return fmt.Errorf("computing the manifest cache key: %w", err)
+	}
 	cachePath, _ := p.Manifest(cfg.Name)
-	if err := config.WriteManifest(cachePath, cfg.CacheKey(sum, parser), m); err != nil {
+	if err := config.WriteManifest(cachePath, key, m); err != nil {
 		return err
 	}
 	return config.SaveAPI(p, cfg)
 }
 
-func printAddSummary(w io.Writer, cfg *config.API, active curate.Result) error {
-	tools := make([]model.Tool, 0, len(active.Tools))
+func printAddSummary(w io.Writer, cfg *config.API, active core.Selected, hidden []string) error {
+	tools := active.Tools()
 	writes := 0
-	for _, st := range active.Tools {
-		tools = append(tools, st.Tool)
-		if st.Tool.Safety != model.ReadOnly {
+	for _, t := range tools {
+		if t.Safety != model.ReadOnly {
 			writes++
 		}
 	}
 	note := ""
-	if writes > 0 && cfg.PolicyMode() == policy.ReadOnly {
+	if writes > 0 && cfg.PolicyMode() == defaultMode {
 		note = fmt.Sprintf(" (%d write tools are saved but not offered in read-only mode)", writes)
 	}
 	next := "  plugit install " + cfg.Name + "                         add it to Claude, Codex, Cursor, VS Code...\n"
@@ -426,17 +435,17 @@ func printAddSummary(w io.Writer, cfg *config.API, active curate.Result) error {
 		next = "  plugit auth " + cfg.Name + "                          store the credential\n" + next
 	}
 	_, err := fmt.Fprintf(w, "Saved %s: %d tools, %s tokens, base URL %s%s.\n\nNext:\n%s  plugit try %s <tool>                       one test call\n",
-		cfg.Name, len(tools), tokens.Format(tokens.Total(tools)), cfg.Endpoint, note, next, cfg.Name)
+		cfg.Name, len(tools), core.FormatTokens(core.EstimateTokens(active, hidden)), cfg.Endpoint, note, next, cfg.Name)
 	return err
 }
 
 // initialSelection preselects everything the mode lists when that fits the
 // default budget, and nothing otherwise (a 1,000-op spec starts empty).
-func initialSelection(tools []model.Tool, mode policy.Mode) config.Toolset {
+func initialSelection(tools []model.Tool, mode string) config.Toolset {
 	ts := config.Toolset{Tools: map[string]config.ToolOverride{}}
 	var listable []model.Tool
 	for _, t := range tools {
-		if policy.Lists(t.Safety, mode) {
+		if core.ModeLists(t.Safety, core.Mode(mode)) {
 			listable = append(listable, t)
 		}
 	}

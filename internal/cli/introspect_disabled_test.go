@@ -12,10 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/redact"
+	"github.com/swayam5342/plugit/core"
 )
 
 const (
@@ -58,7 +55,7 @@ func TestIntrospectionDisabledIsExplained(t *testing.T) {
 		{"data null", errorsEnvelope(t, "null", "GraphQL introspection is not allowed"), []string{`"GraphQL introspection is not allowed"`}},
 		{"data without __schema", errorsEnvelope(t, "{}", "nope"), []string{`"nope"`}},
 		{"many errors", errorsEnvelope(t, "", "one", "two", "three", "four", "five"), []string{`"one"; "two"; "three" (and 2 more)`}},
-		{"hostile message", errorsEnvelope(t, "", hostile), []string{"is disabled here. key " + redact.Mask}},
+		{"hostile message", errorsEnvelope(t, "", hostile), []string{"is disabled here. key " + "***"}},
 	}
 	check := func(t *testing.T, err error, want []string, hint string) {
 		t.Helper()
@@ -93,12 +90,11 @@ func TestIntrospectionDisabledIsExplained(t *testing.T) {
 		})
 		t.Run("run/"+tc.name, func(t *testing.T) {
 			up := newGraphQLUpstream(t, func(u *gqlUpstream) { u.introspection = tc.body })
-			st, _ := mcp.NewInMemoryTransports()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			err := runServe(ctx, settings(up.URL+"/graphql", func(s *runSettings) {
 				s.introspect, s.allowPrivate = true, true
-			}), deps(st, &syncBuf{}, nil))
+			}), deps(&syncBuf{}, nil))
 			check(t, err, tc.want, runDisabledHint)
 		})
 	}
@@ -192,7 +188,7 @@ func TestIntrospectionNon2xxKeepsMessages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = introspect(t.Context(), u, invoke.Credential{}, resolvedFixed{}, true, runIntrospectionHint)
+			_, err = introspect(t.Context(), u, resolved{}, "", core.NetworkOptions{AllowPrivate: true}, runIntrospectionHint)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), runIntrospectionHint) {
 				t.Errorf("err = %v, want it to contain %q and the run hint", err, tc.want)
 			}

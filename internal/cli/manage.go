@@ -17,7 +17,6 @@ import (
 	"github.com/swayam5342/plugit/internal/clients"
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/oauthstore"
-	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -283,7 +282,9 @@ func doctorAPI(d doctorDeps, r *report, name string) {
 		r.fail("spec snapshot: %v", err)
 	} else {
 		cache, _ := d.paths.Manifest(name)
-		if _, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info))); err != nil {
+		if key, err := cfg.CacheKey(sum, parserID(d.info)); err != nil {
+			r.fail("computing the manifest cache key: %v", err)
+		} else if _, err := config.ReadManifest(cache, key); err != nil {
 			r.warn("manifest cache missing or stale: the next serve parses the spec once (slower start)")
 		} else {
 			r.ok("manifest cache fresh")
@@ -293,7 +294,7 @@ func doctorAPI(d doctorDeps, r *report, name string) {
 	if cfg.Network.AllowPrivate {
 		r.warn("network.allow_private is true: loopback and private-network addresses are reachable")
 	}
-	if cfg.PolicyMode() != policy.ReadOnly {
+	if cfg.PolicyMode() != defaultMode {
 		r.warn("policy.mode is %s: write tools can be offered", cfg.Policy.Mode)
 	}
 	if cfg.Log.Args == config.LogArgsFull {

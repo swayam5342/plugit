@@ -10,12 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/schema"
-	"github.com/swayam5342/plugit/internal/tokens"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
@@ -33,7 +30,7 @@ are. Edit plugit.yaml by hand for everything else.`,
 			if err != nil {
 				return err
 			}
-			d := addDeps{paths: p, out: cmd.OutOrStdout(), stderr: cmd.ErrOrStderr(), parse: isolate.Parse, info: info}
+			d := addDeps{paths: p, out: cmd.OutOrStdout(), stderr: cmd.ErrOrStderr(), parse: core.Load, info: info}
 			if terminalConfirm(cmd) != nil {
 				d.pick = runPicker
 			}
@@ -61,15 +58,16 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	if err != nil {
 		return err
 	}
-	tools := prepareAll(m.Tools, hiddenParams(cfg.Auth, cfg.Fixed))
+	hidden := hiddenParams(cfg.Auth, cfg.Fixed)
+	tools := prepareAll(m.Tools, hidden)
 
 	current := cfg.Toolsets[tsName]
 	current.Tools = maps.Clone(current.Tools)
 	if current.Tools == nil {
 		current.Tools = map[string]config.ToolOverride{}
 	}
-	res, err := d.pick(ctx, pickInput{api: name, tools: tools, prefix: cfg.Prefix, mode: cfg.PolicyMode(), selected: current,
-		lint: pickerLint(*cfg, tsName, m.Tools), proto: m.Protocol})
+	res, err := d.pick(ctx, pickInput{api: name, tools: m.Tools, hidden: hidden, prefix: cfg.Prefix, mode: cfg.PolicyMode(), selected: current,
+		lint: pickerLint(*cfg, tsName, m.Tools)})
 	if errors.Is(err, tui.ErrCancelled) {
 		_, err := fmt.Fprintln(d.out, "Cancelled; nothing saved.")
 		return err
@@ -80,10 +78,10 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	ts := res.toolset
 	modeNote := ""
 	if res.mode != "" && res.mode != cfg.PolicyMode() {
-		cfg.Policy.Mode = string(res.mode)
-		modeNote = ", policy mode " + string(res.mode)
+		cfg.Policy.Mode = res.mode
+		modeNote = ", policy mode " + res.mode
 	}
-	active, err := curate.Apply(tools, ts, cfg.Prefix)
+	active, err := core.Select(&model.Manifest{Tools: tools}, ts.Selection(), cfg.Prefix)
 	if err != nil {
 		return err
 	}
@@ -96,12 +94,8 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	if err := config.SaveAPI(p, cfg); err != nil {
 		return err
 	}
-	sel := make([]model.Tool, 0, len(active.Tools))
-	for _, st := range active.Tools {
-		sel = append(sel, st.Tool)
-	}
 	_, err = fmt.Fprintf(d.out, "Saved toolset %s of %s: %d tools, %s tokens%s. Restart your MCP client to pick up the change.\n",
-		tsName, name, len(sel), tokens.Format(tokens.Total(sel)), modeNote)
+		tsName, name, len(active.Tools()), core.FormatTokens(core.EstimateTokens(active, hidden)), modeNote)
 	return err
 }
 
@@ -120,11 +114,18 @@ func recompileManifest(ctx context.Context, p config.Paths, before, after *confi
 		return err
 	}
 	parser := parserID(d.info)
-	key := after.CacheKey(sum, parser)
-	if key == before.CacheKey(sum, parser) {
+	key, err := after.CacheKey(sum, parser)
+	if err != nil {
+		return fmt.Errorf("computing the manifest cache key: %w", err)
+	}
+	old, err := before.CacheKey(sum, parser)
+	if err != nil {
+		return fmt.Errorf("computing the previous manifest cache key: %w", err)
+	}
+	if key == old {
 		return nil
 	}
-	m, err = compileResponseFields(ctx, d.parse, after, data, m, []string{toolset}, d.stderr)
+	m, err = compileResponseFields(ctx, d.parse, after, data, m, before.ParseRequest(), []string{toolset}, d.stderr)
 	if err != nil {
 		return err
 	}
@@ -154,7 +155,7 @@ func hiddenParams(a config.Auth, fixed []config.Fixed) []string {
 func prepareAll(tools []model.Tool, hidden []string) []model.Tool {
 	out := make([]model.Tool, len(tools))
 	for i, t := range tools {
-		out[i] = schema.Prepare(t, schema.Options{Fixed: hidden})
+		out[i] = core.Prepare(t, hidden)
 	}
 	return out
 }

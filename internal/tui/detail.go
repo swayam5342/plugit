@@ -9,17 +9,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/schema"
-	"github.com/swayam5342/plugit/internal/tokens"
 )
 
 type detailState struct {
 	tool     int
 	offset   int
-	findings []lint.Finding
+	findings []core.Finding
 }
 
 // openDetail shows the tool under the cursor. Lint runs as if the tool
@@ -75,7 +73,8 @@ func (p *Picker) finalTool(ti int) model.Tool {
 
 func (p *Picker) detailBody(w int) []string {
 	th := p.th
-	t := p.finalTool(p.detail.tool)
+	final := p.finalTool(p.detail.tool)
+	t := core.Prepare(final, p.in.Hidden) // the parameters the server works from
 	var lines []string
 	add := func(s string) { lines = append(lines, fit(s, w)) }
 	section := func(s string) { add(""); add("  " + th.Accent.Bold(true).Render(s)) }
@@ -91,7 +90,7 @@ func (p *Picker) detailBody(w int) []string {
 		meta = append(meta, th.Warn.Render("deprecated"))
 	}
 	if o := p.over[t.Key]; o.Policy != "" {
-		meta = append(meta, "policy: "+th.policy(o.Policy).Render(safe(o.Policy)))
+		meta = append(meta, "policy: "+th.policy(o.Policy).Render(safe(string(o.Policy))))
 	}
 	add("  " + th.Dim.Render(strings.Join(meta, " · ")))
 
@@ -131,7 +130,7 @@ func (p *Picker) detailBody(w int) []string {
 	}
 
 	section("Token cost")
-	add("    " + tokens.Format(tokens.Tool(t)) + " tokens " + th.Dim.Render("in the tool list the model sees (name, description and input schema)"))
+	add("    " + core.FormatTokens(core.EstimateToolTokens(final, p.in.Hidden)) + " tokens " + th.Dim.Render("in the tool list the model sees (name, description and input schema)"))
 
 	if p.in.Lint != nil {
 		section("Lint")
@@ -141,9 +140,9 @@ func (p *Picker) detailBody(w int) []string {
 		for _, f := range p.detail.findings {
 			mark, st := "·", th.Dim
 			switch f.Severity {
-			case lint.Error:
+			case "error":
 				mark, st = "✗", th.Err
-			case lint.Warn:
+			case "warn":
 				mark, st = "!", th.Warn
 			}
 			add("    " + st.Render(mark+" "+f.Rule) + "  " + safe(f.Message))
@@ -155,7 +154,7 @@ func (p *Picker) detailBody(w int) []string {
 
 	section("Input schema")
 	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, schema.InputSchema(t), "    ", "  "); err == nil {
+	if err := json.Indent(&pretty, core.InputSchema(final, p.in.Hidden), "    ", "  "); err == nil {
 		for _, l := range strings.Split("    "+pretty.String(), "\n") {
 			add(th.Dim.Render(safe(l)))
 		}

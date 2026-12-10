@@ -8,25 +8,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/policy"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
 func editDeps(p config.Paths, pick func(context.Context, pickInput) (pickResult, error)) (addDeps, *bytes.Buffer) {
 	out := &bytes.Buffer{}
-	return addDeps{paths: p, out: out, stderr: &bytes.Buffer{}, parse: isolate.Parse, pick: pick, info: BuildInfo{Version: "v0.0.0-test"}}, out
+	return addDeps{paths: p, out: out, stderr: &bytes.Buffer{}, parse: core.Load, pick: pick, info: BuildInfo{Version: "v0.0.0-test"}}, out
 }
 
 // m in the picker changes the API's policy.mode, and edit says so.
 func TestEditSavesPickerMode(t *testing.T) {
 	p := setupAPI(t, "https://pets.example.test")
-	var start policy.Mode
+	var start string
 	pick := func(_ context.Context, got pickInput) (pickResult, error) {
 		start = got.mode
-		return pickResult{toolset: got.selected, mode: policy.Full}, nil
+		return pickResult{toolset: got.selected, mode: "full"}, nil
 	}
 	d, out := editDeps(p, pick)
 	if err := editAPI(t.Context(), p, "pets", "", d); err != nil {
@@ -36,10 +34,10 @@ func TestEditSavesPickerMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Policy.Mode != string(policy.Full) {
+	if cfg.Policy.Mode != "full" {
 		t.Errorf("saved policy.mode = %q, want full", cfg.Policy.Mode)
 	}
-	if start == policy.Full {
+	if start == "full" {
 		t.Errorf("picker started in %q: it should start from the saved mode", start)
 	}
 	if !strings.Contains(out.String(), "policy mode full") {
@@ -65,7 +63,7 @@ func TestEditUpdatesOneToolset(t *testing.T) {
 		t.Errorf("picker input = %+v", in.selected)
 	}
 	for _, tl := range in.tools {
-		for _, prm := range tl.Params {
+		for _, prm := range core.Prepare(tl, in.hidden).Params { // what the picker shows
 			if prm.Name == "X-Api-Key" && !prm.Hidden {
 				t.Errorf("%s shows the auth header to the picker", tl.Name)
 			}
@@ -127,7 +125,7 @@ func TestEditNewToolsetAndCancel(t *testing.T) {
 // footer count and the tool detail).
 func TestEditPickerLints(t *testing.T) {
 	p := setupInsecureAPI(t, "http://pets.example.test")
-	var findings []lint.Finding
+	var findings []core.Finding
 	pick := func(_ context.Context, in pickInput) (pickResult, error) {
 		if in.lint == nil {
 			t.Fatal("no linter")
@@ -141,7 +139,7 @@ func TestEditPickerLints(t *testing.T) {
 	if err := editAPI(t.Context(), p, "pets", "", d); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(findings, func(f lint.Finding) bool { return f.Rule == "L007" && f.Tool == "GET /pets" }) {
+	if !slices.ContainsFunc(findings, func(f core.Finding) bool { return f.Rule == "L007" && f.Tool == "GET /pets" }) {
 		t.Errorf("findings = %+v", findings)
 	}
 }

@@ -1,0 +1,9 @@
+schema @link(
+openapi: 3
+) {
+  query: Query
+}
+
+type Query {
+  x: Int
+}

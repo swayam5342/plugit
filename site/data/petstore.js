@@ -1,5 +1,5 @@
 // Generated from testdata/specs/petstore3.json by PlugIt's own parser and token
-// estimator (internal/openapi, internal/tokens): the real 19 tools.
+// estimator (internal/openapi, core/internal/tokens): the real 19 tools.
 export const PETSTORE = {
  "spec": "Swagger Petstore - OpenAPI 3.0",
  "version": "1.0.27",

@@ -4,13 +4,45 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
+
+// Every toolset field reaches the facade's Selection.
+func TestSelectionFromToolset(t *testing.T) {
+	ts := Toolset{
+		Tools: map[string]ToolOverride{
+			"GET /pets": {Name: "list", Description: "List pets.", Policy: "confirm", RateLimit: "5/min",
+				ResponseFields: []string{"id"}, LintIgnore: []string{"L001"}},
+			"DELETE /pets/{id}": {},
+		},
+		IncludeTags: []string{"pets"},
+		Safety:      []string{"read-only"},
+		Methods:     []string{"GET"},
+	}
+	want := core.Selection{
+		Tools: map[model.OpKey]core.Override{
+			"GET /pets": {Name: "list", Description: "List pets.", Policy: "confirm", RateLimit: "5/min",
+				ResponseFields: []string{"id"}, LintIgnore: []string{"L001"}},
+			"DELETE /pets/{id}": {},
+		},
+		IncludeTags: []string{"pets"},
+		Safety:      []string{"read-only"},
+		Methods:     []string{"GET"},
+	}
+	if got := ts.Selection(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Selection() = %+v, want %+v", got, want)
+	}
+	if got := (Toolset{}).Selection(); !reflect.DeepEqual(got, core.Selection{}) {
+		t.Errorf("empty toolset: Selection() = %+v, want the zero Selection", got)
+	}
+}
 
 const fullConfig = `version: 1
 name: github
@@ -67,7 +99,7 @@ func TestParseAPIFull(t *testing.T) {
 	if c.Auth.Type != AuthBearer || c.Auth.Secret != "keyring:plugit/github" {
 		t.Errorf("auth: %+v", c.Auth)
 	}
-	if c.PolicyMode() != policy.ConfirmWrites {
+	if c.PolicyMode() != "confirm-writes" {
 		t.Errorf("mode = %q", c.PolicyMode())
 	}
 	if len(c.Fixed) != 2 || c.Fixed[0].In != "header" {
@@ -101,7 +133,7 @@ func TestParseAPIDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PolicyMode() != policy.ReadOnly {
+	if c.PolicyMode() != "read-only" {
 		t.Errorf("default mode = %q, want read-only", c.PolicyMode())
 	}
 	if c.Network.AllowPrivate {
@@ -118,6 +150,19 @@ func TestParseAPIDefaults(t *testing.T) {
 	}
 	if c.Log.Args != LogArgsRedacted {
 		t.Errorf("default log.args = %q", c.Log.Args)
+	}
+}
+
+// policy.mode accepts and refuses what it did before core.CheckMode took
+// "": an empty mode is the default, read-only (applyDefaults), and an
+// unknown one is refused (TestParseAPIRejects "bad mode").
+func TestParseAPIEmptyModeIsReadOnly(t *testing.T) {
+	c, err := ParseAPI([]byte(minimalConfig + "policy: {mode: \"\"}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PolicyMode() != "read-only" {
+		t.Errorf(`mode "" loads as %q, want read-only`, c.PolicyMode())
 	}
 }
 
@@ -172,7 +217,7 @@ func TestParseAPIRejects(t *testing.T) {
 			"fixed[0].name", ErrInvalidConfig},
 		"duplicate fixed": {base + "fixed: [{name: v, value: 'literal:1'}, {name: V, value: 'literal:2'}]\n",
 			"fixed[1].name", ErrInvalidConfig},
-		"bad mode":          {base + "policy: {mode: yolo}\n", "policy.mode", policy.ErrInvalid},
+		"bad mode":          {base + "policy: {mode: yolo}\n", "policy.mode", core.ErrInvalidPolicy},
 		"bad rate limit":    {base + "policy: {rate_limit: lots}\n", "policy.rate_limit", ErrInvalidConfig},
 		"zero rate limit":   {base + "policy: {rate_limit: 0/min}\n", "policy.rate_limit", ErrInvalidConfig},
 		"negative timeout":  {base + "network: {timeout: -1s}\n", "network.timeout", ErrInvalidConfig},
@@ -187,7 +232,7 @@ func TestParseAPIRejects(t *testing.T) {
 		"bad override name": {strings.Replace(base, `"GET /pets": {}`, `"GET /pets": {name: 'list pets'}`, 1),
 			"name", ErrInvalidConfig},
 		"bad override policy": {strings.Replace(base, `"GET /pets": {}`, `"GET /pets": {policy: maybe}`, 1),
-			"policy", policy.ErrInvalid},
+			"policy", core.ErrInvalidPolicy},
 		"bad toolset method": {base + "  other:\n    methods: [FETCH]\n", "methods", ErrInvalidConfig},
 	}
 	for name, tc := range cases {

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/oauth"
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -132,8 +132,16 @@ func (f *familyServer) state() (revoked bool, refreshes int) {
 	return f.revoked, f.n
 }
 
-func deviceConfig(f *familyServer) oauth.Config {
-	return oauth.Config{Flow: oauth.DeviceCode, TokenURL: f.URL + "/token", ClientID: "public-client"}
+// deviceToken is one process's access-token source: the device flow
+// against f, a loopback test server (so private addresses are allowed).
+func deviceToken(t *testing.T, f *familyServer, store core.RefreshStore) func(context.Context) (string, error) {
+	t.Helper()
+	cred, err := core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: f.URL + "/token", DeviceURL: f.URL + "/device", ClientID: "public-client",
+		Store: store, Network: core.NetworkOptions{AllowPrivate: true}}).Credential(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cred.Token
 }
 
 func lockPath(t *testing.T) string {
@@ -156,10 +164,10 @@ func TestRefreshConcurrentProcessesNoReuse(t *testing.T) {
 		// Each "process" has its own store value and Source; only the
 		// keyring and the lock file path are shared.
 		store := KeyringStore{Get: kr, Set: kr, API: api, LockPath: lock, LockTimeout: lockWait}
-		src := oauth.NewSource(deviceConfig(f), http.DefaultClient, store, nil, nil)
+		token := deviceToken(t, f, store)
 		for range calls {
 			wg.Go(func() {
-				if _, err := src.Token(t.Context()); err != nil {
+				if _, err := token(t.Context()); err != nil {
 					mu.Lock()
 					errs = append(errs, err)
 					mu.Unlock()
@@ -253,7 +261,7 @@ func TestRefreshSaveFailureIsErrRefreshSave(t *testing.T) {
 	kr.setErr = errors.New("keyring locked")
 	store := KeyringStore{Get: kr, Set: kr, API: api, LockPath: lockPath(t)}
 	err := store.Refresh(t.Context(), func(string) (string, error) { return "test-refresh-token-new", nil })
-	if !errors.Is(err, oauth.ErrRefreshSave) || !errors.Is(err, secrets.ErrKeyring) {
+	if !errors.Is(err, core.ErrRefreshSave) || !errors.Is(err, secrets.ErrKeyring) {
 		t.Fatalf("err = %v, want ErrRefreshSave and ErrKeyring", err)
 	}
 	if !strings.Contains(err.Error(), "could not store keyring:plugit/oauth-refresh-pets") || strings.Contains(err.Error(), "test-refresh-token") {
@@ -262,7 +270,7 @@ func TestRefreshSaveFailureIsErrRefreshSave(t *testing.T) {
 
 	// No keyring to write to is a save failure too.
 	store.Set = nil
-	if err := store.Refresh(t.Context(), func(string) (string, error) { return "test-refresh-token-new", nil }); !errors.Is(err, oauth.ErrRefreshSave) {
+	if err := store.Refresh(t.Context(), func(string) (string, error) { return "test-refresh-token-new", nil }); !errors.Is(err, core.ErrRefreshSave) {
 		t.Errorf("nil Set: err = %v, want ErrRefreshSave", err)
 	}
 }
@@ -291,10 +299,10 @@ func TestRefreshNoToken(t *testing.T) {
 		t.Error("fn called without a token")
 		return "", nil
 	})
-	if !errors.Is(err, oauth.ErrNoRefreshToken) || !strings.Contains(err.Error(), "plugit auth pets") {
+	if !errors.Is(err, core.ErrNoRefreshToken) || !strings.Contains(err.Error(), "plugit auth pets") {
 		t.Errorf("err = %v", err)
 	}
-	if _, err := (KeyringStore{API: api}).Load(); !errors.Is(err, oauth.ErrNoRefreshToken) {
+	if _, err := (KeyringStore{API: api}).Load(); !errors.Is(err, core.ErrNoRefreshToken) {
 		t.Errorf("no keyring: Load err = %v", err)
 	}
 }

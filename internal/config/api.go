@@ -5,7 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // CurrentVersion is the plugit.yaml schema version this build reads and
@@ -168,14 +169,26 @@ type Toolset struct {
 	Methods     []string                `yaml:"methods,omitempty"`
 }
 
+// Selection is the toolset as the facade's Selection.
+func (t Toolset) Selection() core.Selection {
+	sel := core.Selection{IncludeTags: t.IncludeTags, Methods: t.Methods, Safety: t.Safety}
+	if len(t.Tools) > 0 {
+		sel.Tools = make(map[model.OpKey]core.Override, len(t.Tools))
+		for k, o := range t.Tools {
+			sel.Tools[model.OpKey(k)] = core.Override(o) // stops compiling if the two field lists drift
+		}
+	}
+	return sel
+}
+
 // ToolOverride customizes one tool. Empty fields keep the generated value.
 type ToolOverride struct {
-	Name           string   `yaml:"name,omitempty"`
-	Description    string   `yaml:"description,omitempty"`
-	Policy         string   `yaml:"policy,omitempty"`
-	RateLimit      string   `yaml:"rate_limit,omitempty"`
-	ResponseFields []string `yaml:"response_fields,omitempty"`
-	LintIgnore     []string `yaml:"lint_ignore,omitempty"`
+	Name           string      `yaml:"name,omitempty"`
+	Description    string      `yaml:"description,omitempty"`
+	Policy         core.Policy `yaml:"policy,omitempty"`
+	RateLimit      string      `yaml:"rate_limit,omitempty"`
+	ResponseFields []string    `yaml:"response_fields,omitempty"`
+	LintIgnore     []string    `yaml:"lint_ignore,omitempty"`
 }
 
 // IsZero reports whether the override changes nothing.
@@ -192,7 +205,7 @@ type Lint struct {
 func (l Lint) IsZero() bool { return len(l.Ignore) == 0 }
 
 // PolicyMode is the validated policy mode.
-func (c *API) PolicyMode() policy.Mode { return policy.Mode(c.Policy.Mode) }
+func (c *API) PolicyMode() string { return c.Policy.Mode }
 
 // DefaultRetention is how long the call log keeps an API's calls when
 // log.retention is unset (SPEC §3.6).

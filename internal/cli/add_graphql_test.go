@@ -10,11 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -29,7 +27,7 @@ func writeSDL(t *testing.T, content string) string {
 
 func introspectionFixture(t *testing.T) []byte {
 	t.Helper()
-	b, err := os.ReadFile("../../testdata/specs/graphql/user.introspection.json")
+	b, err := os.ReadFile("../../testdata/formats/graphql-introspection/user.introspection.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +53,8 @@ func pickFields(got *pickInput, fields ...string) func(context.Context, pickInpu
 // response_fields are compiled in the parse child when add or edit saves a
 // GraphQL toolset: [id] becomes an override document selecting only id, an
 // unknown path is an error naming the toolset, tool and path (nothing saved),
-// and serve attaches no jsonpick picker to the GraphQL tool. add records the
-// detected protocol and format, and the picker gets the GraphQL protocol.
+// and serve gets the override document. add records the detected protocol
+// and format, and the picker gets the GraphQL tools.
 func TestResponseFieldsCompiledInChild(t *testing.T) {
 	p, d, _ := addEnv(t)
 	schemaPath := writeSDL(t, gqlSDL)
@@ -81,21 +79,21 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 	if err := addAPI(t.Context(), s, d); err != nil {
 		t.Fatalf("add: %v", err)
 	}
-	if in.proto != model.GraphQL {
-		t.Errorf("picker protocol = %q, want graphql", in.proto)
+	if len(in.tools) == 0 || in.tools[0].GraphQL == nil {
+		t.Errorf("picker tools = %+v, want the GraphQL tools", in.tools)
 	}
 	cfg, err := config.LoadAPI(p, "gh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Protocol != string(model.GraphQL) || cfg.Source.Format != graphql.FormatSDL {
+	if cfg.Protocol != string(model.GraphQL) || cfg.Source.Format != "graphql-sdl" {
 		t.Errorf("saved protocol/format = %q/%q", cfg.Protocol, cfg.Source.Format)
 	}
 	const onlyID = "query PlugIt_user($id: ID!, $tenant: String) { user(id: $id, tenant: $tenant) { id } }"
 	snap, _ := p.SpecSnapshot("gh")
 	_, sum, _ := config.ReadSnapshot(snap)
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(d.info)))
 	if err != nil {
 		t.Fatalf("manifest cache: %v", err)
 	}
@@ -103,7 +101,7 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 		t.Errorf("OverrideDocs[default][query user] = %q\nwant %q", got, onlyID)
 	}
 
-	noParse := gqlDeps(func(context.Context, []byte, string, ingest.Options) (*model.Manifest, error) {
+	noParse := gqlDeps(func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
 		t.Error("serve re-parsed right after add")
 		return nil, errors.New("unexpected parse")
 	})
@@ -111,13 +109,8 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range a.tools {
-		if st.Fields != nil {
-			t.Errorf("%s has a jsonpick picker", st.Tool.Key)
-		}
-		if st.Tool.Key == "query user" && st.Tool.GraphQL.Document != onlyID {
-			t.Errorf("served document = %q", st.Tool.GraphQL.Document)
-		}
+	if got := overrideDoc(a, "query user"); got != onlyID {
+		t.Errorf("served document = %q", got)
 	}
 
 	// edit recompiles too: a bad path is refused and nothing changes; a good
@@ -139,10 +132,8 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range a.tools {
-		if st.Tool.Key == "query user" && !strings.HasSuffix(st.Tool.GraphQL.Document, "{ name } }") {
-			t.Errorf("document after edit = %q", st.Tool.GraphQL.Document)
-		}
+	if got := overrideDoc(a, "query user"); !strings.HasSuffix(got, "{ name } }") {
+		t.Errorf("document after edit = %q", got)
 	}
 }
 
@@ -178,7 +169,7 @@ func TestIntrospectBuildsManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Protocol != string(model.GraphQL) || cfg.Source.Format != graphql.FormatIntrospection ||
+	if cfg.Protocol != string(model.GraphQL) || cfg.Source.Format != formatIntrospection ||
 		cfg.Endpoint != endpoint || cfg.Source.URL != endpoint {
 		t.Errorf("config = protocol %q format %q endpoint %q source %q", cfg.Protocol, cfg.Source.Format, cfg.Endpoint, cfg.Source.URL)
 	}
@@ -188,7 +179,7 @@ func TestIntrospectBuildsManifest(t *testing.T) {
 		t.Errorf("snapshot is not the raw introspection result (err %v)", err)
 	}
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(d.info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(d.info)))
 	if err != nil || !slices.ContainsFunc(m.Tools, func(x model.Tool) bool { return x.Key == "query user" }) {
 		t.Errorf("manifest: %v", err)
 	}
@@ -218,7 +209,7 @@ func TestIntrospectSendsTokenOnlyToPinnedOrigin(t *testing.T) {
 	}
 
 	err := addAPI(t.Context(), settings(pinned.URL+"/graphql", nil), d)
-	if !errors.Is(err, httpx.ErrRedirectBlocked) {
+	if !errors.Is(err, core.ErrRedirectBlocked) {
 		t.Fatalf("a redirect to another origin must fail the introspection with ErrRedirectBlocked: %v", err)
 	}
 	if got, _ := pinned.lastAuth.Load().(string); got != "Bearer "+runSecret {

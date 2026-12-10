@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/swayam5342/plugit/core"
 )
 
 var t0 = time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC)
@@ -205,13 +207,13 @@ func TestRecorder(t *testing.T) {
 	rec := NewRecorder(db, 8, func(err error) { failures = append(failures, err) })
 	start := time.Now()
 	for range 2000 {
-		rec.Record(call("pets", "x", t0, 1, OK))
+		rec.Record(core.CallRecord{Time: t0, API: "pets", Tool: "x", Outcome: "ok"})
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("Record blocked for %v", d)
 	}
 	rec.Close()
-	rec.Record(call("pets", "late", t0, 1, OK))
+	rec.Record(core.CallRecord{Time: t0, API: "pets", Tool: "late", Outcome: "ok"})
 	got, _ := db.List(t.Context(), Filter{Limit: 5000})
 	if int64(len(got))+rec.Dropped() != 2000 {
 		t.Errorf("stored %d + dropped %d != 2000", len(got), rec.Dropped())
@@ -246,5 +248,31 @@ func TestOldDBMovedAside(t *testing.T) {
 	}
 	if _, err := db.Insert(t.Context(), Call{API: "a", Toolset: "t", Tool: "x", Op: "GET /x", Outcome: OK, Code: "HTTP 200", Time: time.Now()}); err != nil {
 		t.Errorf("insert into fresh log failed: %v", err)
+	}
+}
+
+// The background Recorder is what serve hands its server: it takes a
+// CallRecord and stores it as a Call with the same fields.
+func TestStoreImplementsRecorder(t *testing.T) {
+	db, _ := open(t)
+	var rec core.Recorder = NewRecorder(db, 8, nil)
+	in := core.CallRecord{
+		Time: t0, API: "pets", Toolset: "default", Tool: "listPets", Op: "GET /pets",
+		Outcome: "upstream_error", Code: "HTTP 500", Duration: 3 * time.Millisecond, Bytes: 17,
+		Args: json.RawMessage(`{"limit":5}`), Preview: "preview", Error: "boom",
+	}
+	rec.Record(in)
+	rec.(*Recorder).Close()
+	got, err := db.List(t.Context(), Filter{Limit: 5})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("List = %v, %v", got, err)
+	}
+	want := Call{ID: got[0].ID, Time: t0, API: "pets", Toolset: "default", Tool: "listPets", Op: "GET /pets",
+		Outcome: UpstreamError, Code: "HTTP 500", Duration: 3 * time.Millisecond, Bytes: 17,
+		Args: json.RawMessage(`{"limit":5}`), Preview: "preview", Error: "boom"}
+	a, _ := json.Marshal(got[0])
+	b, _ := json.Marshal(want)
+	if string(a) != string(b) {
+		t.Errorf("stored %s\nwant   %s", a, b)
 	}
 }

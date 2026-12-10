@@ -13,10 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/invoke"
 )
 
 // withQueryDescription returns the introspection fixture with the Query
@@ -67,7 +65,7 @@ func jsonUEscape(s string) string {
 // secret, and (p non-nil) nothing of API name was written.
 func checkRefusedEcho(t *testing.T, err error, p *config.Paths, name string, secrets ...string) {
 	t.Helper()
-	if !errors.Is(err, invoke.ErrSecretInResponse) || !strings.Contains(err.Error(), "refusing to save it") {
+	if !errors.Is(err, core.ErrSecretInResponse) || !strings.Contains(err.Error(), "refusing to save it") {
 		t.Fatalf("err = %v, want the introspection result refused for carrying the credential", err)
 	}
 	for _, s := range secrets {
@@ -158,13 +156,12 @@ func TestHostileIntrospectionEchoesCredential(t *testing.T) {
 			stderr := &syncBuf{}
 			// A transport no client connects to: should the result be
 			// accepted, serve blocks until the timeout instead of refusing.
-			st, _ := mcp.NewInMemoryTransports()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			err := runServe(ctx, settings(up.URL+"/graphql", func(s *runSettings) {
 				s.introspect, s.allowPrivate = true, true
 				s.headers = []string{"Authorization=env:GH_TOKEN", "X-Extra=env:EXTRA"}
-			}), deps(st, stderr, env))
+			}), deps(stderr, env))
 			checkRefusedEcho(t, err, nil, "", secrets...)
 			for _, s := range secrets {
 				if strings.Contains(stderr.String(), s) {
@@ -229,7 +226,7 @@ func TestHostileSyncReintrospectionEscapedCredential(t *testing.T) {
 	} {
 		pinned.schema.Store(withRawQueryDescription(t, withQueryField(t, fixture, "ping"), "token: "+echo))
 		err := syncAPI(t.Context(), p, "gh", s)
-		if !errors.Is(err, invoke.ErrSecretInResponse) {
+		if !errors.Is(err, core.ErrSecretInResponse) {
 			t.Fatalf("%s: err = %v, want the introspection result refused", name, err)
 		}
 		checkRefusedEcho(t, err, nil, "", tok, echo)

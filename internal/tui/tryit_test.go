@@ -9,8 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 func tryTool() model.Tool {
@@ -19,7 +18,7 @@ func tryTool() model.Tool {
 		Params: []model.Param{
 			{Name: "id", Bind: model.Binding{Upstream: "id", In: model.InPath}, Required: true, Schema: json.RawMessage(`{"type":"string"}`), Desc: "The pet's ID"},
 			{Name: "verbose", Bind: model.Binding{Upstream: "verbose", In: model.InQuery}, Schema: json.RawMessage(`{"type":"boolean"}`)},
-			{Name: "X-Api-Key", Bind: model.Binding{Upstream: "X-Api-Key", In: model.InHeader}, Hidden: true, Schema: json.RawMessage(`{}`)},
+			{Name: "X-Api-Key", Bind: model.Binding{Upstream: "X-Api-Key", In: model.InHeader}, Schema: json.RawMessage(`{}`)},
 		},
 	}
 }
@@ -32,7 +31,7 @@ type sent struct {
 func newTryTest(confirm string, res TryResult) (*TryIt, *sent) {
 	s := &sent{}
 	m := NewTryIt(TryInput{
-		API: "pets", Tool: tryTool(), Mode: policy.ReadOnly, Confirm: confirm,
+		API: "pets", Tool: tryTool(), Hidden: []string{"X-Api-Key"}, Mode: "read-only", Confirm: confirm,
 		Send: func(_ context.Context, args map[string]string) TryResult {
 			s.n++
 			s.args = args
@@ -66,7 +65,7 @@ func ctrlS() tea.KeyPressMsg { return tea.KeyPressMsg{Code: 's', Mod: tea.ModCtr
 
 func TestTryItUsesProtocolDescribe(t *testing.T) {
 	m := NewTryIt(TryInput{
-		API: "pets", Tool: tryTool(), Mode: policy.ReadOnly,
+		API: "pets", Tool: tryTool(), Mode: "read-only",
 		Describe: func(model.Tool) (string, string) { return "QRY", "svc.v1/Get" },
 	})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})

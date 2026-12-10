@@ -8,25 +8,15 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/invoke"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/mcpserver"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/naming"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
-	"github.com/swayam5342/plugit/internal/redact"
-	"github.com/swayam5342/plugit/internal/schema"
 	"github.com/swayam5342/plugit/internal/secrets"
-	"github.com/swayam5342/plugit/internal/spec"
 )
 
 type runFlags struct {
@@ -40,18 +30,19 @@ type runFlags struct {
 	introspect                  bool
 }
 
-// parseFunc parses untrusted source bytes in the isolate child (isolate.Parse;
-// tests substitute counting or failing fakes). format names the format to
+// parseFunc parses untrusted source bytes in the isolate child (core.Load;
+// tests substitute counting or failing fakes). o.Format names the format to
 // use, skipping detection; "" detects.
-type parseFunc func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error)
+type parseFunc func(ctx context.Context, data []byte, o core.LoadOptions) (*model.Manifest, error)
 
 type runDeps struct {
-	transport mcp.Transport
-	stderr    io.Writer
-	resolver  *secrets.Resolver
-	keyring   keyringSetter
-	parse     parseFunc
-	info      BuildInfo
+	stdin    io.Reader // the MCP client's JSON-RPC, for serve and run
+	stdout   io.Writer // JSON-RPC only: nothing else is ever written here
+	stderr   io.Writer
+	resolver *secrets.Resolver
+	keyring  keyringSetter
+	parse    parseFunc
+	info     BuildInfo
 }
 
 func newRunCmd(info BuildInfo) *cobra.Command {
@@ -89,26 +80,27 @@ real value in the MCP client's env block. When any credential is configured,
 				return err
 			}
 			return runServe(cmd.Context(), s, runDeps{
-				transport: &mcp.StdioTransport{},
-				stderr:    cmd.ErrOrStderr(),
-				resolver:  secrets.NewResolver(),
-				keyring:   secrets.OSKeyring{},
-				parse:     isolate.Parse,
-				info:      info,
+				stdin:    cmd.InOrStdin(),
+				stdout:   cmd.OutOrStdout(),
+				stderr:   cmd.ErrOrStderr(),
+				resolver: secrets.NewResolver(),
+				keyring:  secrets.OSKeyring{},
+				parse:    core.Load,
+				info:     info,
 			})
 		},
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&f.baseURL, "endpoint", "", "pinned API base URL (required when the spec has no single absolute server, or when credentials are set)")
 	fl.StringVar(&f.prefix, "prefix", "", "tool name prefix, e.g. pets -> pets_listPets")
-	fl.StringVar(&f.mode, "mode", string(policy.ReadOnly), "policy mode: read-only, confirm-writes or full")
+	fl.StringVar(&f.mode, "mode", defaultMode, "policy mode: read-only, confirm-writes or full")
 	fl.StringArrayVar(&f.headers, "header", nil, "credential header Name=env:VAR or Name=keyring:service/key (repeatable)")
 	fl.StringArrayVar(&f.fixed, "fixed", nil, "fixed hidden parameter name=literal:V, name=env:VAR or name=keyring:service/key (repeatable)")
 	fl.StringSliceVar(&f.tags, "tags", nil, "only operations with one of these tags")
 	fl.StringSliceVar(&f.methods, "methods", nil, "only these HTTP methods")
 	fl.StringSliceVar(&f.paths, "paths", nil, "only these path prefixes or globs, e.g. /pets or /pets/*")
 	fl.IntVar(&f.maxTools, "max-tools", defaultMaxTools, "refuse to start if more tools than this are selected")
-	fl.DurationVar(&f.timeout, "timeout", httpx.DefaultTimeout, "per-request timeout")
+	fl.DurationVar(&f.timeout, "timeout", config.DefaultTimeout, "per-request timeout")
 	fl.BoolVar(&f.allowPrivate, "allow-private", false, "allow loopback and private-network addresses (spec fetch and API calls)")
 	fl.StringVar(&f.format, "format", "", "source format, skipping detection: openapi, postman, graphql-sdl or graphql-introspection")
 	fl.BoolVar(&f.introspect, "introspect", false, "GraphQL: the URL is the endpoint; fetch the schema there by introspection")
@@ -116,10 +108,25 @@ real value in the MCP client's env block. When any credential is configured,
 	return cmd
 }
 
+// runHeaderFlags parses run's --header flags, refusing an auth or hop-by-hop
+// header other than the Authorization credential: plugit sets those.
+func runHeaderFlags(in []string) ([]credFlag, error) {
+	headers, err := parseHeaderFlags(in)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range headers {
+		if core.IsForbiddenHeader(h.name) && !strings.EqualFold(h.name, "Authorization") {
+			return nil, fmt.Errorf("--header %s: plugit sets auth and hop-by-hop headers itself; send Authorization or the API's own header", h.name)
+		}
+	}
+	return headers, nil
+}
+
 // runServe loads, selects and serves. It returns before serving on any
 // setup error. Nothing here writes to stdout: it carries JSON-RPC.
 func runServe(ctx context.Context, s runSettings, d runDeps) error {
-	headers, err := parseHeaderFlags(s.headers)
+	headers, err := runHeaderFlags(s.headers)
 	if err != nil {
 		return err
 	}
@@ -129,7 +136,9 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 	}
 	credentials := len(headers) > 0 || slices.ContainsFunc(fixedFlags, func(c credFlag) bool { return c.ref.IsSecret() })
 	userAgent := "plugit/" + d.info.withDefaults().Version
-	opts := ingest.Options{Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure}
+	network := core.NetworkOptions{AllowPrivate: s.allowPrivate, AllowInsecure: s.allowInsecure}
+	// No config exists: the parse request comes from the flags.
+	req := core.LoadOptions{Format: s.format, Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure, Endpoint: s.baseURL}
 	checkTransport := func(u *url.URL) error {
 		if !credentials {
 			return nil
@@ -143,13 +152,13 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 	var (
 		m       *model.Manifest
 		baseURL *url.URL
-		creds   runCredentials
+		creds   resolved
 	)
 	if s.introspect {
 		// The URL is the GraphQL endpoint: pin it, then send the introspection
 		// query there with the credentials.
-		if s.format != "" && s.format != graphql.FormatIntrospection {
-			return fmt.Errorf("--introspect reads an introspection result; --format %s doesn't apply", naming.CleanText(s.format, 40))
+		if s.format != "" && s.format != formatIntrospection {
+			return fmt.Errorf("--introspect reads an introspection result; --format %s doesn't apply", core.CleanText(s.format, 40))
 		}
 		if baseURL, err = introspectEndpoint(s.spec, s.baseURL); err != nil {
 			return err
@@ -157,23 +166,23 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 		if err := checkTransport(baseURL); err != nil {
 			return err
 		}
-		if creds, err = resolveRunCredentials(headers, fixedFlags, d.resolver, true); err != nil {
+		if creds, err = resolveRunCredentials(headers, fixedFlags, d.resolver); err != nil {
 			return err
 		}
-		creds.fixed.userAgent = userAgent
-		raw, err := introspect(ctx, baseURL, creds.cred, creds.fixed, s.allowPrivate, runIntrospectionHint)
+		raw, err := introspect(ctx, baseURL, creds, userAgent, network, runIntrospectionHint)
 		if err != nil {
 			return err
 		}
-		if m, err = d.parse(ctx, raw, graphql.FormatIntrospection, opts); err != nil {
+		req.Format, req.Endpoint = formatIntrospection, baseURL.String()
+		if m, err = d.parse(ctx, raw, req); err != nil {
 			return fmt.Errorf("introspection result from %s: %w", baseURL, err)
 		}
 	} else {
-		sp, err := spec.New(spec.Options{AllowPrivate: s.allowPrivate}).Load(ctx, s.spec)
+		data, _, err := core.FetchSpec(ctx, s.spec, core.NetworkOptions{AllowPrivate: s.allowPrivate})
 		if err != nil {
 			return err
 		}
-		if m, err = d.parse(ctx, sp.Bytes, s.format, opts); err != nil {
+		if m, err = d.parse(ctx, data, req); err != nil {
 			return err
 		}
 		if baseURL, err = chooseBaseURL(s.baseURL, m.Endpoints, credentials); err != nil {
@@ -183,93 +192,79 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 			return err
 		}
 	}
-	selected := selectTools(m.Tools, s.mode, s.tags, s.methods, s.paths)
+	// Refuse an unbuilt protocol before any secret is resolved: no keyring
+	// prompt and no missing-secret error ahead of "needs a newer plugit".
+	if err := core.CheckProtocol(m.Protocol); err != nil {
+		return err
+	}
+	selected, err := selectTools(m.Tools, m.Protocol, s.mode, s.tags, s.methods, s.paths)
+	if err != nil {
+		return err
+	}
 	if err := checkToolCount(selected, s.maxTools); err != nil {
 		return err
 	}
 	if !s.introspect {
-		if creds, err = resolveRunCredentials(headers, fixedFlags, d.resolver, m.Protocol == model.GraphQL); err != nil {
+		if creds, err = resolveRunCredentials(headers, fixedFlags, d.resolver); err != nil {
 			return err
 		}
-		creds.fixed.userAgent = userAgent
 	}
-
-	tools := make([]mcpserver.Tool, 0, len(selected))
+	keys := core.Selection{Tools: map[model.OpKey]core.Override{}}
 	for _, t := range selected {
-		tools = append(tools, mcpserver.Tool{Tool: schema.Prepare(t, schema.Options{Fixed: creds.hidden})})
+		keys.Tools[t.Key] = core.Override{}
 	}
-	logger := slog.New(slog.NewTextHandler(d.stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if m.Protocol == model.GraphQL {
-		if err := checkFixedVariables(tools, creds.fixed, logger); err != nil {
-			return err
-		}
-	}
-
-	proto, err := resolveProto(m.Protocol, creds.fixed, baseURL)
+	sel, err := core.Select(m, keys, "")
 	if err != nil {
 		return err
 	}
-	red := redact.New(redact.Options{
-		Secrets:           append(creds.cred.SecretValues(), creds.fixed.secretValues()...),
-		SecretHeaders:     creds.hidden,
-		SecretQueryParams: creds.hidden,
+	logger := slog.New(slog.NewTextHandler(d.stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	network.Timeout = s.timeout
+	srv, err := core.NewServer(ctx, core.ServerConfig{
+		Name: "plugit-run", Version: d.info.withDefaults().Version,
+		Manifest: m, Selected: sel, Mode: core.Mode(s.mode), Endpoint: baseURL.String(),
+		Credentials: creds.creds, Fixed: creds.fixed, Network: network, Logger: logger,
 	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = srv.Close() }()
 	logger.Info("plugit run serving",
-		"tools", len(tools), "mode", string(s.mode), "endpoint", baseURL.String(),
-		"spec", red.String(safeLocation(s.spec)), "warnings", len(m.Warnings))
-
-	return mcpserver.Serve(ctx, mcpserver.Config{
-		Name:     "plugit-run",
-		Version:  d.info.withDefaults().Version,
-		Tools:    tools,
-		Mode:     s.mode,
-		Cred:     creds.cred,
-		Endpoint: baseURL,
-		Proto:    proto,
-		Doer:     httpx.NewClient(httpx.Options{AllowPrivate: s.allowPrivate, Timeout: s.timeout}),
-		Redactor: red,
-		Logger:   logger,
-	}, d.transport)
+		"tools", len(selected), "mode", s.mode, "endpoint", baseURL.String(),
+		"spec", core.Redact(safeLocation(s.spec), creds.secrets), "warnings", len(m.Warnings))
+	return srv.ServeStdio(ctx, d.stdin, d.stdout)
 }
 
-// runCredentials are run's resolved --header and --fixed values: the
-// credential (GraphQL only), the fixed params, and the names to hide from
-// the model and redact by name.
-type runCredentials struct {
-	cred   invoke.Credential
-	fixed  resolvedFixed
-	hidden []string
-}
-
-// resolveRunCredentials resolves --header and --fixed. For REST every
-// header is a fixed header and --fixed goes to the query string, as before.
-// For GraphQL the credential header (credentialHeader: Authorization if
-// given, else the first) is the credential, as plugit add makes it:
-// invoke attaches it only to the pinned endpoint's origin (T8), and an
-// Authorization header (the bearer form SPEC 2.4 documents) can't be a
-// GraphQL fixed header; --fixed values are variables.
-func resolveRunCredentials(headers, fixedFlags []credFlag, res *secrets.Resolver, gql bool) (runCredentials, error) {
-	var rc runCredentials
+// resolveRunCredentials resolves --header and --fixed. The credential
+// header (credentialHeader: Authorization if given, else the first) is the
+// credential, as plugit add makes it: it is attached only to the pinned
+// endpoint's origin (T8). Any other --header is a fixed header; --fixed
+// values go to the query string (REST) or are variables (GraphQL).
+func resolveRunCredentials(headers, fixedFlags []credFlag, res *secrets.Resolver) (resolved, error) {
+	var rc resolved
 	ci := credentialHeader(headers)
 	for i, h := range headers {
 		v, err := res.Resolve(h.ref)
 		if err != nil {
 			return rc, fmt.Errorf("--header %s: %w", h.name, err)
 		}
-		if gql && i == ci {
-			rc.cred = invoke.Credential{Type: string(config.AuthHeader), Header: h.name, Secret: v}
+		if i == ci {
+			rc.creds = staticCreds{Type: string(config.AuthHeader), Header: h.name, Secret: v}
 		} else {
-			rc.fixed.items = append(rc.fixed.items, fixedItem{Name: h.name, In: "header", Value: v, Secret: true})
+			rc.fixed = append(rc.fixed, core.Fixed{Name: h.name, In: "header", Value: v, Secret: true})
 		}
 		rc.hidden = append(rc.hidden, h.name)
+		rc.secrets = append(rc.secrets, v)
 	}
 	for _, f := range fixedFlags {
 		v, err := res.Resolve(f.ref)
 		if err != nil {
 			return rc, fmt.Errorf("--fixed %s: %w", f.name, err)
 		}
-		rc.fixed.items = append(rc.fixed.items, fixedItem{Name: f.name, In: "query", Value: v, Secret: f.ref.IsSecret()})
+		rc.fixed = append(rc.fixed, core.Fixed{Name: f.name, Value: v, Secret: f.ref.IsSecret()})
 		rc.hidden = append(rc.hidden, f.name)
+		if f.ref.IsSecret() {
+			rc.secrets = append(rc.secrets, v)
+		}
 	}
 	return rc, nil
 }

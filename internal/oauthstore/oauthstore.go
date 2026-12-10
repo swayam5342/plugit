@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/oauth"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -46,7 +46,7 @@ type KeyringSetter interface {
 	Set(service, key, value string) error
 }
 
-// KeyringStore is an oauth.RefreshStore over the OS keyring. Every value
+// KeyringStore is a core.RefreshStore over the OS keyring. Every value
 // shares state only through the keyring and the lock file, as separate
 // processes do.
 type KeyringStore struct {
@@ -57,18 +57,18 @@ type KeyringStore struct {
 	LockTimeout time.Duration
 }
 
-var _ oauth.RefreshStore = KeyringStore{}
+var _ core.RefreshStore = KeyringStore{}
 
 // Load reads the stored refresh token without taking the lock (a read-only
 // check, as plugit doctor does).
 func (k KeyringStore) Load() (string, error) {
 	if k.Get == nil {
-		return "", oauth.ErrNoRefreshToken
+		return "", core.ErrNoRefreshToken
 	}
 	v, err := k.Get.Get(KeyringService, RefreshTokenKey(k.API))
 	switch {
 	case errors.Is(err, secrets.ErrKeyringItemNotFound), err == nil && v == "":
-		return "", fmt.Errorf("%w (plugit auth %s)", oauth.ErrNoRefreshToken, k.API)
+		return "", fmt.Errorf("%w (plugit auth %s)", core.ErrNoRefreshToken, k.API)
 	case err != nil:
 		return "", fmt.Errorf("%w: reading %s", secrets.ErrKeyring, RefreshTokenRef(k.API))
 	}
@@ -77,7 +77,7 @@ func (k KeyringStore) Load() (string, error) {
 
 // Refresh loads the stored token, calls fn with it and stores what fn
 // returns when it differs, all while holding the API's lock file. A failed
-// save wraps oauth.ErrRefreshSave.
+// save wraps core.ErrRefreshSave.
 func (k KeyringStore) Refresh(ctx context.Context, fn func(current string) (next string, err error)) error {
 	unlock, err := k.lock(ctx)
 	if err != nil {
@@ -96,7 +96,7 @@ func (k KeyringStore) Refresh(ctx context.Context, fn func(current string) (next
 		return nil
 	}
 	if err := k.save(next); err != nil {
-		return fmt.Errorf("%w: %w", oauth.ErrRefreshSave, err)
+		return fmt.Errorf("%w: %w", core.ErrRefreshSave, err)
 	}
 	return nil
 }
