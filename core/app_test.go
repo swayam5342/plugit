@@ -69,6 +69,18 @@ func TestEmptyModeIsReadOnlyEverywhere(t *testing.T) {
 			}
 		}
 	}
+	m := load(t)
+	all := core.Selection{Tools: map[model.OpKey]core.Override{}}
+	for _, tl := range m.Tools {
+		all.Tools[tl.Key] = core.Override{}
+	}
+	cases["Lint"] = func(md core.Mode) string {
+		fs, ignored := core.Lint(core.LintInput{Tools: m.Tools, Selection: map[string]core.Selection{"default": all}, Mode: md})
+		return fmt.Sprint(fs, ignored)
+	}
+	if cases["Lint"](core.ModeReadOnly) == cases["Lint"](core.ModeFull) {
+		t.Fatal("Lint finds the same in read-only and full: the Lint row proves nothing")
+	}
 	for name, f := range cases {
 		if got, want := f(""), f(core.ModeReadOnly); got != want {
 			t.Errorf(`%s: "" gives %q, read-only gives %q`, name, got, want)

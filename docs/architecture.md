@@ -184,11 +184,11 @@ server, credential, recorder and rate limit per tenant.
 |---|---|
 | `NewServer` | Builds a `Server` from a `ServerConfig`. It calls the `CredentialSource` once |
 | `ServerConfig` | The manifest and selection, the policy `Mode`, the `Endpoint` (credentials go only to its origin), credentials, fixed params, network settings, a server-wide rate limit, the recorder and its settings, a logger |
+| `Mode` | A policy mode: `ModeReadOnly` (also `""`, everywhere), `ModeConfirmWrites` or `ModeFull` |
 | `Server` | One MCP server. It may serve several sessions at once. It is bound to the context `NewServer` got |
 | `Server.ServeStdio` | Serves one session over a reader and writer (newline-delimited JSON-RPC). Nothing else is written to the writer |
 | `Server.Handler` | An `http.Handler` serving MCP over Streamable HTTP. It has **no access control** (section 4) |
 | `Server.ServeLoopback` | Serves Streamable HTTP on a loopback address with a bearer token, a Host check and an Origin check, for one local client |
-| `Mode` | A policy mode: `ModeReadOnly` (also `""`, everywhere), `ModeConfirmWrites` or `ModeFull` |
 | `Server.Close` | Stops the server: sessions end, in-flight calls are cancelled, and serving is refused from then on |
 | `ListenAddr` | Checks and normalizes a `Server.ServeLoopback` address (loopback only) |
 | `NetworkOptions` | The upstream network settings; the zero value is the safe default (section 4) |
