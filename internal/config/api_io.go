@@ -11,8 +11,7 @@ import (
 
 	"github.com/pb33f/go-yaml"
 
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // LoadAPI reads and validates apis/<name>/plugit.yaml.
@@ -124,7 +123,7 @@ func (c *API) applyDefaults() {
 		c.Auth.Type = AuthNone
 	}
 	if c.Policy.Mode == "" {
-		c.Policy.Mode = string(policy.ReadOnly)
+		c.Policy.Mode = "read-only" // the safe default
 	}
 	if c.Log.Args == "" {
 		c.Log.Args = LogArgsRedacted

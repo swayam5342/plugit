@@ -16,12 +16,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/lint"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
-	"github.com/swayam5342/plugit/internal/tokens"
 )
 
 // ErrCancelled means the user left the picker without saving.
@@ -36,15 +33,20 @@ const untagged = "(untagged)"
 
 // PickerInput is what the picker edits.
 type PickerInput struct {
-	API      string
-	Tools    []model.Tool
+	API string
+	// Tools are the manifest's tools as loaded (not prepared): the picker
+	// prepares them with Hidden to show what the model sees.
+	Tools []model.Tool
+	// Hidden names the fixed and credential parameters, which the model
+	// never sees.
+	Hidden   []string
 	Prefix   string
-	Mode     policy.Mode
+	Mode     string // the policy mode: read-only, confirm-writes or full
 	Selected config.Toolset
-	Lint     func(config.Toolset) []lint.Finding
+	Lint     func(config.Toolset) []core.Finding
 	// Describe returns a tool's per-protocol badge and target for display
 	// (SPEC §2.3): REST "GET /pets/{id}", GraphQL "query user", gRPC
-	// "acme.v1.Issues/Get". The cli layer injects it (cli.describeFor).
+	// "acme.v1.Issues/Get". The cli layer injects core.Describe.
 	// When nil, the badge/target fall back to the REST method and path.
 	Describe func(model.Tool) (badge, target string)
 }
@@ -114,7 +116,7 @@ type Picker struct {
 	dirty bool
 	saved bool
 
-	policyMode  policy.Mode
+	policyMode  string
 	fullPending bool
 
 	conflict   string
@@ -131,7 +133,7 @@ type Picker struct {
 
 	detail     *detailState
 	lintErrors int
-	lintWorst  map[model.OpKey]lint.Severity
+	lintWorst  map[model.OpKey]string // the worst finding's severity
 }
 
 // NewPicker builds a picker.
@@ -184,7 +186,7 @@ func (p *Picker) buildGroups() {
 	})
 	for _, n := range names {
 		idx := byName[n]
-		slices.SortFunc(idx, func(a, b int) int {
+		slices.SortStableFunc(idx, func(a, b int) int {
 			return cmp.Or(cmp.Compare(p.tools[a].Key.Path(), p.tools[b].Key.Path()), cmp.Compare(methodOrder(p.tools[a].Key.Method()), methodOrder(p.tools[b].Key.Method())))
 		})
 		p.groups = append(p.groups, group{name: n, tools: idx})
@@ -292,21 +294,20 @@ func (p *Picker) recompute() {
 	}
 	defer p.measureNames()
 	p.relint()
-	res, err := curate.Apply(p.tools, p.toolset(), p.in.Prefix)
+	res, err := core.Select(&model.Manifest{Tools: p.tools}, p.toolset().Selection(), p.in.Prefix)
 	if err != nil {
 		p.conflict = err.Error()
 		return
 	}
-	for _, st := range res.Tools {
-		t := st.Tool
+	for _, t := range res.Tools() {
 		p.count++
 		p.finalNames[t.Key] = t.Name
-		n := tokens.Tool(t)
+		n := core.EstimateToolTokens(t, p.in.Hidden)
 		p.toolTokens[t.Key] = n
 		if t.Safety != model.ReadOnly {
 			p.writes++
 		}
-		if policy.Lists(t.Safety, p.policyMode) && st.Override != policy.OverrideDeny {
+		if core.ModeLists(t.Safety, core.Mode(p.policyMode)) && p.over[t.Key].Policy != core.PolicyDeny {
 			p.offered++
 			p.budget += n
 		}
@@ -315,19 +316,22 @@ func (p *Picker) recompute() {
 
 // relint lints the current selection, when the picker has a linter.
 func (p *Picker) relint() {
-	p.lintErrors, p.lintWorst = 0, map[model.OpKey]lint.Severity{}
+	p.lintErrors, p.lintWorst = 0, map[model.OpKey]string{}
 	if p.in.Lint == nil {
 		return
 	}
 	for _, f := range p.in.Lint(p.toolset()) {
-		if f.Severity == lint.Error {
+		if f.Severity == "error" {
 			p.lintErrors++
 		}
-		if w, ok := p.lintWorst[f.Tool]; !ok || f.Severity > w {
+		if w, ok := p.lintWorst[f.Tool]; !ok || severityRank(f.Severity) > severityRank(w) {
 			p.lintWorst[f.Tool] = f.Severity
 		}
 	}
 }
+
+// severityRank orders lint severities: info, warn, error.
+func severityRank(s string) int { return slices.Index([]string{"info", "warn", "error"}, s) }
 
 // measureNames sizes the name column to the longest name, up to a limit.
 func (p *Picker) measureNames() {
@@ -368,24 +372,24 @@ func (p *Picker) Result() (config.Toolset, bool) {
 }
 
 // Mode returns the API's policy mode as set in the picker.
-func (p *Picker) Mode() policy.Mode { return p.policyMode }
+func (p *Picker) Mode() string { return p.policyMode }
 
 // nextMode is the mode m moves to: read-only, confirm-writes, full, and round.
-func nextMode(m policy.Mode) policy.Mode {
+func nextMode(m string) string {
 	switch m {
-	case policy.ReadOnly:
-		return policy.ConfirmWrites
-	case policy.ConfirmWrites:
-		return policy.Full
+	case "read-only":
+		return "confirm-writes"
+	case "confirm-writes":
+		return "full"
 	}
-	return policy.ReadOnly
+	return "read-only"
 }
 
 // cycleMode moves to the next policy mode. Loosening to full takes a second
 // press, so writes never start running unasked because of one stray key.
 func (p *Picker) cycleMode(confirmed bool) {
 	next := nextMode(p.policyMode)
-	if next == policy.Full && !confirmed {
+	if next == "full" && !confirmed {
 		p.fullPending = true
 		p.status = "full runs write tools without asking: press m again to confirm, any other key to cancel"
 		return
@@ -393,12 +397,12 @@ func (p *Picker) cycleMode(confirmed bool) {
 	p.policyMode = next
 	p.dirty = true
 	p.recompute()
-	p.status = "policy mode: " + string(next) + " (saved with s)"
+	p.status = "policy mode: " + next + " (saved with s)"
 }
 
 // RunPicker runs the picker on a terminal and returns the saved selection
 // and policy mode, or ErrCancelled.
-func RunPicker(ctx context.Context, in PickerInput, r io.Reader, w io.Writer) (config.Toolset, policy.Mode, error) {
+func RunPicker(ctx context.Context, in PickerInput, r io.Reader, w io.Writer) (config.Toolset, string, error) {
 	p := NewPicker(in)
 	if _, err := tea.NewProgram(p, programOptions(ctx, r, w)...).Run(); err != nil {
 		return config.Toolset{}, "", err

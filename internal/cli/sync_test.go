@@ -12,11 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/curate"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/model"
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
@@ -78,7 +76,7 @@ func setupSyncAPI(t *testing.T, baseURL string) config.Paths {
 }
 
 func syncDeps(out *bytes.Buffer) syncSettings {
-	return syncSettings{out: out, stderr: &bytes.Buffer{}, parse: isolate.Parse}
+	return syncSettings{out: out, stderr: &bytes.Buffer{}, parse: core.Load}
 }
 
 func toolsetsOf(t *testing.T, p config.Paths) map[string]config.Toolset {
@@ -116,7 +114,7 @@ func TestSyncKeepsEveryOverride(t *testing.T) {
 		t.Fatalf("snapshot not updated: %v", err)
 	}
 	cache, _ := p.Manifest("pets")
-	m, err := config.ReadManifest(cache, config.CacheKey{SpecSHA256: sum, Prefix: "pp", Parser: parserID(BuildInfo{})})
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(BuildInfo{})))
 	if err != nil || !slices.ContainsFunc(m.Tools, func(x model.Tool) bool { return x.Key == "GET /owners" }) {
 		t.Errorf("manifest cache stale: %v", err)
 	}
@@ -190,6 +188,11 @@ func TestSyncReview(t *testing.T) {
 	if !seen.Diff.ServersChanged || seen.BaseURL != up.URL || seen.Toolset != "default" || len(seen.Diff.Added) != 1 {
 		t.Errorf("review input = %+v", seen)
 	}
+	if seen.Describe == nil || len(seen.Diff.Added) != 1 || seen.Diff.Added[0].New == nil {
+		t.Errorf("review input has no Describe or no added tool: %+v", seen)
+	} else if b, tg := seen.Describe(*seen.Diff.Added[0].New); b != "GET" || tg != "/owners" {
+		t.Errorf("review Describe = (%q, %q), want (GET, /owners)", b, tg)
+	}
 	if _, ok := toolsetsOf(t, p)["default"].Tools["GET /owners"]; !ok {
 		t.Error("chosen operation not added")
 	}
@@ -256,10 +259,10 @@ func TestSyncFailures(t *testing.T) {
 func TestSyncDiffFlagsAutoServedOperations(t *testing.T) {
 	added := model.Tool{Key: "POST /pets/{id}/photos", Name: "addPhoto", HTTP: &model.HTTPOp{Method: "POST", Path: "/pets/{id}/photos"}}
 	quiet := model.Tool{Key: "GET /owners", Name: "listOwners", HTTP: &model.HTTPOp{Method: "GET", Path: "/owners"}}
-	d := curate.SyncDiff{Added: []curate.OpChange{
-		{Key: added.Key, New: &added, AutoSelected: []string{"by-tag", "posts"}},
-		{Key: quiet.Key, New: &quiet},
-	}}
+	d := tui.SyncDiff{
+		ManifestDiff: core.ManifestDiff{Added: []core.OpChange{{Key: added.Key, New: &added}, {Key: quiet.Key, New: &quiet}}},
+		AutoSelected: map[model.OpKey][]string{added.Key: {"by-tag", "posts"}},
+	}
 	var out bytes.Buffer
 	if err := printSyncDiff(&out, "https://api.example.test", d, "", nil); err != nil {
 		t.Fatal(err)
@@ -275,11 +278,11 @@ func TestSyncDiffFlagsAutoServedOperations(t *testing.T) {
 
 func TestSyncDiffSanitizesKeys(t *testing.T) {
 	evil := model.Tool{Key: "GET /pets\x1b]0;owned\a", Name: "listPets", HTTP: &model.HTTPOp{Method: "GET", Path: "/pets"}}
-	d := curate.SyncDiff{
-		Added:   []curate.OpChange{{Key: evil.Key, New: &evil}},
-		Changed: []curate.OpChange{{Key: evil.Key, Old: &evil, New: &evil, What: []string{"description"}}},
-		Removed: []curate.OpChange{{Key: evil.Key, Old: &evil}},
-	}
+	d := tui.SyncDiff{ManifestDiff: core.ManifestDiff{
+		Added:   []core.OpChange{{Key: evil.Key, New: &evil}},
+		Changed: []core.OpChange{{Key: evil.Key, Old: &evil, New: &evil, What: []string{"description"}}},
+		Removed: []core.OpChange{{Key: evil.Key, Old: &evil}},
+	}}
 	var out bytes.Buffer
 	if err := printSyncDiff(&out, "https://api.example.test", d, "", nil); err != nil {
 		t.Fatal(err)
@@ -301,7 +304,7 @@ func TestSyncDiffSanitizesKeys(t *testing.T) {
 func TestSyncRevalidatesDocuments(t *testing.T) {
 	p := setupGraphQLAPI(t, "https://api.example.test/graphql")
 	logger := slog.New(slog.DiscardHandler)
-	if _, err := loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(isolate.Parse), logger); err != nil {
+	if err := serveCheck(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(core.Load), logger); err != nil {
 		t.Fatalf("before sync: %v", err)
 	}
 	noName := strings.Replace(gqlSDL, "type User { id: ID! name: String email: String org: Org }", "type User { id: ID! email: String org: Org }", 1)
@@ -325,7 +328,7 @@ func TestSyncRevalidatesDocuments(t *testing.T) {
 	if err := syncAPI(t.Context(), p, "gh", s); err != nil {
 		t.Fatalf("sync --yes: %v\n%s", err, out)
 	}
-	_, err = loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(isolate.Parse), logger)
+	err = serveCheck(t.Context(), serveSettings{paths: p, name: "gh"}, gqlDeps(core.Load), logger)
 	if err == nil || !strings.Contains(err.Error(), "query user") {
 		t.Errorf("serve after adopting must refuse the broken response_fields: %v", err)
 	}
@@ -345,9 +348,9 @@ func TestSyncRecordsDetectedFormat(t *testing.T) {
 	}
 	var formats []string
 	s := syncDeps(&bytes.Buffer{})
-	s.parse = func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
-		formats = append(formats, format)
-		return isolate.Parse(ctx, data, format, opts)
+	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
+		formats = append(formats, req.Format)
+		return core.Load(ctx, data, req)
 	}
 	s.spec, s.yes = writeSpec(t, petSpecV2), true
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
@@ -393,8 +396,8 @@ func TestSyncKeepsSetFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := syncDeps(&bytes.Buffer{})
-	s.parse = func(ctx context.Context, data []byte, format string, opts ingest.Options) (*model.Manifest, error) {
-		m, err := isolate.Parse(ctx, data, format, opts)
+	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
+		m, err := core.Load(ctx, data, req)
 		if m != nil {
 			m.Format = "postman"
 		}
@@ -420,7 +423,7 @@ func TestSyncRefusesDetectedProtocolChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadManifest(t.Context(), p, cfg, runDeps{parse: isolate.Parse}, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := loadManifest(t.Context(), p, cfg, runDeps{parse: core.Load}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	before := map[string][]byte{}
@@ -485,7 +488,7 @@ func TestSyncNotValidJSONHintNamesSourceFormat(t *testing.T) {
 	s := syncDeps(&bytes.Buffer{})
 	s.spec, s.yes = writeSpec(t, `{"info":{,"openapi":"3.0.0"}`), true
 	err := syncAPI(t.Context(), p, "pets", s)
-	if err == nil || !errors.Is(err, ingest.ErrUnsupportedFormat) ||
+	if err == nil || !errors.Is(err, core.ErrUnsupportedFormat) ||
 		!strings.Contains(err.Error(), "set source.format in plugit.yaml") {
 		t.Fatalf("err = %v, want ErrUnsupportedFormat with the source.format hint", err)
 	}

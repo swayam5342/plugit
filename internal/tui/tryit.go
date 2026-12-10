@@ -12,20 +12,23 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 )
 
 // TryInput configures the Try it screen (SPEC §2.3).
 type TryInput struct {
-	API     string
-	Tool    model.Tool
-	Mode    policy.Mode
+	API  string
+	Tool model.Tool // as loaded (as PickerInput.Tools): NewTryIt prepares it with Hidden
+	// Hidden are the fixed and credential parameter names: plugit fills
+	// them, so they get no field.
+	Hidden  []string
+	Mode    string // the policy mode
 	Confirm string
 	Send    func(ctx context.Context, args map[string]string) TryResult
 	// Describe returns the tool's per-protocol badge and target for the
 	// subtitle (SPEC §2.3). When nil it falls back to the REST method and
-	// path; the cli layer injects it (cli.describeFor).
+	// path; the cli layer injects core.Describe.
 	Describe func(model.Tool) (badge, target string)
 }
 
@@ -62,6 +65,7 @@ type TryIt struct {
 // NewTryIt builds the form. Hidden params (credentials, fixed values) get
 // no field: plugit fills them in.
 func NewTryIt(in TryInput) *TryIt {
+	in.Tool = core.Prepare(in.Tool, in.Hidden)
 	m := &TryIt{in: in, width: 100, height: 30, th: newTheme(true)}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	for _, p := range in.Tool.Params {

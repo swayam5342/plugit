@@ -1,0 +1,298 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
+	"github.com/swayam5342/plugit/internal/config"
+	"github.com/swayam5342/plugit/internal/secrets"
+)
+
+// protocolSites is every function in an app package (cli, config, tui) that
+// branches on a protocol or on a tool's op shape
+// (model.Tool.HTTP/GraphQL/GRPC), keyed "dir/file.go:Func" from the module
+// root; a library package keeps its own sites in its own
+// protocol_sites_test.go. internal/archtest's TestNoUnregisteredProtocolBranch
+// finds those functions by type-checking the tree and fails on one missing
+// from every registry (or listed but gone). TestProtocolSites runs each Check
+// once for every protocol in the P3 table, so a new protocol is decided at
+// every site: served, refused with model.ErrProtocolUnsupported, or neutral
+// for a stated reason. It never silently takes another protocol's path.
+var protocolSites = map[string]struct {
+	Neutral string                               // why a boolean branch is safe
+	Check   func(t *testing.T, p model.Protocol) // nil only when Neutral != ""
+}{
+	"internal/cli/run_settings.go:selectTools":              {Check: checkSelectTools},
+	"internal/cli/add.go:addAPI":                            {Neutral: "stores the parsed manifest's protocol in the new config, mapping a pre-field manifest's empty protocol to REST; any other protocol is stored as is"},
+	"internal/cli/add.go:compileResponseFields":             {Neutral: "only a GraphQL manifest has a GraphQL schema with response_fields compiled at ingest; any other manifest has nothing to check and is returned as parsed"},
+	"internal/cli/serve_active.go:checkProtocol":            {Neutral: "compares the config's protocol with the manifest's for equality (empty means REST on both sides); protocol-agnostic"},
+	"internal/cli/sync.go:syncAPI":                          {Neutral: "the protocol-change guard and the pre-M8 protocol fill compare and copy protocols for equality (empty means REST); protocol-agnostic"},
+	"internal/config/api_io.go:API.applyDefaults":           {Neutral: "an empty protocol is a pre-field config, which is REST; any other value is kept and judged by Validate"},
+	"internal/config/api_validate.go:API.Validate":          {Check: checkValidate},
+	"internal/config/api_validate.go:API.validateSections":  {Check: checkValidateSections},
+	"internal/config/api_validate.go:API.validateToolset":   {Check: checkValidateToolset},
+	"internal/config/api_validate.go:checkAuthType":         {Check: checkAuthType},
+	"internal/config/manifest.go:API.GraphQLResponseFields": {Neutral: "GraphQL compiles response_fields into its documents at ingest; REST applies them at serve time with jsonpick; no other protocol has an ingest in this build (M11 decides gRPC's)"},
+	"internal/config/manifest.go:API.ParseRequest":          {Neutral: "only GraphQL's parse takes selection settings and response_fields; REST's needs neither, and no format in this build parses another protocol (M11 decides gRPC's)"},
+	"internal/tui/picker.go:describe":                       {Neutral: "the REST fallback when no Describe is wired; the cli wires core.Describe (checked per protocol in core's registry) into every Picker"},
+	"internal/tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both and the stable sort keeps their manifest order"},
+	"internal/tui/sync.go:SyncScreen.body":                  {Neutral: "display only: Added rows show the badge and target from the injected Describe (the cli wires core.Describe, checked per protocol in core's registry); the OpKey method/path is only the fallback for an entry with no New tool, which curate.Diff never produces"},
+	"internal/tui/detail.go:Picker.detailBody":              {Neutral: "shows a REST tool's request body content type; other protocols have no body line"},
+}
+
+// protoFixtures is one tool per protocol in the P3 table, and whether this
+// build serves that protocol. TestProtocolSites fails until a new protocol
+// gets a row here, which forces the built-or-refused decision at every Check.
+var protoFixtures = map[model.Protocol]struct {
+	built bool
+	tool  model.Tool
+}{
+	model.REST: {built: true, tool: model.Tool{Key: "GET /pets", Name: "deletePets", Description: "GET /pets", Safety: model.ReadOnly,
+		HTTP: &model.HTTPOp{Method: "GET", Path: "/pets"}}},
+	model.GraphQL: {built: true, tool: model.Tool{Key: "query deletePets", Name: "deletePets", Description: "query deletePets", Safety: model.ReadOnly,
+		GraphQL: &model.GraphQLOp{Operation: "query", Field: "deletePets"}}},
+	model.GRPC: {built: false, tool: model.Tool{Key: "grpc acme.v1.Pets/DeletePets", Name: "deletePets", Description: "grpc acme.v1.Pets/DeletePets", Safety: model.ReadOnly,
+		GRPC: &model.GRPCOp{Service: "acme.v1.Pets", Method: "DeletePets"}}},
+}
+
+func TestProtocolSites(t *testing.T) {
+	known := model.Protocols()
+	if len(known) == 0 {
+		t.Fatal("model.Protocols() is empty")
+	}
+	for _, p := range known {
+		if _, ok := protoFixtures[p]; !ok {
+			t.Errorf("protocol %q is in the P3 table but protoFixtures has no row for it: add one (built or not), then make every protocolSites Check pass for it", p)
+		}
+	}
+	for p := range protoFixtures {
+		if !slices.Contains(known, p) {
+			t.Errorf("protoFixtures lists %q but the P3 table doesn't define it", p)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	for _, site := range slices.Sorted(maps.Keys(protocolSites)) {
+		s := protocolSites[site]
+		if (s.Check == nil) == (s.Neutral == "") {
+			t.Errorf("%s: give it exactly one of a Check or a Neutral reason", site)
+			continue
+		}
+		if s.Check == nil {
+			continue
+		}
+		t.Run(site, func(t *testing.T) {
+			for _, p := range known {
+				t.Run(string(p), func(t *testing.T) { s.Check(t, p) })
+			}
+		})
+	}
+}
+
+// runServe and loadActive no longer branch on protocol (core.CheckProtocol
+// decides), so they're not sites; they still serve every built protocol and
+// refuse an unbuilt one before resolving any secret.
+func TestServeStartsPerProtocol(t *testing.T) {
+	for _, p := range model.Protocols() {
+		t.Run("runServe/"+string(p), func(t *testing.T) { checkRunServe(t, p) })
+		t.Run("loadActive/"+string(p), func(t *testing.T) { checkLoadActive(t, p) })
+	}
+}
+
+// checkRefused fails unless err is the explicit refusal of an unbuilt protocol.
+func checkRefused(t *testing.T, site string, p model.Protocol, err error) {
+	t.Helper()
+	if !errors.Is(err, model.ErrProtocolUnsupported) || !strings.Contains(err.Error(), string(p)) || !strings.Contains(err.Error(), newerPlugit) {
+		t.Errorf("%s with unbuilt protocol %q: err = %v, want model.ErrProtocolUnsupported naming it and saying it needs a newer plugit", site, p, err)
+	}
+}
+
+// fixtureParse returns a manifest of protocol p holding p's fixture tool, as
+// if the isolate child had parsed it.
+func fixtureParse(p model.Protocol) parseFunc {
+	return func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
+		return &model.Manifest{Protocol: p, Title: "pets", Endpoints: []string{"https://api.example.test"},
+			Tools: []model.Tool{protoFixtures[p].tool}}, nil
+	}
+}
+
+// countingKeyring and countingResolver resolve every secret to a fake token
+// and count each env or keyring lookup.
+type countingKeyring struct{ n *int }
+
+func (k countingKeyring) Get(string, string) (string, error) { *k.n++; return "test-token-123", nil }
+
+func countingResolver(n *int) *secrets.Resolver {
+	return &secrets.Resolver{
+		LookupEnv: func(string) (string, bool) { *n++; return "test-token-123", true },
+		Keyring:   countingKeyring{n},
+	}
+}
+
+// runServe credentials: GraphQL picks a credential header, REST sends the
+// headers as fixed ones. An unbuilt protocol is refused before any secret is
+// resolved (no keyring prompt, no missing-secret error first).
+func checkRunServe(t *testing.T, p model.Protocol) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // a built protocol gets as far as serving and stops at once
+	stderr := &syncBuf{}
+	d := deps(stderr, nil)
+	lookups := 0
+	d.resolver = countingResolver(&lookups)
+	d.parse = fixtureParse(p)
+	err := runServe(ctx, settings(writeSpec(t, "{}"), func(s *runSettings) {
+		s.baseURL = "https://api.example.test"
+		s.headers = []string{"X-Api-Key=env:PETS_KEY"}
+	}), d)
+	if !protoFixtures[p].built {
+		checkRefused(t, "runServe", p, err)
+		if lookups != 0 {
+			t.Errorf("runServe resolved %d secrets before refusing unbuilt protocol %q", lookups, p)
+		}
+		return
+	}
+	if !strings.Contains(stderr.String(), "plugit run serving") {
+		t.Errorf("runServe with built protocol %q never started serving: %v (stderr %q)", p, err, stderr.String())
+	}
+	// Keeps the unbuilt protocol's zero-lookups check from passing vacuously.
+	if lookups == 0 {
+		t.Errorf("runServe with built protocol %q resolved no secret through the counting resolver: is it wired?", p)
+	}
+}
+
+func checkLoadActive(t *testing.T, p model.Protocol) {
+	paths := config.NewPaths(t.TempDir())
+	dir, _ := paths.APIDir("pets")
+	if err := config.EnsureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath, _ := paths.APIConfig("pets")
+	if err := config.WriteFileAtomic(cfgPath, siteYAML(p, "bearer, secret: env:PETS_KEY", "", protoFixtures[p].tool.Key)); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot(t, paths, "{}")
+	d := deps(io.Discard, nil)
+	lookups := 0
+	d.resolver = countingResolver(&lookups)
+	d.parse = fixtureParse(p)
+	a, err := loadActive(t.Context(), serveSettings{paths: paths, name: "pets"}, d, slog.New(slog.DiscardHandler))
+	if !protoFixtures[p].built {
+		checkRefused(t, "loadActive", p, err)
+		if lookups != 0 {
+			t.Errorf("loadActive resolved %d secrets before refusing unbuilt protocol %q", lookups, p)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("loadActive with built protocol %q: %v", p, err)
+	}
+	if n := len(a.server.Selected.Tools()); n != 1 {
+		t.Errorf("loadActive(%q) selects %d tools, want 1", p, n)
+	}
+	srv, err := core.NewServer(t.Context(), a.server)
+	if err != nil {
+		t.Fatalf("NewServer for built protocol %q: %v", p, err)
+	}
+	_ = srv.Close()
+	if lookups == 0 {
+		t.Errorf("loadActive with built protocol %q resolved no secret through the counting resolver: is it wired?", p)
+	}
+}
+
+// siteYAML is a minimal valid plugit.yaml for protocol p (when every argument
+// suits p) listing keys in its default toolset; extra is more top-level YAML.
+func siteYAML(p model.Protocol, authType, extra string, keys ...model.OpKey) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "version: 1\nname: pets\nprotocol: %s\nsource: {url: https://example.test/spec}\nendpoint: https://api.example.test\nauth: {type: %s}\n%s\ntoolsets:\n  default:\n    tools:\n", p, authType, extra)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "      %q: {}\n", k)
+	}
+	return []byte(b.String())
+}
+
+func checkValidate(t *testing.T, p model.Protocol) {
+	key := protoFixtures[p].tool.Key
+	if _, err := config.ParseAPI(siteYAML(p, "none", "", key)); err != nil {
+		t.Errorf("a minimal %s config should validate: %v", p, err)
+	}
+	next := p + "-next" // a protocol from a newer plugit
+	_, err := config.ParseAPI(siteYAML(next, "none", "", key))
+	if err == nil || !strings.Contains(err.Error(), string(next)) || !strings.Contains(err.Error(), "needs a newer plugit") {
+		t.Errorf("protocol %q should be refused as needing a newer plugit, got %v", next, err)
+	}
+}
+
+func checkValidateSections(t *testing.T, p model.Protocol) {
+	_, err := config.ParseAPI(siteYAML(p, "none", "graphql: {selection_depth: 3}", protoFixtures[p].tool.Key))
+	if p == model.GraphQL {
+		if err != nil {
+			t.Errorf("a graphql: section should be allowed with protocol graphql: %v", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), "only allowed with protocol: graphql") {
+		t.Errorf("a graphql: section with protocol %s should be refused, got %v", p, err)
+	}
+}
+
+func checkValidateToolset(t *testing.T, p model.Protocol) {
+	for other, f := range protoFixtures {
+		if other == p {
+			continue
+		}
+		_, err := config.ParseAPI(siteYAML(p, "none", "", f.tool.Key))
+		if err == nil || !strings.Contains(err.Error(), "not a valid "+string(p)+" tool key") {
+			t.Errorf("a %s key %q in a %s config should be refused, got %v", other, f.tool.Key, p, err)
+		}
+	}
+}
+
+func checkAuthType(t *testing.T, p model.Protocol) {
+	key := protoFixtures[p].tool.Key
+	for _, q := range model.Protocols() {
+		for _, at := range model.AuthTypes(q) {
+			if slices.Contains(model.AuthTypes(p), at) {
+				continue
+			}
+			_, err := config.ParseAPI(siteYAML(p, at, "", key))
+			if want := fmt.Sprintf("%q isn't available for protocol %q", at, p); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("auth.type %s with protocol %s: err = %v, want %q", at, p, err, want)
+			}
+		}
+	}
+	if _, err := config.ParseAPI(siteYAML(p, "future-auth", "", key)); err == nil || !strings.Contains(err.Error(), "needs a newer plugit") {
+		t.Errorf("an unknown auth.type with protocol %s should need a newer plugit, got %v", p, err)
+	}
+}
+
+// --methods and --paths match a REST key's method and path; any other
+// protocol's key has neither, so they're refused there rather than silently
+// selecting nothing (mirroring config's methods: refusal).
+func checkSelectTools(t *testing.T, p model.Protocol) {
+	all := []model.Tool{protoFixtures[p].tool}
+	if got, err := selectTools(all, p, "read-only", nil, nil, nil); err != nil || len(got) != 1 {
+		t.Errorf("selectTools(%q) with no filter = %d tools, %v; want 1", p, len(got), err)
+	}
+	for flag, f := range map[string][2][]string{"--methods (or PLUGIT_METHODS)": {{"GET"}, nil}, "--paths (or PLUGIT_PATHS)": {nil, {"/pets"}}} {
+		got, err := selectTools(all, p, "read-only", nil, f[0], f[1])
+		if model.MethodsFilterAllowed(p) {
+			if err != nil || len(got) != 1 {
+				t.Errorf("selectTools(%q) %s = %d tools, %v; want 1", p, flag, len(got), err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), flag) || !strings.Contains(err.Error(), string(p)) {
+			t.Errorf("selectTools(%q) %s: err = %v, want a refusal naming %s and the protocol", p, flag, err, flag)
+		}
+	}
+}

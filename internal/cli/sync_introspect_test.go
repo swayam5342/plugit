@@ -15,10 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/httpx"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/protocol/graphql"
 )
 
 // withQueryField returns the introspection fixture with one more Query
@@ -131,7 +130,7 @@ func hasTool(t *testing.T, p config.Paths, info BuildInfo, key model.OpKey) bool
 	snap, _ := p.SpecSnapshot("gh")
 	_, sum, _ := config.ReadSnapshot(snap)
 	cache, _ := p.Manifest("gh")
-	m, err := config.ReadManifest(cache, cfg.CacheKey(sum, parserID(info)))
+	m, err := config.ReadManifest(cache, mustCacheKey(t, cfg, sum, parserID(info)))
 	if err != nil {
 		t.Fatalf("manifest cache: %v", err)
 	}
@@ -153,7 +152,7 @@ func TestSyncReintrospects(t *testing.T) {
 	p, s, out := addIntrospected(t, endpoint)
 
 	pinned.redirect.Store(other.URL + "/graphql")
-	if err := syncAPI(t.Context(), p, "gh", s); !errors.Is(err, httpx.ErrRedirectBlocked) {
+	if err := syncAPI(t.Context(), p, "gh", s); !errors.Is(err, core.ErrRedirectBlocked) {
 		t.Fatalf("sync through a cross-origin redirect: err = %v, want ErrRedirectBlocked", err)
 	}
 	if other.hits.Load() != 0 {
@@ -172,7 +171,7 @@ func TestSyncReintrospects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Source.URL != endpoint || cfg.Source.Format != graphql.FormatIntrospection {
+	if cfg.Source.URL != endpoint || cfg.Source.Format != formatIntrospection {
 		t.Errorf("source after sync = %+v", cfg.Source)
 	}
 	if _, ok := cfg.Toolsets["default"].Tools["query ping"]; !ok {
@@ -193,7 +192,7 @@ func TestSyncReintrospects(t *testing.T) {
 	if err == nil {
 		t.Fatal("sync --spec with an SDL file must fail: the API's saved format is graphql-introspection")
 	}
-	for _, want := range []string{graphql.FormatIntrospection, "add"} {
+	for _, want := range []string{formatIntrospection, "add"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error should mention %q: %v", want, err)
 		}

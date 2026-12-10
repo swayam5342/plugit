@@ -4,17 +4,16 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/ingest"
-	"github.com/swayam5342/plugit/internal/isolate"
-	"github.com/swayam5342/plugit/internal/model"
-	"github.com/swayam5342/plugit/internal/policy"
 )
 
 func addEnv(t *testing.T) (config.Paths, addDeps, *bytes.Buffer) {
@@ -25,14 +24,14 @@ func addEnv(t *testing.T) (config.Paths, addDeps, *bytes.Buffer) {
 		paths:   p,
 		out:     out,
 		stderr:  &bytes.Buffer{},
-		parse:   isolate.Parse,
+		parse:   core.Load,
 		info:    BuildInfo{Version: "v0.0.0-test"},
 		confirm: yes,
 	}, out
 }
 
 func addSettingsFor(spec string, mut func(*addSettings)) addSettings {
-	s := addSettings{name: "pets", spec: spec, mode: policy.ReadOnly, maxTools: defaultMaxTools}
+	s := addSettings{name: "pets", spec: spec, mode: "read-only", maxTools: defaultMaxTools}
 	if mut != nil {
 		mut(&s)
 	}
@@ -61,7 +60,7 @@ func TestAddSavesPickerMode(t *testing.T) {
 	pick := pickKeys(&in, "GET /pets", "POST /pets")
 	d.pick = func(ctx context.Context, got pickInput) (pickResult, error) {
 		r, err := pick(ctx, got)
-		r.mode = policy.ConfirmWrites
+		r.mode = "confirm-writes"
 		return r, err
 	}
 	d.confirm = func(string) (bool, error) { return true, nil }
@@ -69,14 +68,14 @@ func TestAddSavesPickerMode(t *testing.T) {
 	if err := addAPI(t.Context(), addSettingsFor(specPath, nil), d); err != nil {
 		t.Fatal(err)
 	}
-	if in.mode != policy.ReadOnly {
+	if in.mode != "read-only" {
 		t.Errorf("picker started in %q, want the --mode default read-only", in.mode)
 	}
 	cfg, err := config.LoadAPI(p, "pets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Policy.Mode != string(policy.ConfirmWrites) {
+	if cfg.Policy.Mode != "confirm-writes" {
 		t.Errorf("saved policy.mode = %q, want confirm-writes", cfg.Policy.Mode)
 	}
 }
@@ -107,7 +106,7 @@ func TestAddWithPicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Endpoint != up.URL || cfg.Prefix != "pp" || cfg.PolicyMode() != policy.ReadOnly || cfg.Source.URL != specPath {
+	if cfg.Endpoint != up.URL || cfg.Prefix != "pp" || cfg.PolicyMode() != "read-only" || cfg.Source.URL != specPath {
 		t.Errorf("config = %+v", cfg)
 	}
 	if len(cfg.Source.SHA256) != 64 {
@@ -128,7 +127,7 @@ func TestAddWithPicker(t *testing.T) {
 		}
 	}
 
-	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, string, ingest.Options) (*model.Manifest, error) {
+	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
 		t.Error("serve re-parsed right after add")
 		return nil, fmt.Errorf("unexpected")
 	}))
@@ -345,5 +344,63 @@ func TestAddSwagger2(t *testing.T) {
 	}
 	if parses.Load() != 1 {
 		t.Errorf("parses = %d, want 1 (the stale-cache re-parse)", parses.Load())
+	}
+}
+
+// add saves the manifest under cfg.CacheKey, and its last parse used
+// exactly cfg.ParseRequest(), so the next load is a cache hit: loadManifest
+// never re-parses right after add, for REST (--prefix) or for GraphQL with
+// a toolset's response_fields.
+func TestCacheHitAfterAdd(t *testing.T) {
+	cases := []struct {
+		name string
+		spec string
+		mut  func(*addSettings, *addDeps)
+	}{
+		{"petstore3", "../../testdata/specs/petstore3.json", func(s *addSettings, _ *addDeps) {
+			s.fromRun, s.prefix, s.baseURL = true, "pets", "https://petstore3.example.test/api/v3"
+		}},
+		{"user.graphql", "../../testdata/formats/graphql-sdl/user.graphql", func(s *addSettings, d *addDeps) {
+			s.baseURL = "https://api.example.test/graphql"
+			d.pick = pickFields(nil, "id", "name")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, d, _ := addEnv(t)
+			s := addSettingsFor(tc.spec, nil)
+			tc.mut(&s, &d)
+			var last core.LoadOptions
+			d.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
+				last = req
+				return core.Load(ctx, data, req)
+			}
+			if err := addAPI(t.Context(), s, d); err != nil {
+				t.Fatalf("add: %v", err)
+			}
+			cfg, err := config.LoadAPI(p, "pets")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := last.CacheKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := cfg.ParseRequest().CacheKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("add's last parse request key = %s\nwant cfg.ParseRequest()'s = %s", got, want)
+			}
+			var parses atomic.Int32
+			m, err := loadManifest(t.Context(), p, cfg, runDeps{parse: countingParse(&parses), info: d.info}, slog.New(slog.DiscardHandler))
+			if err != nil || len(m.Tools) == 0 {
+				t.Fatalf("loadManifest: %v", err)
+			}
+			if n := parses.Load(); n != 0 {
+				t.Errorf("loadManifest parsed %d times right after add, want 0 (a cache hit)", n)
+			}
+		})
 	}
 }

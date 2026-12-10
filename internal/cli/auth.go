@@ -14,7 +14,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/swayam5342/plugit/internal/config"
-	"github.com/swayam5342/plugit/internal/httpx"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
 
@@ -31,7 +30,6 @@ type authDeps struct {
 	readHidden func() ([]byte, error)
 	keyring    keyringSetter
 	resolver   *secrets.Resolver
-	doer       httpx.Doer
 	sleep      func(context.Context, time.Duration) error
 }
 

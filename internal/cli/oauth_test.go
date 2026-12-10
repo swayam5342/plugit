@@ -120,7 +120,7 @@ func callListPets(t *testing.T, cs *mcp.ClientSession) string {
 func TestServeOAuthClientCredentials(t *testing.T) {
 	w := newOAuthWorld(t)
 	p := w.setup(t, fmt.Sprintf(`{type: oauth2, flow: client_credentials, token_url: %q, client_id: pets-client, secret: "env:PETS_CLIENT_SECRET"}`, w.auth.URL+"/token"))
-	d := deps(nil, nil, map[string]string{"PETS_CLIENT_SECRET": oauthClientSecret})
+	d := deps(nil, map[string]string{"PETS_CLIENT_SECRET": oauthClientSecret})
 	cs, stderr := startServe(t, serveSettings{paths: p, name: "pets"}, d)
 	first := callListPets(t, cs)
 	callListPets(t, cs)
@@ -156,7 +156,7 @@ func TestOAuthDeviceFlow(t *testing.T) {
 		t.Error("refresh token written to plugit.yaml")
 	}
 
-	d := deps(nil, nil, nil)
+	d := deps(nil, nil)
 	d.resolver.Keyring = kr
 	d.keyring = kr
 	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, d)
@@ -169,7 +169,7 @@ func TestOAuthDeviceFlow(t *testing.T) {
 func TestServeOAuthNeedsSignIn(t *testing.T) {
 	w := newOAuthWorld(t)
 	p := w.setup(t, fmt.Sprintf(`{type: oauth2, flow: device_code, token_url: %q, device_url: %q, client_id: pets-cli}`, w.auth.URL+"/token", w.auth.URL+"/device"))
-	d := deps(nil, nil, nil)
+	d := deps(nil, nil)
 	kr := &fakeKeyring{}
 	d.resolver.Keyring, d.keyring = kr, kr
 	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, d)
