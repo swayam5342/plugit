@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"testing"
 
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel"
@@ -47,6 +48,12 @@ var (
 	ErrInvalidSpec     = ingest.ErrInvalidSpec
 )
 
+// TestPanicSpec makes Parse panic inside its recover, only in a test binary
+// (testing.Testing), so a recovered parser panic can be tested end to end
+// through the isolate child and core.Load: no real input is known to panic
+// libopenapi on Parse's own goroutine.
+const TestPanicSpec = "openapi: 3.0.0 # plugit test: panic inside Parse"
+
 // Options configures Parse. It is the options type the REST parsers share.
 type Options = restutil.Options
 
@@ -57,6 +64,9 @@ func Parse(data []byte, opts Options) (m *model.Manifest, err error) {
 			m, err = nil, fmt.Errorf("%w: %v", ErrParserPanic, r)
 		}
 	}()
+	if testing.Testing() && string(data) == TestPanicSpec {
+		panic("forced by TestPanicSpec")
+	}
 	if opts.MaxDescription <= 0 {
 		opts.MaxDescription = naming.DefaultMaxDescription
 	}

@@ -467,6 +467,15 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 			{"invalid spec (GraphQL SDL syntax)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld("type Query { a: }", "graphql-sdl"), nil},
 			{"unsupported spec (REST)", core.ErrUnsupportedSpec, openapi.ErrUnsupportedSpec, ld(`{"openapi":"4.0.0","info":{"title":"t","version":"1"},"paths":{}}`, ""), nil},
 			{"unsupported spec (GraphQL)", core.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec, ld("type User {\n  id: ID!\n}\n", "graphql-sdl"), nil},
+			// Detected as an introspection result, but structurally broken.
+			{"invalid spec (introspection, no queryType)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld(`{"__schema":{}}`, ""), nil},
+			{"invalid spec (introspection, types not a list)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld(`{"data":{"__schema":{"queryType":{"name":"Query"},"types":"nope"}}}`, ""), nil},
+			{"invalid spec (introspection, bad kind)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld(`{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"BOGUS","name":"Query"}]}}`, ""), nil},
+			{"invalid spec (introspection, missing type reference)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld(`{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"a","type":null}]}]}}`, ""), nil},
+			{"invalid spec (introspection, dangling type)", core.ErrInvalidSpec, graphql.ErrUnsupportedSpec, ld(`{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"a","type":{"kind":"OBJECT","name":"Missing"}}]}]}}`, ""), nil},
+			// Not an introspection result (no __schema object): still a refusal.
+			{"unsupported spec (not introspection)", core.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec, ld(`{"data":{"__schema":null}}`, "graphql-introspection"), nil},
+			{"parser panic", core.ErrParserCrashed, openapi.ErrParserPanic, ld(openapi.TestPanicSpec, ""), nil},
 		} {
 			r.name += where
 			r.not = others(r.public)

@@ -259,15 +259,22 @@ app can check its own settings first and name the bad field.
 
 Branch on these with `errors.Is`. Each but `ErrResponseFields` is an
 internal sentinel's value, so `errors.Is` matches errors from anywhere in the
-library; `Load` also marks GraphQL's refusals with `ErrUnsupportedSpec`.
+library; `Load` also marks GraphQL's refusals with `ErrUnsupportedSpec`. A
+`Load` failure matches at most one of `ErrUnsupportedFormat`,
+`ErrInvalidSpec` and `ErrUnsupportedSpec`, and none of them when the parser
+didn't run to an answer (a timeout, a crash, a missing hook). Input is
+classified by what it is: JSON with a `__schema` object (at the top or under
+`data`) and no `openapi` or `swagger` key is an introspection result, so a
+broken one is `ErrInvalidSpec`; anything else forced through
+`Format: "graphql-introspection"` stays `ErrUnsupportedSpec`.
 
 | Error | Meaning |
 |---|---|
 | `ErrUnsupportedFormat` | No format matched the input, or `LoadOptions.Format` names none |
-| `ErrInvalidSpec` | The input is a recognized format but malformed (a syntax error, a `$ref` cycle, a GraphQL schema that doesn't validate) |
+| `ErrInvalidSpec` | The input is a recognized format but malformed (a syntax error, a `$ref` cycle or depth, a GraphQL schema that doesn't validate, an introspection result with no `queryType`, a bad `kind` or a missing type reference) |
 | `ErrUnsupportedSpec` | A well-formed input whose version or kind isn't supported (both REST and GraphQL refusals match it) |
 | `ErrParseTimeout` | The parse child ran out of time |
-| `ErrParserCrashed` | The parse child crashed, or its output was unusable |
+| `ErrParserCrashed` | The parse child crashed, or its output was unusable, or a parser panicked and the panic was recovered (in the child or with `Trusted`) |
 | `ErrNoChildHook` | The program didn't run the parse-child hook in `main` |
 | `ErrProtocolUnsupported` | This build can't serve the manifest's protocol |
 | `ErrRefreshSave` | A `RefreshStore` wraps it when the OAuth grant succeeded and only saving the rotated token failed |

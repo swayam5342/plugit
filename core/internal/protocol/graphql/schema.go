@@ -145,8 +145,9 @@ func decodeIntrospection(data []byte) (raw json.RawMessage, openapiKey bool, err
 // LoadSchema loads data, in the named format (FormatSDL or
 // FormatIntrospection), into a validated schema. Every error wraps
 // ErrUnsupportedSpec, and a gqlparser panic is recovered into one. A
-// document gqlparser rejects (a syntax or schema validation error) also
-// matches ingest.ErrInvalidSpec.
+// document gqlparser rejects (a syntax or schema validation error), and an
+// input DetectIntrospection accepts that doesn't convert (no queryType, a bad
+// kind or name, a missing type reference), also match ingest.ErrInvalidSpec.
 func LoadSchema(data []byte, format string) (s *ast.Schema, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -160,7 +161,11 @@ func LoadSchema(data []byte, format string) (s *ast.Schema, err error) {
 	case FormatIntrospection:
 		sdl, cerr := introspectionToSDL(data)
 		if cerr != nil {
-			return nil, fmt.Errorf("%w: %w", ErrUnsupportedSpec, cerr)
+			err := fmt.Errorf("%w: %w", ErrUnsupportedSpec, cerr)
+			if DetectIntrospection(data) { // an introspection result, just a broken one
+				err = ingest.MarkInvalid(err)
+			}
+			return nil, err
 		}
 		src.Name, src.Input = "introspection.graphql", sdl
 	default:

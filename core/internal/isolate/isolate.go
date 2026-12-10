@@ -95,23 +95,35 @@ var errorKinds = []struct {
 	{"ref-too-deep", openapi.ErrRefTooDeep},
 	{"ref-cycle", openapi.ErrRefCycle},
 	{"panic", openapi.ErrParserPanic},
+	{"crashed", ErrParserCrashed},
 	{"invalid", openapi.ErrInvalidSpec},
 	{"graphql-unsupported", graphql.ErrUnsupportedSpec},
 }
 
 // Dispatch parses data with the module's formats in this process: the
-// child's parse, and core's trusted one. A parser's failure that isn't a
-// refusal of the format, an unsupported spec or a recovered parser panic
-// also matches ingest.ErrInvalidSpec: the parser recognized the input and
-// rejected it as malformed.
+// child's parse, and core's trusted one. A parser panic recovered inside a
+// parser also matches ErrParserCrashed. Any other parser failure that isn't
+// a refusal of the format or an unsupported spec also matches
+// ingest.ErrInvalidSpec: the parser recognized the input and rejected it as
+// malformed.
 func Dispatch(data []byte, req ingest.Request) (*model.Manifest, error) {
 	m, err := ingest.Dispatch(formats.Ordered(), data, req)
-	if err != nil && !errors.Is(err, ingest.ErrUnsupportedFormat) && !errors.Is(err, openapi.ErrUnsupportedSpec) &&
-		!errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, openapi.ErrParserPanic) {
+	switch {
+	case err == nil:
+	case errors.Is(err, openapi.ErrParserPanic):
+		err = crashedError{err}
+	case !errors.Is(err, ingest.ErrUnsupportedFormat) && !errors.Is(err, openapi.ErrUnsupportedSpec) &&
+		!errors.Is(err, graphql.ErrUnsupportedSpec):
 		err = ingest.MarkInvalid(err)
 	}
 	return m, err
 }
+
+// crashedError makes a recovered parser panic match ErrParserCrashed too,
+// keeping its text.
+type crashedError struct{ error }
+
+func (e crashedError) Unwrap() []error { return []error{e.error, ErrParserCrashed} }
 
 // Runner starts parse children: Exe with Args, an environment of only Env
 // (plus SystemRoot on Windows), at most Timeout and MaxOutput bytes of output

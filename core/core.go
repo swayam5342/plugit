@@ -52,7 +52,8 @@ var (
 	// names none.
 	ErrUnsupportedFormat = ingest.ErrUnsupportedFormat
 	// ErrInvalidSpec: the input is a recognized format but malformed (a
-	// syntax error, a $ref cycle, a GraphQL schema that doesn't validate).
+	// syntax error, a $ref cycle, a GraphQL schema that doesn't validate, a
+	// broken introspection result).
 	ErrInvalidSpec = ingest.ErrInvalidSpec
 	// ErrUnsupportedSpec: a well-formed input whose version or kind isn't
 	// supported (an OpenAPI version, or a GraphQL schema that can't be
@@ -60,7 +61,8 @@ var (
 	ErrUnsupportedSpec = openapi.ErrUnsupportedSpec
 	// ErrParseTimeout: the parse child ran out of time.
 	ErrParseTimeout = isolate.ErrParseTimeout
-	// ErrParserCrashed: the parse child crashed or its output was unusable.
+	// ErrParserCrashed: the parse child crashed or its output was unusable,
+	// or a parser panic was recovered (in the child or with Trusted).
 	ErrParserCrashed = isolate.ErrParserCrashed
 	// ErrNoChildHook: the program didn't run the parse-child hook in main.
 	ErrNoChildHook = isolate.ErrNoChildHook

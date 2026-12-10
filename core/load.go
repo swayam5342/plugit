@@ -100,7 +100,7 @@ func parseInProcess(data []byte, req ingest.Request) (m *model.Manifest, err err
 
 // markUnsupported makes a GraphQL refusal match ErrUnsupportedSpec too, so
 // callers branch on one sentinel for both protocols. A schema gqlparser
-// rejected is ErrInvalidSpec instead.
+// rejected, or a broken introspection result, is ErrInvalidSpec instead.
 func markUnsupported(err error) error {
 	if errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, ErrUnsupportedSpec) && !errors.Is(err, ErrInvalidSpec) {
 		return marked{err: err, also: ErrUnsupportedSpec}
