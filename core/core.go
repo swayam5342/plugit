@@ -62,7 +62,9 @@ var (
 	// ErrParseTimeout: the parse child ran out of time.
 	ErrParseTimeout = isolate.ErrParseTimeout
 	// ErrParserCrashed: the parse child crashed or its output was unusable,
-	// or a parser panic was recovered (in the child or with Trusted).
+	// or the OpenAPI parser (libopenapi) panicked and the panic was recovered
+	// (in the child or with Trusted). A recovered GraphQL parser panic is
+	// ErrUnsupportedSpec.
 	ErrParserCrashed = isolate.ErrParserCrashed
 	// ErrNoChildHook: the program didn't run the parse-child hook in main.
 	ErrNoChildHook = isolate.ErrNoChildHook

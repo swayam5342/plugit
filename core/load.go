@@ -37,7 +37,8 @@ type LoadOptions struct {
 // Timeout (30 s when zero) and MaxOutput bytes of output (256 MiB when
 // zero). Exe must run the hook first in main. The child's environment also
 // carries PLUGIT_PARSE_CHILD=1; a host whose own environment carries it makes
-// every Load fail closed with ErrNoChildHook.
+// every child Load fail closed with ErrNoChildHook (a Trusted Load parses in
+// process and doesn't start a child).
 type ParseRunner struct {
 	Exe       string
 	Args, Env []string

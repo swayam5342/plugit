@@ -274,7 +274,7 @@ broken one is `ErrInvalidSpec`; anything else forced through
 | `ErrInvalidSpec` | The input is a recognized format but malformed (a syntax error, a `$ref` cycle or depth, a GraphQL schema that doesn't validate, an introspection result with no `queryType`, a bad `kind` or a missing type reference) |
 | `ErrUnsupportedSpec` | A well-formed input whose version or kind isn't supported (both REST and GraphQL refusals match it) |
 | `ErrParseTimeout` | The parse child ran out of time |
-| `ErrParserCrashed` | The parse child crashed, or its output was unusable, or a parser panicked and the panic was recovered (in the child or with `Trusted`) |
+| `ErrParserCrashed` | The parse child crashed, or its output was unusable, or the OpenAPI parser (libopenapi) panicked and the panic was recovered (in the child or with `Trusted`). A recovered GraphQL parser (gqlparser) panic matches `ErrUnsupportedSpec` instead |
 | `ErrNoChildHook` | The program didn't run the parse-child hook in `main` |
 | `ErrProtocolUnsupported` | This build can't serve the manifest's protocol |
 | `ErrRefreshSave` | A `RefreshStore` wraps it when the OAuth grant succeeded and only saving the rotated token failed |
@@ -374,8 +374,9 @@ What the child gets:
   secrets never reach the code that handles untrusted input.
   `ParseRunner.Env` adds variables explicitly, and `PLUGIT_PARSE_CHILD=1`
   marks the child. A host whose own environment carries
-  `PLUGIT_PARSE_CHILD` takes itself for a child: every `Load` fails closed
-  with `ErrNoChildHook`.
+  `PLUGIT_PARSE_CHILD` takes itself for a child: every child `Load` fails
+  closed with `ErrNoChildHook` (a `Trusted` `Load` parses in process, so it
+  starts no child).
 - At most 30 s and 256 MiB of output by default (`ParseRunner.Timeout`,
   `ParseRunner.MaxOutput`). Running out of time is `ErrParseTimeout`; a
   crash or unusable output is `ErrParserCrashed`.

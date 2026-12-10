@@ -163,11 +163,15 @@ func TestChooseBaseURL(t *testing.T) {
 		{"ftp://x.test", nil, false},
 		{"https://user:pw@x.test", nil, false},
 		{"https://x.test/?a=1", nil, false},
+		{"https://x.test/?", nil, false},
+		{"", []string{"https://a.test/v1?"}, false},
 		{"x.test", nil, false},
 	}
 	for _, tc := range bad {
 		if _, err := chooseBaseURL(tc.flag, tc.servers, tc.credentials); err == nil {
 			t.Errorf("chooseBaseURL(%q, %v, %v) succeeded", tc.flag, tc.servers, tc.credentials)
+		} else if !strings.Contains(err.Error(), "--endpoint") {
+			t.Errorf("chooseBaseURL(%q, %v, %v) = %v; want it to name --endpoint", tc.flag, tc.servers, tc.credentials, err)
 		}
 	}
 }

@@ -20,9 +20,11 @@ linters:
     - usestdlibvars
   settings:
     depguard:
-      # T17 (SPEC §5.3): a protocol package only Encode/Decodes — it never dials,
-      # never calls httpx and never resolves a secret. `invoke` does every network
-      # step. Rules are written against the core/internal/protocol/... prefix.
+      # Two rules: `secrets` keeps secret resolution in the app's cli, config and
+      # oauthstore; `protocol` (T17, SPEC §5.3) keeps core/internal/protocol/...
+      # to Encode/Decode — it never calls httpx or resolves a secret, and
+      # `invoke` does every network step. Library/app layering is not here:
+      # internal/archtest enforces it.
       rules:
         # In the app, credential handling stays in cli, config and oauthstore.
         # config parses and validates secret *references* (keyring:/env:) at

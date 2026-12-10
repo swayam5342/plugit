@@ -43,7 +43,7 @@ type ServerConfig struct {
 	Recorder     Recorder
 	LogArgs      string           // how Recorder gets arguments: "redacted" (also ""), "none" or "full" (secrets still masked)
 	LogPreview   bool             // Recorder gets the (redacted) result text
-	Now          func() time.Time // the confirmation clock; nil is time.Now
+	Now          func() time.Time // only the write-confirmation clock (when a confirmation expires); nil is time.Now
 	Logger       *slog.Logger     // nil discards
 }
 

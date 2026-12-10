@@ -101,11 +101,12 @@ var errorKinds = []struct {
 }
 
 // Dispatch parses data with the module's formats in this process: the
-// child's parse, and core's trusted one. A parser panic recovered inside a
-// parser also matches ErrParserCrashed. Any other parser failure that isn't
-// a refusal of the format or an unsupported spec also matches
-// ingest.ErrInvalidSpec: the parser recognized the input and rejected it as
-// malformed.
+// child's parse, and core's trusted one. A recovered libopenapi panic
+// (openapi.ErrParserPanic) also matches ErrParserCrashed; a recovered
+// gqlparser panic stays graphql.ErrUnsupportedSpec. Any other parser
+// failure that isn't a refusal of the format or an unsupported spec also
+// matches ingest.ErrInvalidSpec: the parser recognized the input and
+// rejected it as malformed.
 func Dispatch(data []byte, req ingest.Request) (*model.Manifest, error) {
 	m, err := ingest.Dispatch(formats.Ordered(), data, req)
 	switch {

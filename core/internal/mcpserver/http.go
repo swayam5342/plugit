@@ -98,8 +98,10 @@ func Guard(mcpHandler http.Handler, token string) http.Handler {
 }
 
 // StreamableHandler is srv's bare Streamable HTTP endpoint: the session idle
-// timeout and request body cap, and no access control (HTTPHandler adds the
-// SPEC T15 guards; an embedder brings its own).
+// timeout and request body cap. Its only access check is the MCP SDK's
+// DNS-rebinding guard (a loopback listener refuses a non-loopback Host with
+// 403); no authentication or origin policy (HTTPHandler adds the SPEC T15
+// guards; an embedder brings its own).
 func StreamableHandler(srv *mcp.Server, logger *slog.Logger) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Logger:              cmpLogger(logger),

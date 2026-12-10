@@ -290,7 +290,7 @@ func validateBaseURL(raw, what string) (*url.URL, error) {
 		return nil, fmt.Errorf("%s %q has no host", what, shown)
 	case u.User != nil:
 		return nil, fmt.Errorf("%s must not contain credentials", what)
-	case u.RawQuery != "" || u.Fragment != "":
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 		return nil, fmt.Errorf("%s %q must not have a query or fragment", what, shown)
 	}
 	return u, nil
