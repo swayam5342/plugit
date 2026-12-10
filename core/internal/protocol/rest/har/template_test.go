@@ -4,8 +4,10 @@ import (
 	"errors"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // key builds a GET pathKey on one origin from "/a/b".
@@ -73,8 +75,17 @@ func TestLiteralSegmentTable(t *testing.T) {
 		{"~", false},
 		{"a+b", false},
 		{"a:b", false},
-		{"user_profile", false}, // '_' is not a literal byte (ghp_… tokens)
 		{"{users_id}", false},
+		// '_' is allowed after the first byte, like '-'.
+		{"user_profile", true},
+		{"page_size", true},
+		{"per_page", true},
+		{"a_", true},
+		{"_x", false},
+		{"_", false},
+		{"sk_" + "test_4eC39HqLyjWDarjtT1zdp7dc", false},
+		{"dead_beef_cafe", false},
+		{"dead_beef_caf", true},
 		{"caf\xc3\xa9", false},
 		{"a b", false},
 		// Length boundary.
@@ -123,7 +134,12 @@ func TestLiteralNameTable(t *testing.T) {
 		{"", false},
 		{"_", false},
 		{"__x", false},
-		{"page_size", false}, // only a leading '_' is allowed
+		{"page_size", true},
+		{"per_page", true},
+		{"_csrf_token", true},
+		{"ghp_A1b2C3d4E5f6G7h8I9j0", false},
+		{"sk_" + "test_4eC39HqLyjWDarjtT1zdp7dc", false},
+		{"dead_beef_cafe", false},
 		{"a=b", false},
 		{"12345", false},
 		{"deadbeefcafe", false},
@@ -155,6 +171,13 @@ func TestTemplateIDs(t *testing.T) {
 		{"/2fa/42", "/2fa/{fa_id}"},
 		{"/Users/42", "/Users/{users_id}"},
 		{"/users/alice@x.com/eyJhbGciOiJIUzI1NiJ9", "/users/{users_id}/{users_id_2}"},
+		{"/user_profile/42", "/user_profile/{user_profile_id}"},
+		// An empty segment is structure: kept, never a param or a name base.
+		{"/users/", "/users/"},
+		{"/api/users/42/", "/api/users/{users_id}/"},
+		{"/a//b", "/a//b"},
+		{"/users//42", "/users//{users_id}"},
+		{"//42", "//{id}"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			got := mustTemplate(t, keys("GET", tc.path), nil)
@@ -219,6 +242,19 @@ func TestTemplateVaryThreshold(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})
+	t.Run("an empty segment never counts", func(t *testing.T) {
+		got := mustTemplate(t, keys("GET", "/t//", "/t/a/", "/t/b/"), nil)
+		want := []string{"/t//", "/t/a/", "/t/b/"}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		got = mustTemplate(t, keys("GET", "/t/a/", "/t/b/", "/t/c/"), nil)
+		for i, g := range got {
+			if g != "/t/{t_id}/" {
+				t.Errorf("got[%d] = %q, want /t/{t_id}/", i, g)
+			}
+		}
+	})
 }
 
 func TestTemplateMethodsSeparate(t *testing.T) {
@@ -262,6 +298,13 @@ func TestTemplateUserParams(t *testing.T) {
 			t.Errorf("got %q, want /{id}/alice", got[0])
 		}
 	})
+	t.Run("a pattern {} never matches an empty segment", func(t *testing.T) {
+		got := mustTemplate(t, keys("GET", "/users/", "/users/alice/"), []string{"/users/{}", "/users/{}/{}"})
+		want := []string{"/users/", "/users/alice/"}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
 
 	for _, bad := range []string{
 		"", "/", "users/{}", "/users", "/users/{name}", "/users//{}", "/users/{}/",
@@ -269,8 +312,8 @@ func TestTemplateUserParams(t *testing.T) {
 	} {
 		t.Run("malformed "+bad, func(t *testing.T) {
 			_, err := template(LatestTemplating, keys("GET", "/users/alice"), []string{bad})
-			if !errors.Is(err, errParamPattern) {
-				t.Fatalf("err = %v, want errParamPattern", err)
+			if !errors.Is(err, ErrParamPattern) {
+				t.Fatalf("err = %v, want ErrParamPattern", err)
 			}
 			if bad != "" && bad != "/" && strings.Contains(err.Error(), bad) {
 				t.Errorf("error %q echoes the pattern", err)
@@ -312,30 +355,193 @@ func TestTemplateUnknownVersion(t *testing.T) {
 	}
 }
 
-// TestTemplateHostileScale bounds the vary-merge on a capture at the HAR
-// entry cap where every path differs.
+func TestTemplatePathTooLong(t *testing.T) {
+	ok := pathKey{origin: "https://api.example.test:443", method: "GET", segments: slices.Repeat([]string{"seg"}, maxPathSegments)}
+	if _, err := template(LatestTemplating, []pathKey{ok}, nil); err != nil {
+		t.Fatalf("%d segments: %v", maxPathSegments, err)
+	}
+	long := ok
+	long.segments = append(slices.Repeat([]string{"alice@x.com"}, maxPathSegments), "seg")
+	_, err := template(LatestTemplating, []pathKey{ok, long}, nil)
+	if !errors.Is(err, ErrPathTooLong) {
+		t.Fatalf("err = %v, want ErrPathTooLong", err)
+	}
+	if strings.Contains(err.Error(), "alice") {
+		t.Errorf("error %q carries a value", err)
+	}
+}
+
+// chainKeys is the adversarial cascade: 2L+1 keys of length L where pass k
+// merges only position L-k, so the merge needs L changing passes.
+//
+//	base:    p^(L-1) x | y | z
+//	level k: p^(L-1-k) q {}^k  and  p^(L-1-k) r {}^k  (k = 1..L-1)
+//
+// Pass 1 turns the base's last segment into {}; pass k+1 then sees p, q
+// and r over the same rest at position L-1-k.
+func chainKeys(l int) []pathKey {
+	mk := func(segs ...string) pathKey {
+		return pathKey{origin: "https://api.example.test:443", method: "GET", segments: segs}
+	}
+	p := slices.Repeat([]string{"p"}, l-1)
+	ks := []pathKey{mk(append(slices.Clone(p), "x")...), mk(append(slices.Clone(p), "y")...), mk(append(slices.Clone(p), "z")...)}
+	for k := 1; k < l; k++ {
+		vals := slices.Repeat([]string{"12345"}, k)
+		for _, w := range []string{"q", "r"} {
+			segs := append(append(slices.Clone(p[:l-1-k]), w), vals...)
+			ks = append(ks, mk(segs...))
+		}
+	}
+	return ks
+}
+
+func TestTemplateChainSettles(t *testing.T) {
+	for _, l := range []int{1, 2, 5, maxPathSegments} {
+		t.Run(strconv.Itoa(l), func(t *testing.T) {
+			ks := chainKeys(l)
+			tpls := make([][]string, len(ks))
+			for i, k := range ks {
+				tpls[i] = make([]string, len(k.segments))
+				for j, s := range k.segments {
+					if isLiteralSegment(s) {
+						tpls[i][j] = s
+					} else {
+						tpls[i][j] = param
+					}
+				}
+			}
+			passes, err := varyMerge(ks, tpls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if passes != l {
+				t.Errorf("changing passes = %d, want %d", passes, l)
+			}
+			for i, tpl := range tpls {
+				for j, s := range tpl {
+					if s != param {
+						t.Fatalf("key %d keeps literal %q at %d", i, s, j)
+					}
+				}
+			}
+			if _, err := template(LatestTemplating, ks, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestTemplateHostileScale bounds the cost at the HAR entry cap: 5,000 keys
+// of the maximum length, plus the longest cascade.
 func TestTemplateHostileScale(t *testing.T) {
 	var ks []pathKey
 	for i := range 5000 {
 		var segs []string
-		for j := range 12 {
-			segs = append(segs, "s"+string(rune('a'+(i>>j)%26))+string(rune('a'+(i+j)%26)))
+		for j := range maxPathSegments {
+			segs = append(segs, "s"+string(rune('a'+(i>>(j%13))%26))+string(rune('a'+(i+j)%26)))
 		}
 		ks = append(ks, pathKey{origin: "https://api.example.test:443", method: "GET", segments: segs})
 	}
-	// Three very long paths: a pass is linear in segments, not quadratic.
-	for _, w := range []string{"x", "y", "z"} {
-		segs := slices.Repeat([]string{"seg"}, 20000)
-		segs[10000] = w
-		ks = append(ks, pathKey{origin: "https://api.example.test:443", method: "GET", segments: segs})
-	}
+	ks = append(ks, chainKeys(maxPathSegments)...)
+	start := time.Now()
 	got := mustTemplate(t, ks, nil)
+	took := time.Since(start)
+	t.Logf("%d keys took %v", len(ks), took)
+	if took > 5*time.Second {
+		t.Errorf("template took %v, want under 5s", took)
+	}
 	for i, g := range got[:5000] {
-		if strings.Count(g, "/") != 12 {
+		if strings.Count(g, "/") != maxPathSegments {
 			t.Fatalf("got[%d] = %q", i, g)
 		}
 	}
-	if long := got[5000]; !strings.Contains(long, "/seg/{seg_id}/seg/") {
-		t.Errorf("the long paths did not merge at their varying segment")
+}
+
+// naiveMerge is the version-1 vary-merge counted from scratch every pass,
+// with joined-string buckets: the reference the incremental merger must
+// match.
+func naiveMerge(keys []pathKey, tpls [][]string) {
+	for {
+		distinct := map[string]map[string]bool{}
+		bkey := func(i, j int) string {
+			rest := slices.Clone(tpls[i])
+			rest[j] = "\x00"
+			return keys[i].origin + " " + keys[i].method + " " + strings.Join(rest, "/")
+		}
+		for i, t := range tpls {
+			for j, s := range t {
+				if s != param && s != "" {
+					b := bkey(i, j)
+					if distinct[b] == nil {
+						distinct[b] = map[string]bool{}
+					}
+					distinct[b][s] = true
+				}
+			}
+		}
+		var flips [][2]int
+		for i, t := range tpls {
+			for j, s := range t {
+				if s != param && s != "" && len(distinct[bkey(i, j)]) >= varyThreshold {
+					flips = append(flips, [2]int{i, j})
+				}
+			}
+		}
+		if len(flips) == 0 {
+			return
+		}
+		for _, f := range flips {
+			tpls[f[0]][f[1]] = param
+		}
+	}
+}
+
+func TestVaryMergeMatchesNaive(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // G404: fixed-seed test input, not a secret
+	alphabet := []string{"a", "b", "c", "d", "a", "b", "", param}
+	check := func(t *testing.T, ks []pathKey) {
+		t.Helper()
+		build := func() [][]string {
+			tpls := make([][]string, len(ks))
+			for i, k := range ks {
+				tpls[i] = slices.Clone(k.segments)
+			}
+			return tpls
+		}
+		got, want := build(), build()
+		if _, err := varyMerge(ks, got); err != nil {
+			t.Fatal(err)
+		}
+		naiveMerge(ks, want)
+		for i := range got {
+			if !slices.Equal(got[i], want[i]) {
+				t.Fatalf("key %d %q: incremental %q, naive %q", i, ks[i].segments, got[i], want[i])
+			}
+		}
+	}
+	t.Run("chain", func(t *testing.T) { check(t, chainKeys(8)) })
+	t.Run("a template that left a bucket isn't flipped with it", func(t *testing.T) {
+		// Pass 1: /1/y/a leaves bucket {}/y/_ (its y merges with w1, w2) as
+		// the z paths join it; pass 2 then merges c, d, e there, not a.
+		ks := keys("GET", "/1/y/a", "/1/w1/a", "/1/w2/a")
+		for i, c := range []string{"c", "c", "c", "d", "d", "d", "e", "e", "e"} {
+			ks = append(ks, key("GET", "/z"+strconv.Itoa(i)+"/y/"+c))
+		}
+		check(t, ks)
+		got := mustTemplate(t, ks, nil)
+		if got[0] != "/{id}/{id_2}/a" || got[3] != "/{id}/y/{y_id}" {
+			t.Errorf("got %q", got)
+		}
+	})
+	for n := range 3000 {
+		var ks []pathKey
+		for range 1 + r.IntN(80) {
+			segs := make([]string, 1+r.IntN(4))
+			for j := range segs {
+				segs[j] = alphabet[r.IntN(len(alphabet))]
+			}
+			ks = append(ks, pathKey{origin: "o", method: []string{"GET", "POST"}[r.IntN(2)], segments: segs})
+		}
+		t.Run(strconv.Itoa(n), func(t *testing.T) { check(t, ks) })
 	}
 }
