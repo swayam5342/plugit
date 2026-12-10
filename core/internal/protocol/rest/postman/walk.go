@@ -217,7 +217,7 @@ func (p *pmWalk) body(t *model.Tool, c *restutil.Collector, body *pmBody) {
 			}
 			return
 		}
-		t.HTTP.Body = &model.Body{ContentType: "application/json", Schema: schema.MustJSON(inferSchema(v, 1))}
+		t.HTTP.Body = &model.Body{ContentType: "application/json", Schema: schema.MustJSON(restutil.InferSchema(v, 1, nil))}
 	case "urlencoded", "formdata":
 		props := map[string]any{}
 		for _, f := range slices.Concat(body.URLEncoded, body.FormData) {
@@ -242,36 +242,4 @@ func (p *pmWalk) body(t *model.Tool, c *restutil.Collector, body *pmBody) {
 	default:
 		c.Issue(model.IssueUnsupported, "%s request body not supported", naming.CleanText(body.Mode, 20))
 	}
-}
-
-// inferSchema builds a JSON Schema from an example value. Nothing is
-// required: an example shows what can be sent, not what must be.
-func inferSchema(v any, depth int) map[string]any {
-	if depth > maxInferDepth {
-		return map[string]any{}
-	}
-	switch x := v.(type) {
-	case bool:
-		return map[string]any{"type": "boolean"}
-	case json.Number:
-		if strings.ContainsAny(x.String(), ".eE") {
-			return map[string]any{"type": "number"}
-		}
-		return map[string]any{"type": "integer"}
-	case string:
-		return map[string]any{"type": "string"}
-	case []any:
-		s := map[string]any{"type": "array"}
-		if len(x) > 0 {
-			s["items"] = inferSchema(x[0], depth+1)
-		}
-		return s
-	case map[string]any:
-		props := make(map[string]any, len(x))
-		for k, e := range x {
-			props[k] = inferSchema(e, depth+1)
-		}
-		return map[string]any{"type": "object", "properties": props}
-	}
-	return map[string]any{}
 }

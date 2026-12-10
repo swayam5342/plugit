@@ -1,29 +1,15 @@
 package httpx
 
 import (
-	"net"
 	"net/url"
-	"strings"
+
+	"github.com/swayam5342/plugit/core/internal/origin"
 )
 
 // Origin returns u's origin as scheme://host:port, lowercased, with the
-// scheme's default port filled in. It returns "" when u has no host.
-func Origin(u *url.URL) string {
-	if u == nil || u.Hostname() == "" {
-		return ""
-	}
-	scheme := strings.ToLower(u.Scheme)
-	port := u.Port()
-	if port == "" {
-		switch scheme {
-		case "http":
-			port = "80"
-		case "https":
-			port = "443"
-		}
-	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
-}
+// scheme's default port filled in. It returns "" when u has no host. The rule
+// itself lives in core/internal/origin.
+func Origin(u *url.URL) string { return origin.Origin(u) }
 
 // SameOrigin reports whether a and b have exactly the same scheme, host and
 // port. Credentials are attached only when this holds against the pinned

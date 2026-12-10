@@ -21,7 +21,6 @@ import (
 const (
 	maxPostmanDepth  = 16
 	maxPostmanItems  = 2000
-	maxInferDepth    = 12
 	postmanSchemaURL = "schema.getpostman.com/json/collection/v2"
 )
 

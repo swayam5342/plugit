@@ -40,6 +40,7 @@ The library under `core/internal/`:
 | `protocol/graphql` | GraphQL: SDL and introspection ingest, document building, encoder and decoder |
 | `invoke` | The one call pipeline: credentials bound to the endpoint origin, the network call, redaction |
 | `httpx` | The only dialer: the hardened HTTP client (SSRF guard, redirects, limits) |
+| `origin` | The one T8 origin rule (scheme, host and port, default port filled in); a pure leaf that `httpx` delegates to |
 | `redact` | Masking secrets by name and by value |
 | `policy` | Modes, per-tool policies and rate limits |
 | `schema` | Tool input schemas and argument validation |
