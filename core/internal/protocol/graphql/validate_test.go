@@ -38,13 +38,10 @@ import (
 //     document is valid (graph-gophers only checks it with an opt-in), so
 //     for GitHub the field @deprecated directives are removed from the copy
 //     of the schema given to graph-gophers; the documents are unchanged.
-//   - Known divergence: for an argument `a: T! = v` the builder declares
-//     `$a: T! = v`. graph-gophers rejects that (DefaultValuesOfCorrectType:
-//     "is required and will not use the default value"), the rule graphql-js
-//     dropped in v14 when the spec began allowing defaults on non-null
-//     variables; gqlparser and the current spec accept it. The generator is
-//     not changed for it: knownDivergence accepts exactly that error, and
-//     only for a variable the document really declares as T! = default.
+//   - For an argument `a: T! = v` the builder declares `$a: T! = v`, which
+//     the current spec, gqlparser and graph-gophers (since v1.11.2, which
+//     dropped the pre-v14 graphql-js DefaultValuesOfCorrectType rule) all
+//     accept. The test counts those documents so they stay covered.
 
 // builderCasesSDL covers every builder case: all built-in scalars and custom
 // scalars, enums as arguments, defaults and return types, nested input
@@ -116,34 +113,18 @@ func ggSchema(t *testing.T, sdl string, stripDeprecated bool) *gg.Schema {
 	return gs
 }
 
-var requiredDefault = regexp.MustCompile(`^Variable "\$([_A-Za-z][_0-9A-Za-z]*)" of type "[^"]+!" is required and will not use the default value\.`)
-
-// knownDivergence reports whether a graph-gophers error is the documented
-// non-null-variable-with-default divergence for a variable doc really
-// declares as T! = default.
-func knownDivergence(doc, rule, msg string) bool {
-	m := requiredDefault.FindStringSubmatch(msg)
-	if rule != "DefaultValuesOfCorrectType" || m == nil {
-		return false
-	}
-	decl := regexp.MustCompile(`\$` + regexp.QuoteMeta(m[1]) + `: [^,)=]+! = `)
-	return decl.MatchString(doc)
-}
+// nonNullDefault matches a variable declared as T! = default.
+var nonNullDefault = regexp.MustCompile(`\$[_A-Za-z][_0-9A-Za-z]*: [^,)=]+! = `)
 
 // ggValidate validates doc with graph-gophers and returns its errors, the
-// runtime-value rule and the known divergence left out; divergences counts
-// the latter.
-func ggValidate(gs *gg.Schema, doc string) (errs []string, divergences int) {
+// runtime-value rule left out.
+func ggValidate(gs *gg.Schema, doc string) (errs []string) {
 	for _, e := range gs.Validate(doc) {
-		switch {
-		case e.Rule == "VariablesOfCorrectType":
-		case knownDivergence(doc, e.Rule, e.Message):
-			divergences++
-		default:
+		if e.Rule != "VariablesOfCorrectType" {
 			errs = append(errs, "["+e.Rule+"] "+e.Message)
 		}
 	}
-	return errs, divergences
+	return errs
 }
 
 func TestGeneratedDocumentsValidateIndependently(t *testing.T) {
@@ -154,10 +135,10 @@ func TestGeneratedDocumentsValidateIndependently(t *testing.T) {
 		opts            ingest.Options
 		overrides       map[string][]string // tool key -> response_fields
 		minTools        int
-		divergences     int // known T! = default divergences expected (one per document declaring one)
+		nonNullDefaults int // documents declaring a $v: T! = default, which must validate too
 	}{
 		{
-			name: "builder cases", sdl: builderCasesSDL, minTools: 11, divergences: 3, // things, matrix, and the things override
+			name: "builder cases", sdl: builderCasesSDL, minTools: 11, nonNullDefaults: 3, // things, matrix, and the things override
 			overrides: map[string][]string{
 				"query user":          {"id", "friends.best.owner.name", "tags"},
 				"query things":        {"id", "name", "age", "owner.id"},
@@ -166,7 +147,7 @@ func TestGeneratedDocumentsValidateIndependently(t *testing.T) {
 			},
 		},
 		{
-			name: "builder cases deep", sdl: builderCasesSDL, minTools: 11, divergences: 2,
+			name: "builder cases deep", sdl: builderCasesSDL, minTools: 11, nonNullDefaults: 2,
 			opts: ingest.Options{SelectionDepth: 6, MaxFields: 500},
 		},
 		{
@@ -202,11 +183,13 @@ func TestGeneratedDocumentsValidateIndependently(t *testing.T) {
 			}
 			gs := ggSchema(t, tc.sdl, tc.stripDeprecated)
 
-			checked, divergences := 0, 0
+			checked, nonNullDefaults := 0, 0
 			check := func(what, doc string) {
 				t.Helper()
-				errs, d := ggValidate(gs, doc)
-				divergences += d
+				errs := ggValidate(gs, doc)
+				if nonNullDefault.MatchString(doc) {
+					nonNullDefaults++
+				}
 				checked++
 				if len(errs) > 0 {
 					t.Errorf("%s: graph-gophers rejects a document gqlparser accepted:\n  %s\n  %s", what, doc, strings.Join(errs, "\n  "))
@@ -224,8 +207,8 @@ func TestGeneratedDocumentsValidateIndependently(t *testing.T) {
 			for key, doc := range m.GraphQL.OverrideDocs["default"] {
 				check(key+" (response_fields)", doc)
 			}
-			if divergences != tc.divergences {
-				t.Errorf("%d known T! = default divergences, want %d", divergences, tc.divergences)
+			if nonNullDefaults != tc.nonNullDefaults {
+				t.Errorf("%d documents declare T! = default, want %d", nonNullDefaults, tc.nonNullDefaults)
 			}
 			t.Logf("%d documents validated independently (%d tools)", checked, len(m.Tools))
 		})
@@ -245,17 +228,8 @@ func TestIndependentValidatorRejectsBadDocuments(t *testing.T) {
 		"unused variable":       `query PlugIt_count($x: Int) { count }`,
 		"undeclared variable":   `query PlugIt_user { user(id: $id) { id } }`,
 	} {
-		if errs, _ := ggValidate(gs, doc); len(errs) == 0 {
+		if errs := ggValidate(gs, doc); len(errs) == 0 {
 			t.Errorf("%s: accepted %s", name, doc)
 		}
-	}
-	// The known divergence is accepted only where the document declares T! = default.
-	if !knownDivergence(`query Q($limit: Int! = 10) { count }`, "DefaultValuesOfCorrectType",
-		`Variable "$limit" of type "Int!" is required and will not use the default value. Perhaps you meant to use type "Int".`) {
-		t.Error("the documented divergence is not recognised")
-	}
-	if knownDivergence(`query Q($limit: Int = 10) { count }`, "DefaultValuesOfCorrectType",
-		`Variable "$limit" of type "Int!" is required and will not use the default value.`) {
-		t.Error("the divergence was accepted for a variable not declared T! = default")
 	}
 }
