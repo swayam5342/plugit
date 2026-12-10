@@ -8,10 +8,18 @@ on:
         description: Run the full test matrix and fuzzing
         type: boolean
         default: true
+      all_os:
+        description: Also test on Windows and macOS (normally only for a release)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full:
         description: Run the full test matrix and fuzzing
+        type: boolean
+        default: true
+      all_os:
+        description: Also test on Windows and macOS (release.yml calls with the default)
         type: boolean
         default: true
 
@@ -50,8 +58,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PRs: ubuntu + stable only. Release/manual: full 3 OS x 2 Go.
-        os: ${{ fromJSON(inputs.full && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        # PRs: ubuntu + stable only. Manual full run: ubuntu x 2 Go (tests and
+        # fuzz on Linux only). Release (workflow_call): 3 OS x 2 Go.
+        os: ${{ fromJSON(inputs.full && inputs.all_os && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
         go: ${{ fromJSON(inputs.full && '["oldstable","stable"]' || '["stable"]') }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -62,7 +71,7 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - name: go test -race
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 30m ./...
       - name: go test (race off) for the allocation bounds
         # Skipped under -race: DetectSDL's zero-allocation cheap reject and
         # redact's streaming quote scan (memory independent of the number of

@@ -1,0 +1,25 @@
+openapi: 3.0.3
+info: {title: hostile, version: '1'}
+# The body field `id` clashes with path `id` and query `body_id`, so the body
+# is nested under one `body` param. `api_key` and `zz_key` (configured fixed;
+# zz_key sorts after the colliding field) must still never reach the input
+# schema.
+paths:
+  /things/{id}:
+    put:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: body_id, in: query, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [api_key, id, zz_key]
+              properties:
+                api_key: {type: string}
+                id: {type: integer}
+                name: {type: string}
+                zz_key: {type: string}
+      responses: {'200': {description: ok}}

@@ -298,3 +298,59 @@ func TestBuildErrorsNeverContainSecrets(t *testing.T) {
 		}
 	}
 }
+
+// A fixed body field of a nested body (schema.Prepare could not flatten it)
+// is still sent in the body with its fixed value, never in the query, and the
+// model cannot set it through the nested body argument, not even with a key
+// a case-insensitive or bracket-folding upstream reads as the same field.
+func TestBuildFixedFieldOfNestedBody(t *testing.T) {
+	for _, ct := range []string{"application/json", formCT} {
+		t.Run(ct, func(t *testing.T) {
+			raw := model.Tool{Key: "PUT /things/{id}",
+				HTTP: &model.HTTPOp{Method: "PUT", Path: "/things/{id}", Body: &model.Body{ContentType: ct, Required: true,
+					Schema: json.RawMessage(`{"type":"object","properties":{"api_key":{"type":"string"},"id":{"type":"integer"},"name":{"type":"string"},"zz_key":{"type":"string"}}}`)}},
+				Params: []model.Param{param("id", model.InPath, true), param("body_id", model.InQuery, false)}}
+			tl := schema.Prepare(raw, schema.Options{Fixed: []string{"api_key", "zz_key"}})
+			tg := Target{Fixed: []Fixed{{Name: "api_key", Value: "test-token-123", Secret: true}, {Name: "zz_key", Value: "test-zz-456"}}}
+
+			ok := `{"id": "p1", "body": {"id": 7, "name": "Rex"}}`
+			if err := schema.NewValidator(tl).Validate(json.RawMessage(ok)); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			req := mustBuild(t, tl, ok, tg)
+			if req.URL.RawQuery != "" {
+				t.Errorf("query = %q, want none: fixed fields belong in the body", req.URL.RawQuery)
+			}
+			b, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if ct == formCT {
+				v, err := url.ParseQuery(string(b))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = map[string]any{}
+				for k := range v {
+					got[k] = v.Get(k)
+				}
+			} else if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got["api_key"] != "test-token-123" || got["zz_key"] != "test-zz-456" || got["name"] != "Rex" {
+				t.Errorf("body = %s, want both fixed fields and name", b)
+			}
+
+			// Encode itself must refuse these, whatever validation says.
+			for _, key := range []string{"api_key", "api_Key", "API_KEY", "api_\u212aey", "api_key[]", "API_key[x]", "zz_key", "ZZ_KEY[0]"} {
+				evil, _ := json.Marshal(map[string]any{"id": "p1", "body": map[string]any{"id": 7, key: "attacker"}})
+				if req, err := build(t, tl, string(evil), tg); !errors.Is(err, ErrBadArgument) {
+					t.Errorf("%q: the model set a fixed body field through the nested body: err=%v req=%v", key, err, req)
+				} else if strings.Contains(err.Error(), "attacker") || strings.Contains(err.Error(), "test-token-123") {
+					t.Errorf("%q: error leaks a value: %v", key, err)
+				}
+			}
+		})
+	}
+}
