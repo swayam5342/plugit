@@ -70,7 +70,8 @@ func TestGitHubSDLIngestsUnder2s(t *testing.T) {
 	}
 
 	start := time.Now()
-	m, err := childRunner().Parse(t.Context(), data, ingest.Request{Options: githubOpts})
+	mRes, err := childRunner().Parse(t.Context(), data, ingest.Request{Options: githubOpts})
+	m := mRes.Manifest
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -154,7 +155,8 @@ func TestHostileFixturesThroughChild(t *testing.T) {
 
 	for name, data := range inputs {
 		t.Run(name, func(t *testing.T) {
-			m, err := childRunner().Parse(t.Context(), data, ingest.Request{Options: ingest.Options{SelectionDepth: 2, MaxFields: 100}})
+			mRes, err := childRunner().Parse(t.Context(), data, ingest.Request{Options: ingest.Options{SelectionDepth: 2, MaxFields: 100}})
+			m := mRes.Manifest
 			switch {
 			case errors.Is(err, isolate.ErrParserCrashed), errors.Is(err, isolate.ErrParseTimeout):
 				t.Fatalf("the child did not handle it: %v", err)

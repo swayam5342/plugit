@@ -124,7 +124,8 @@ func TestToolDisplayMatchesLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := Load(t.Context(), data, LoadOptions{Trusted: true})
+	mRes, err := Load(t.Context(), data, LoadOptions{Trusted: true})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +181,17 @@ func TestManifestDiffEmpty(t *testing.T) {
 	}
 	if !Diff(a, a).Empty() || Diff(a, b).Empty() || (ManifestDiff{ServersChanged: true}).Empty() || (ManifestDiff{FieldErrors: []FieldError{{}}}).Empty() {
 		t.Error("Empty")
+	}
+}
+
+// SnapshotFor saves the scrubbed copy when the format made one, else the
+// input as is.
+func TestLoadResultSnapshotFor(t *testing.T) {
+	in := []byte("raw input")
+	if got := (LoadResult{}).SnapshotFor(in); string(got) != "raw input" {
+		t.Errorf("no snapshot: SnapshotFor = %q, want the input", got)
+	}
+	if got := (LoadResult{Snapshot: []byte("shapes")}).SnapshotFor(in); string(got) != "shapes" {
+		t.Errorf("a snapshot: SnapshotFor = %q, want it", got)
 	}
 }

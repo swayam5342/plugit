@@ -63,13 +63,20 @@ func TestSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := core.Load(ctx, data, core.LoadOptions{
+	var loaded core.LoadResult
+	loaded, err = core.Load(ctx, data, core.LoadOptions{
 		Format: "openapi", Prefix: "", AllowUnsafePaths: false,
 		SelectionDepth: 0, MaxFields: 0, ResponseFields: nil, Endpoint: "",
 		Trusted: false, Runner: &core.ParseRunner{Exe: "", Args: nil, Env: nil, Timeout: time.Minute, MaxOutput: 0},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// OpenAPI keeps no scrubbed copy and gives no hints: the snapshot to
+	// save is the input itself.
+	m := loaded.Manifest
+	if loaded.Snapshot != nil || loaded.Advice != nil || string(loaded.SnapshotFor(data)) != string(data) {
+		t.Errorf("Load = snapshot %d bytes, advice %q; SnapshotFor must be the input", len(loaded.Snapshot), loaded.Advice)
 	}
 	key := model.NewOpKey("GET", "/pet/{petId}")
 	var sel core.Selected

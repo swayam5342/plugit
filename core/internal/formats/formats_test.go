@@ -134,7 +134,8 @@ func TestDispatchDetectsGraphQL(t *testing.T) {
 	} {
 		t.Run(tc.format, func(t *testing.T) {
 			data := readFixture(t, filepath.Join(formatsDir, tc.format, tc.fixture))
-			m, err := ingest.Dispatch(Ordered(), data, ingest.Request{})
+			res, err := ingest.Dispatch(Ordered(), data, ingest.Request{})
+			m := res.Manifest
 			if err != nil {
 				t.Fatalf("Dispatch: %v", err)
 			}
@@ -164,7 +165,8 @@ func TestForceGraphQLFormat(t *testing.T) {
 		{"graphql-introspection", intro},
 	} {
 		t.Run(tc.force, func(t *testing.T) {
-			m, err := ingest.Dispatch(Ordered(), tc.data, ingest.Request{Format: tc.force})
+			res, err := ingest.Dispatch(Ordered(), tc.data, ingest.Request{Format: tc.force})
+			m := res.Manifest
 			if err != nil {
 				t.Fatalf("forcing %s: %v", tc.force, err)
 			}

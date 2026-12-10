@@ -120,9 +120,9 @@ func checkRefused(t *testing.T, site string, p model.Protocol, err error) {
 // fixtureParse returns a manifest of protocol p holding p's fixture tool, as
 // if the isolate child had parsed it.
 func fixtureParse(p model.Protocol) parseFunc {
-	return func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
-		return &model.Manifest{Protocol: p, Title: "pets", Endpoints: []string{"https://api.example.test"},
-			Tools: []model.Tool{protoFixtures[p].tool}}, nil
+	return func(context.Context, []byte, core.LoadOptions) (core.LoadResult, error) {
+		return core.LoadResult{Manifest: &model.Manifest{Protocol: p, Title: "pets", Endpoints: []string{"https://api.example.test"},
+			Tools: []model.Tool{protoFixtures[p].tool}}}, nil
 	}
 }
 

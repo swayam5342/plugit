@@ -33,7 +33,7 @@ type runFlags struct {
 // parseFunc parses untrusted source bytes in the isolate child (core.Load;
 // tests substitute counting or failing fakes). o.Format names the format to
 // use, skipping detection; "" detects.
-type parseFunc func(ctx context.Context, data []byte, o core.LoadOptions) (*model.Manifest, error)
+type parseFunc func(ctx context.Context, data []byte, o core.LoadOptions) (core.LoadResult, error)
 
 type runDeps struct {
 	stdin    io.Reader // the MCP client's JSON-RPC, for serve and run
@@ -174,17 +174,21 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 			return err
 		}
 		req.Format, req.Endpoint = formatIntrospection, baseURL.String()
-		if m, err = d.parse(ctx, raw, req); err != nil {
+		res, err := d.parse(ctx, raw, req)
+		if err != nil {
 			return fmt.Errorf("introspection result from %s: %w", baseURL, err)
 		}
+		m = res.Manifest
 	} else {
 		data, _, err := core.FetchSpec(ctx, s.spec, core.NetworkOptions{AllowPrivate: s.allowPrivate})
 		if err != nil {
 			return err
 		}
-		if m, err = d.parse(ctx, data, req); err != nil {
+		res, err := d.parse(ctx, data, req)
+		if err != nil {
 			return err
 		}
+		m = res.Manifest
 		if baseURL, err = chooseBaseURL(s.baseURL, m.Endpoints, credentials); err != nil {
 			return err
 		}

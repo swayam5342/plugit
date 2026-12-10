@@ -166,6 +166,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	}
 	m := src.m
 	printManifestWarnings(d.stderr, m.Warnings)
+	printAdvice(d.stderr, src.advice)
 	baseURL := src.endpoint
 	if baseURL == "" {
 		if baseURL, err = pinBaseURL(s, m.Endpoints, d.confirm); err != nil {
@@ -271,6 +272,14 @@ func printManifestWarnings(w io.Writer, warnings []string) {
 	}
 }
 
+// printAdvice writes a parse's hints to w as "hint: " lines. They are
+// printed only: never saved, never sent to the model.
+func printAdvice(w io.Writer, advice []string) {
+	for _, a := range advice {
+		_, _ = fmt.Fprintf(w, "hint: %s\n", core.CleanText(a, 200))
+	}
+}
+
 // maxWarningPrint caps one printed manifest warning (the builders cap them
 // at 300 characters already).
 const maxWarningPrint = 300
@@ -280,8 +289,9 @@ const maxWarningPrint = 300
 // (--introspect).
 type addSource struct {
 	snapshot []byte
-	sha256   string
+	sha256   string // of the raw input, so sync notices a new one
 	m        *model.Manifest
+	advice   []string
 	endpoint string
 	req      core.LoadOptions // the options m was parsed with
 }
@@ -300,11 +310,11 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 		if err != nil {
 			return addSource{}, err
 		}
-		m, err := d.parse(ctx, data, req)
+		res, err := d.parse(ctx, data, req)
 		if err != nil {
 			return addSource{}, err
 		}
-		return addSource{snapshot: data, sha256: sum, m: m, req: req}, nil
+		return addSource{snapshot: res.SnapshotFor(data), sha256: sum, m: res.Manifest, advice: res.Advice, req: req}, nil
 	}
 
 	if s.format != "" && s.format != formatIntrospection {
@@ -322,11 +332,11 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 		return addSource{}, err
 	}
 	req.Format, req.Endpoint = formatIntrospection, endpoint.String()
-	m, err := d.parse(ctx, raw, req)
+	res, err := d.parse(ctx, raw, req)
 	if err != nil {
 		return addSource{}, fmt.Errorf("introspection result from %s: %w", endpoint, err)
 	}
-	return addSource{snapshot: raw, sha256: sum, m: m, endpoint: endpoint.String(), req: req}, nil
+	return addSource{snapshot: res.SnapshotFor(raw), sha256: sum, m: res.Manifest, advice: res.Advice, endpoint: endpoint.String(), req: req}, nil
 }
 
 // compileResponseFields re-parses the snapshot in the isolate child with
@@ -351,10 +361,11 @@ func compileResponseFields(ctx context.Context, parse parseFunc, cfg *config.API
 	if want == got {
 		return m, nil
 	}
-	m, err = parse(ctx, snapshot, req)
+	res, err := parse(ctx, snapshot, req)
 	if err != nil {
 		return nil, err
 	}
+	m = res.Manifest
 	if m.GraphQL == nil {
 		return m, nil
 	}

@@ -116,7 +116,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	// The child re-parses with the saved toolsets' response_fields, so every
 	// GraphQL document (default and override) is re-validated against the new
 	// schema; overrides that no longer compile come back as diff entries.
-	updated, err := s.parse(ctx, data, cfg.ParseRequest())
+	res, err := s.parse(ctx, data, cfg.ParseRequest())
 	if err != nil {
 		if cfg.Source.Format != "" {
 			// The saved format is forced (SPEC P4), --spec included.
@@ -125,6 +125,8 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		}
 		return err
 	}
+	updated := res.Manifest
+	printAdvice(s.stderr, res.Advice)
 	if cfg.Source.Format == "" {
 		// A config from before M8 (no source.format): the format was
 		// detected. Detection may land on another protocol; the config can't
@@ -190,7 +192,7 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	if len(add) > 0 {
 		addToToolset(cfg, tsName, add)
 	}
-	if err := saveAPIFiles(p, cfg, data, updated, parserID(s.info)); err != nil {
+	if err := saveAPIFiles(p, cfg, res.SnapshotFor(data), updated, parserID(s.info)); err != nil {
 		return err
 	}
 	msg := fmt.Sprintf("Synced %s: %d added, %d changed, %d removed; overrides kept.", name, len(diff.Added), len(diff.Changed), len(diff.Removed))

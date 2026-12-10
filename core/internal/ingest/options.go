@@ -18,6 +18,11 @@ type Options struct {
 	// ResponseFields is toolset -> tool key -> selected response fields.
 	ResponseFields map[string]map[string][]string `json:"response_fields,omitempty"`
 
+	// HAR subset: the templating version (0 = latest) and the user's
+	// "turn this literal into a param" patterns.
+	HARTemplating int      `json:"har_templating,omitempty"`
+	HARParams     []string `json:"har_params,omitempty"`
+
 	// Endpoint is the API's pinned endpoint (every protocol).
 	Endpoint string `json:"endpoint,omitempty"`
 }

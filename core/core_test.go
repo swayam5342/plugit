@@ -83,7 +83,8 @@ func countingRunner(t *testing.T) (*core.ParseRunner, func() int) {
 func TestLoadUsesChildByDefault(t *testing.T) {
 	data := petstore(t)
 	r, count := countingRunner(t)
-	m, err := core.Load(t.Context(), data, core.LoadOptions{Runner: r})
+	mRes, err := core.Load(t.Context(), data, core.LoadOptions{Runner: r})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -103,12 +104,14 @@ func TestLoadUsesChildByDefault(t *testing.T) {
 func TestLoadTrustedInProcess(t *testing.T) {
 	data := petstore(t)
 	r, count := countingRunner(t)
-	child, err := core.Load(t.Context(), data, core.LoadOptions{Runner: r, Prefix: "pets"})
+	childRes, err := core.Load(t.Context(), data, core.LoadOptions{Runner: r, Prefix: "pets"})
+	child := childRes.Manifest
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(childEnv, "1") // a child parse would fail now
-	m, err := core.Load(t.Context(), data, core.LoadOptions{Trusted: true, Runner: r, Prefix: "pets"})
+	mRes, err := core.Load(t.Context(), data, core.LoadOptions{Trusted: true, Runner: r, Prefix: "pets"})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatalf("trusted Load: %v", err)
 	}
@@ -125,7 +128,8 @@ func TestLoadTrustedInProcess(t *testing.T) {
 // load parses the pinned Petstore in process (trusted pinned input).
 func load(t *testing.T) *model.Manifest {
 	t.Helper()
-	m, err := core.Load(t.Context(), petstore(t), core.LoadOptions{Trusted: true})
+	mRes, err := core.Load(t.Context(), petstore(t), core.LoadOptions{Trusted: true})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatal(err)
 	}

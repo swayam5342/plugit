@@ -46,28 +46,41 @@ type ParseRunner struct {
 	MaxOutput int64
 }
 
+// LoadResult is what Load returns.
+type LoadResult struct {
+	Manifest *model.Manifest
+	Snapshot []byte   // what the app saves as source.snapshot; nil = the input as is
+	Advice   []string // hints for stderr; never persisted, never sent to the model
+}
+
+// SnapshotFor is what to save as the snapshot of input: Snapshot, or input
+// itself when the format keeps no scrubbed copy.
+func (r LoadResult) SnapshotFor(input []byte) []byte {
+	return ingest.Result{Snapshot: r.Snapshot}.SnapshotFor(input)
+}
+
 // Load parses an API description (OpenAPI 3.x, Swagger 2.0, a Postman
 // collection, a GraphQL SDL schema or introspection result) into a manifest.
 // The input is untrusted: it is parsed in a child process (see the package
 // doc) unless o.Trusted. Errors wrap ErrUnsupportedFormat, ErrInvalidSpec,
 // ErrUnsupportedSpec, ErrParseTimeout, ErrParserCrashed or ErrNoChildHook
 // where they apply.
-func Load(ctx context.Context, data []byte, o LoadOptions) (*model.Manifest, error) {
+func Load(ctx context.Context, data []byte, o LoadOptions) (LoadResult, error) {
 	req := o.request()
-	var m *model.Manifest
+	var res ingest.Result
 	var err error
 	if o.Trusted {
-		m, err = parseInProcess(data, req)
+		res, err = parseInProcess(data, req)
 	} else {
 		var r *isolate.Runner
 		if r, err = runner(o.Runner); err == nil {
-			m, err = r.Parse(ctx, data, req)
+			res, err = r.Parse(ctx, data, req)
 		}
 	}
 	if err != nil {
-		return nil, markUnsupported(err)
+		return LoadResult{}, markUnsupported(err)
 	}
-	return m, nil
+	return LoadResult{Manifest: res.Manifest, Snapshot: res.Snapshot, Advice: res.Advice}, nil
 }
 
 func runner(p *ParseRunner) (*isolate.Runner, error) {
@@ -90,10 +103,10 @@ func runner(p *ParseRunner) (*isolate.Runner, error) {
 
 // parseInProcess is the child's parse, here. A panic on this goroutine
 // becomes ErrParserCrashed; one on a parser's own goroutine can't be caught.
-func parseInProcess(data []byte, req ingest.Request) (m *model.Manifest, err error) {
+func parseInProcess(data []byte, req ingest.Request) (res ingest.Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			m, err = nil, fmt.Errorf("%w: %v", ErrParserCrashed, r)
+			res, err = ingest.Result{}, fmt.Errorf("%w: %v", ErrParserCrashed, r)
 		}
 	}()
 	return isolate.Dispatch(data, req)

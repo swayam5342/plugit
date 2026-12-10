@@ -131,10 +131,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	m, err := core.Load(ctx, data, core.LoadOptions{}) // parsed in the child
+	res, err := core.Load(ctx, data, core.LoadOptions{}) // parsed in the child
 	if err != nil {
 		return err
 	}
+	m := res.Manifest
 	sel, err := core.Select(m, core.Selection{Safety: []string{"read-only"}}, "")
 	if err != nil {
 		return err
@@ -161,7 +162,9 @@ server, credential, recorder and rate limit per tenant.
 | Name | What it does |
 |---|---|
 | `FetchSpec` | Reads an API description from an http(s) URL (through the hardened client) or a local file. Returns the bytes and their SHA-256. The bytes are untrusted: hand them to `Load` |
-| `Load` | Parses OpenAPI 3.x, Swagger 2.0, a Postman collection, a GraphQL SDL schema or an introspection result into a `model.Manifest`, in the parse child (section 3) |
+| `Load` | Parses OpenAPI 3.x, Swagger 2.0, a Postman collection, a GraphQL SDL schema or an introspection result into a `LoadResult`, in the parse child (section 3) |
+| `LoadResult` | The `model.Manifest`, the `Snapshot` to save instead of the input when the format scrubs it (`nil` keeps the input), and `Advice`: hints to print, never to save or send to the model |
+| `LoadResult.SnapshotFor` | What to save as the input's snapshot: `Snapshot`, or the input itself when it is `nil` |
 | `LoadOptions` | The format (`""` detects it), the tool-name prefix, GraphQL selection settings and response fields, the endpoint to record, `Trusted`, and the `Runner` |
 | `LoadOptions.CacheKey` | Identifies what the options parse to, so a manifest can be cached by the input's hash and this key |
 | `ParseRunner` | How the parse child is started: the executable, arguments, environment, timeout and output cap |

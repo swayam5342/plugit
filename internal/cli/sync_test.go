@@ -348,7 +348,7 @@ func TestSyncRecordsDetectedFormat(t *testing.T) {
 	}
 	var formats []string
 	s := syncDeps(&bytes.Buffer{})
-	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
+	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (core.LoadResult, error) {
 		formats = append(formats, req.Format)
 		return core.Load(ctx, data, req)
 	}
@@ -396,12 +396,12 @@ func TestSyncKeepsSetFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := syncDeps(&bytes.Buffer{})
-	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
-		m, err := core.Load(ctx, data, req)
-		if m != nil {
-			m.Format = "postman"
+	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (core.LoadResult, error) {
+		res, err := core.Load(ctx, data, req)
+		if res.Manifest != nil {
+			res.Manifest.Format = "postman"
 		}
-		return m, err
+		return res, err
 	}
 	s.spec, s.yes = writeSpec(t, petSpecV2), true
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
