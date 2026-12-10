@@ -153,6 +153,10 @@ func TestMergeSchema(t *testing.T) {
 		{"binary kept when both", map[string]any{"type": "string", "format": "binary"}, map[string]any{"type": "string", "format": "binary"},
 			map[string]any{"type": "string", "format": "binary"}},
 		{"binary dropped when one", map[string]any{"type": "string", "format": "binary"}, str, str},
+		{"integer and number", num, map[string]any{"type": "number"}, map[string]any{"type": "number"}},
+		{"number and integer", map[string]any{"type": "number"}, num, map[string]any{"type": "number"}},
+		{"integer and string", num, str, map[string]any{}},
+		{"number and boolean", map[string]any{"type": "number"}, map[string]any{"type": "boolean"}, map[string]any{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := MergeSchema(tc.a, tc.b); !reflect.DeepEqual(got, tc.want) {
@@ -176,6 +180,77 @@ func TestMergeSchema(t *testing.T) {
 			t.Errorf("depth = %d, want %d", d, maxSchemaDepth)
 		}
 	})
+	t.Run("one-sided sub-trees capped and value-free", func(t *testing.T) {
+		leaf := func() map[string]any {
+			return map[string]any{"type": "string", "enum": []any{"leak"}, "default": "leak"}
+		}
+		deep := func() map[string]any { return nestedSchema(100, leaf()) }
+		for _, tc := range []struct {
+			name string
+			a, b map[string]any
+		}{
+			{"prop only in a", obj(map[string]any{"a": deep()}), obj(map[string]any{"b": str})},
+			{"prop only in b", obj(map[string]any{"b": str}), obj(map[string]any{"a": deep()})},
+			{"items only in a", map[string]any{"type": "array", "items": deep()}, map[string]any{"type": "array"}},
+			{"items only in b", map[string]any{"type": "array"}, map[string]any{"type": "array", "items": deep()}},
+			{"shallow enum", obj(map[string]any{"a": leaf()}), obj(map[string]any{"b": str})},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := MergeSchema(tc.a, tc.b)
+				if out := marshal(t, got); strings.Contains(out, "leak") || strings.Contains(out, "enum") {
+					t.Errorf("a value survived: %s", out)
+				}
+				if d := maxDepth(got); d > maxSchemaDepth {
+					t.Errorf("depth = %d, want at most %d", d, maxSchemaDepth)
+				}
+			})
+		}
+	})
+	t.Run("output shares nothing with inputs", func(t *testing.T) {
+		mk := func() (map[string]any, map[string]any) {
+			a := obj(map[string]any{"only": obj(map[string]any{"x": str}), "both": obj(map[string]any{"y": num}),
+				"list": map[string]any{"type": "array", "items": obj(map[string]any{"z": str})}})
+			b := obj(map[string]any{"both": obj(map[string]any{"w": str}), "other": map[string]any{"type": "array", "items": num},
+				"list": map[string]any{"type": "array"}})
+			return a, b
+		}
+		a, b := mk()
+		wantA, wantB := mk()
+		mutateAll(MergeSchema(a, b))
+		if !reflect.DeepEqual(a, wantA) || !reflect.DeepEqual(b, wantB) {
+			t.Errorf("changing the output changed an input: a = %v, b = %v", a, b)
+		}
+	})
+}
+
+// maxDepth counts the deepest chain of non-empty schemas through properties
+// and items; the {} a depth cap leaves behind is not a level.
+func maxDepth(s map[string]any) int {
+	if len(s) == 0 {
+		return 0
+	}
+	d := 0
+	if p, ok := s["properties"].(map[string]any); ok {
+		for _, v := range p {
+			if m, ok := v.(map[string]any); ok {
+				d = max(d, maxDepth(m))
+			}
+		}
+	}
+	if it, ok := s["items"].(map[string]any); ok {
+		d = max(d, maxDepth(it))
+	}
+	return d + 1
+}
+
+// mutateAll writes into every map reachable from s.
+func mutateAll(s map[string]any) {
+	for _, v := range s {
+		if m, ok := v.(map[string]any); ok {
+			mutateAll(m)
+		}
+	}
+	s["mutated"] = true
 }
 
 func TestSanitizeSchemaDropsValues(t *testing.T) {

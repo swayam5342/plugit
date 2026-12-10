@@ -19,6 +19,7 @@ func TestOriginMatchesHTTPX(t *testing.T) {
 		{"http://x:80", "http://x", true},
 		{"https://[::1]:8443", "https://[::1]:8443/p", true},
 		{"https://user:pass@api.x/", "https://api.x/", true},
+		{"http://x:", "http://x", true},
 		{"/no/host", "/no/host", false},
 	} {
 		t.Run(tc.a+" vs "+tc.b, func(t *testing.T) {

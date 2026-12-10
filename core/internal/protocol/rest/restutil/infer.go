@@ -22,7 +22,8 @@ var schemaTypes = map[string]bool{
 // only, never a value, and nothing is required: an example shows what can be
 // sent, not what must be. keep filters object keys (nil keeps all); an
 // object with a rejected key or more than MaxInferProps keys becomes a bare
-// {"type":"object"}. Pass depth 1 at the top.
+// {"type":"object"}. Pass depth 1 at the top. Decode numbers with
+// json.Decoder.UseNumber: a float64 comes out as {}.
 func InferSchema(v any, depth int, keep func(string) bool) map[string]any {
 	if depth > maxSchemaDepth {
 		return map[string]any{}
@@ -58,15 +59,25 @@ func InferSchema(v any, depth int, keep func(string) bool) map[string]any {
 
 // MergeSchema combines two inferred schemas for the same location. Equal
 // types merge (object properties are united, array items merged); different
-// or missing types give {}, which accepts anything. A bare object (one whose
-// keys were capped or rejected) stays bare. Neither input is modified.
+// or missing types give {}, which accepts anything, except that integer and
+// number give number. A bare object (one whose keys were capped or rejected)
+// stays bare. A sub-tree on one side only is passed through SanitizeSchema, so
+// the result is always depth-capped, value-free and a deep copy that shares
+// no map with either input.
 func MergeSchema(a, b map[string]any) map[string]any {
 	return mergeSchema(a, b, 1)
 }
 
 func mergeSchema(a, b map[string]any, depth int) map[string]any {
 	ta, _ := a["type"].(string)
-	if depth > maxSchemaDepth || ta == "" || ta != b["type"] {
+	tb, _ := b["type"].(string)
+	if depth > maxSchemaDepth {
+		return map[string]any{}
+	}
+	if (ta == "integer" && tb == "number") || (ta == "number" && tb == "integer") {
+		return map[string]any{"type": "number"}
+	}
+	if ta == "" || ta != tb {
 		return map[string]any{}
 	}
 	switch ta {
@@ -78,14 +89,15 @@ func mergeSchema(a, b map[string]any, depth int) map[string]any {
 		}
 		props := make(map[string]any, len(pa)+len(pb))
 		for k, v := range pa {
-			props[k] = v
 			if w, ok := pb[k]; ok {
 				props[k] = mergeSchema(asSchema(v), asSchema(w), depth+1)
+			} else {
+				props[k] = SanitizeSchema(asSchema(v), depth+1, nil)
 			}
 		}
 		for k, w := range pb {
 			if _, ok := pa[k]; !ok {
-				props[k] = w
+				props[k] = SanitizeSchema(asSchema(w), depth+1, nil)
 			}
 		}
 		if len(props) > MaxInferProps {
@@ -100,9 +112,9 @@ func mergeSchema(a, b map[string]any, depth int) map[string]any {
 		case okA && okB:
 			s["items"] = mergeSchema(ia, ib, depth+1)
 		case okA:
-			s["items"] = ia
+			s["items"] = SanitizeSchema(ia, depth+1, nil)
 		case okB:
-			s["items"] = ib
+			s["items"] = SanitizeSchema(ib, depth+1, nil)
 		}
 		return s
 	}
