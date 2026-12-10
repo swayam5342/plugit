@@ -94,6 +94,10 @@ func (p *presence) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// count and contentType run on a sub-slice of the capture that the walker
+// already validated, nesting included, so their scans cannot fail or recurse
+// past maxScanDepth.
+
 // count returns the number of elements of the valid array at b[i] == '['.
 func (s *scanner) count(i int) int {
 	n := 0
@@ -115,10 +119,11 @@ func (s *scanner) contentType() string {
 		}
 		name, value := -1, -1
 		_, _ = s.object(v, 1, func(k []byte, v int) (int, error) {
-			switch string(k) {
-			case "name":
+			// Keys match case-insensitively, as encoding/json matches them.
+			switch {
+			case bytes.EqualFold(k, []byte("name")):
 				name = v
-			case "value":
+			case bytes.EqualFold(k, []byte("value")):
 				value = v
 			}
 			return s.skip(v, 2)

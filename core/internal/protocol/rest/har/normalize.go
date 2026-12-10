@@ -31,6 +31,11 @@ const (
 	maxSurveyOrigins = 1000
 	// maxAdviceHeaders caps the distinct header names held for the advice.
 	maxAdviceHeaders = 1000
+	// maxPathBytes caps a request's escaped path; a longer one is OverLimit.
+	maxPathBytes = 2048
+	// maxDecodedBodyBytes caps the JSON body bytes one capture hands to
+	// inference; past it, a body is BodyTooLarge and its entry keeps no body.
+	maxDecodedBodyBytes = 32 << 20
 )
 
 // entry is one kept request as a value-free shape.
@@ -104,6 +109,7 @@ type normalizer struct {
 	out      []entry
 	sk       Skipped
 	nodes    int               // schema maps kept so far, against maxKeptNodes
+	decoded  int               // JSON body bytes inferred so far, against maxDecodedBodyBytes
 	origins  map[string]int    // survey only
 	headers  map[string]string // lower-case name -> display name, kept entries only
 	rpc      map[string]int    // path key -> JSON-RPC bodies, kept entries only
@@ -116,32 +122,26 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 	if !ok {
 		return
 	}
-	var c counts
+	q, bad := parseQuery(rawQuery)
 	if n.keep == nil {
-		// A survey decodes only to spot GraphQL; c is discarded.
-		if _, gql := queryShape(rawQuery, &c, false); gql {
+		// A survey only scans for GraphQL: no body is decoded.
+		if queryIsGraphQL(q) || inspectBody(&r).gql {
 			n.sk.GraphQL++
-		} else if _, _, gql := bodyOf(&r, &c, false); gql {
-			n.sk.GraphQL++
-		} else {
-			o := e.origin
-			if _, seen := n.origins[o]; !seen && len(n.origins) >= maxSurveyOrigins-1 {
-				o = ""
-			}
-			n.origins[o]++
+			return
 		}
+		o := e.origin
+		if _, seen := n.origins[o]; !seen && len(n.origins) >= maxSurveyOrigins-1 {
+			o = ""
+		}
+		n.origins[o]++
 		return
 	}
 	if !n.keep(e.origin, e.segments) {
 		n.sk.OutsideEndpoint++
 		return
 	}
-	var gql, rpc bool
-	e.query, gql = queryShape(rawQuery, &c, true)
-	if !gql {
-		e.body, rpc, gql = bodyOf(&r, &c, true)
-	}
-	if gql {
+	bi := inspectBody(&r)
+	if queryIsGraphQL(q) || bi.gql {
 		n.sk.GraphQL++
 		return
 	}
@@ -149,11 +149,19 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 		n.sk.OverLimit++
 		return
 	}
-	if k := queryNodes(e.query) + e.body.nodes(); n.nodes+k > maxKeptNodes {
-		e.query, e.body = nil, nil
+	// Inference runs only while the shape budget has room.
+	var c counts
+	if n.nodes >= maxKeptNodes {
 		n.sk.ShapeBudget++
 	} else {
-		n.nodes += k
+		e.query = queryShape(q, bad, &c)
+		e.body = bodyShapeOf(bi, &c, &n.decoded)
+		if k := queryNodes(e.query) + e.body.nodes(); n.nodes+k > maxKeptNodes {
+			e.query, e.body = nil, nil
+			n.sk.ShapeBudget++
+		} else {
+			n.nodes += k
+		}
 	}
 	n.sk.DroppedNames += c.dropped
 	n.sk.BodyTooLarge += c.tooLarge
@@ -165,7 +173,7 @@ func (n *normalizer) add(req []byte, status int, mime, rtype string) {
 			n.headers[l] = textproto.CanonicalMIMEHeaderKey(l)
 		}
 	}
-	if rpc {
+	if bi.rpc {
 		k := e.origin + " " + e.method + " /" + strings.Join(e.segments, "/")
 		if n.rpc[k] == 0 {
 			n.rpcOrder = append(n.rpcOrder, k)
@@ -202,10 +210,11 @@ func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry,
 		n.sk.BadURL++
 		return e, r, "", false
 	}
-	p := strings.TrimPrefix(u.EscapedPath(), "/")
-	// The cap is on the absolute path, before the endpoint's base path is
+	ep := u.EscapedPath()
+	p := strings.TrimPrefix(ep, "/")
+	// The caps are on the absolute path, before the endpoint's base path is
 	// known: conservative, since the relative path is never longer.
-	if strings.Count(p, "/") >= maxPathSegments {
+	if len(ep) > maxPathBytes || strings.Count(p, "/") >= maxPathSegments {
 		n.sk.OverLimit++
 		return e, r, "", false
 	}
@@ -237,7 +246,8 @@ func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry,
 	}
 	e.pathKey = pathKey{origin: origin.Origin(u), method: r.Method}
 	if p != "" {
-		e.segments = strings.Split(p, "/")
+		// A copy: the segments must not pin the whole URL string.
+		e.segments = strings.Split(strings.Clone(p), "/")
 	}
 	return e, r, u.RawQuery, true
 }

@@ -21,15 +21,22 @@ func allocDuring(f func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// liveHeapAfter runs f, keeps its result alive, and returns HeapAlloc after a GC.
-func liveHeapAfter(f func() any) uint64 {
+// liveHeapGrowth runs f on data and returns how much the live heap (after a
+// GC) grew while f's result is still held. data is kept alive throughout, so
+// the input itself is neither counted nor freed early.
+func liveHeapGrowth(data []byte, f func() any) uint64 {
+	var before, after runtime.MemStats
 	runtime.GC()
+	runtime.ReadMemStats(&before)
 	v := f()
 	runtime.GC()
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
+	runtime.ReadMemStats(&after)
 	runtime.KeepAlive(v)
-	return m.HeapAlloc
+	runtime.KeepAlive(data)
+	if after.HeapAlloc < before.HeapAlloc {
+		return 0
+	}
+	return after.HeapAlloc - before.HeapAlloc
 }
 
 // TestNormalizeRequestDecodeBounded: a request with too many headers or form
@@ -75,6 +82,8 @@ func TestNormalizeContentTypeFallback(t *testing.T) {
 		sk            Skipped
 	}{
 		{"found", `[{"name":"X-A","value":"x"},{"value":"application/json","name":"CONTENT-TYPE"}]`,
+			&bodyShape{"application/json", map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "integer"}}}}, Skipped{}},
+		{"keys in another case", `[{"NAME":"content-type","Value":"application/json"}]`,
 			&bodyShape{"application/json", map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "integer"}}}}, Skipped{}},
 		{"missing", `[{"name":"X-A","value":"application/json"}]`, nil, Skipped{BodyNotModelled: 1}},
 		{"over the cap", `[{"name":"Content-Type","value":"application/json; x=` + strings.Repeat("a", maxMIMEBytes) + `"}]`, nil, Skipped{BodyNotModelled: 1}},
@@ -133,7 +142,7 @@ func TestNormalizeShapeBudget(t *testing.T) {
 	data := harDoc(entries...)
 	var es []entry
 	var sk Skipped
-	heap := liveHeapAfter(func() any { es, sk, _, _, _ = normalize(data, keepAll); return es })
+	heap := liveHeapGrowth(data, func() any { es, sk, _, _, _ = normalize(data, keepAll); return es })
 	withShape := maxKeptNodes / 401
 	if len(es) != MaxEntries || sk.ShapeBudget != MaxEntries-withShape {
 		t.Errorf("kept %d, ShapeBudget %d; want %d and %d", len(es), sk.ShapeBudget, MaxEntries, MaxEntries-withShape)
@@ -141,8 +150,7 @@ func TestNormalizeShapeBudget(t *testing.T) {
 	if es[withShape-1].body == nil || es[withShape].body != nil || es[withShape].query != nil {
 		t.Errorf("entry %d should be the first without shapes", withShape)
 	}
-	heap -= uint64(len(data))
-	t.Logf("live heap %d MiB after normalize (input excluded)", heap>>20)
+	t.Logf("live heap grew %d MiB across normalize", heap>>20)
 	if heap > 100<<20 {
 		t.Errorf("live heap %d MiB, want under 100 MiB", heap>>20)
 	}
@@ -164,12 +172,11 @@ func TestNormalizeWideQueriesHeap(t *testing.T) {
 	}
 	data := harDoc(entries...)
 	var es []entry
-	heap := liveHeapAfter(func() any { es, _, _, _, _ = normalize(data, keepAll); return es })
+	heap := liveHeapGrowth(data, func() any { es, _, _, _, _ = normalize(data, keepAll); return es })
 	if len(es) != 1000 {
 		t.Fatalf("kept %d", len(es))
 	}
-	heap -= uint64(len(data))
-	t.Logf("live heap %d MiB after normalize (input excluded)", heap>>20)
+	t.Logf("live heap grew %d MiB across normalize", heap>>20)
 	if heap > 100<<20 {
 		t.Errorf("live heap %d MiB, want under 100 MiB", heap>>20)
 	}
@@ -237,5 +244,30 @@ func TestSuggestHeaderCredentialWords(t *testing.T) {
 	}
 	if !suggestHeader("X-Tenant", "x-tenant") {
 		t.Error("X-Tenant not suggested")
+	}
+}
+
+// TestNormalizeSegmentsDoNotPinURL: kept segments and query names are copies,
+// so a long query value in the URL doesn't stay live after normalize. (The
+// reviewer's input had 50 KB values; 10 KB keeps the test light and still
+// pins 50 MiB without the copies.)
+func TestNormalizeSegmentsDoNotPinURL(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a heap bound, and slow under -race; CI's race-off step runs it")
+	}
+	long := strings.Repeat("v", 10<<10)
+	entries := make([]string, MaxEntries)
+	for i := range entries {
+		entries[i] = get(fmt.Sprintf("https://api.example.test/items/%d?q=%s&page=%s", i, long, long))
+	}
+	data := harDoc(entries...)
+	var es []entry
+	heap := liveHeapGrowth(data, func() any { es, _, _, _, _ = normalize(data, keepAll); return es })
+	if len(es) != MaxEntries {
+		t.Fatalf("kept %d", len(es))
+	}
+	t.Logf("live heap grew %d MiB across normalize", heap>>20)
+	if heap > 16<<20 {
+		t.Errorf("live heap %d MiB, want under 16 MiB: kept strings pin the URLs", heap>>20)
 	}
 }

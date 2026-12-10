@@ -83,12 +83,14 @@ jobs:
         run: |
           go test -count=1 -run '^TestDetectSDLCheapReject$' ./core/internal/protocol/graphql
           go test -count=1 -run '^TestCanonicalStringsStreamsQuotes$' ./core/internal/redact
-          go test -count=1 -run '^(TestWalkSkipsResponseTextWithoutAlloc|TestNormalizeRequestDecodeBounded|TestNormalizeShapeBudget|TestNormalizeWideQueriesHeap)$' ./core/internal/protocol/rest/har
+          go test -count=1 -run '^(TestWalkSkipsResponseTextWithoutAlloc|TestNormalizeRequestDecodeBounded|TestNormalizeShapeBudget|TestNormalizeWideQueriesHeap|TestNormalizeSegmentsDoNotPinURL)$' ./core/internal/protocol/rest/har
       - name: go test (race off) for the SPEC's 2 s ingest bounds
         # Loosened under -race. Wall-clock bounds run on Linux only, where the
         # runners are the least noisy.
         if: runner.os == 'Linux'
-        run: go test -count=1 -run '^(TestGitHubSDLIngestsUnder2s|TestGoldenLargeSpecs)$' ./core/internal/protocol/graphql ./core/internal/protocol/rest/openapi
+        run: |
+          go test -count=1 -run '^(TestGitHubSDLIngestsUnder2s|TestGoldenLargeSpecs)$' ./core/internal/protocol/graphql ./core/internal/protocol/rest/openapi
+          go test -count=1 -run '^TestNormalizeBodyCPU$' ./core/internal/protocol/rest/har
 
   fuzz:
     if: inputs.full

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -41,6 +42,7 @@ func FuzzWalkEntries(f *testing.F) {
 		f.Add([]byte(s), "v")
 	}
 	f.Add([]byte(`{}`), `"}],\u0000{`)
+	f.Add([]byte(`{}`), `{"a":[1,{"b":1.5}],"a":"x","cd":[true,null],"q":{"query":"query { a }"}}`)
 	f.Fuzz(func(t *testing.T, data []byte, v string) {
 		_, err := walkEntries(data, func(req []byte, _ int, _, _ string) error {
 			if req != nil && (!subSlice(data, req) || req[0] != '{' || req[len(req)-1] != '}') {
@@ -75,6 +77,16 @@ func FuzzWalkEntries(f *testing.F) {
 		}
 		if strings.Contains(out, fuzzMarker) {
 			t.Fatalf("a planted value reached normalize's output: %s", out)
+		}
+
+		// Inference on the pruned body equals inference on the full decode.
+		if full, ok := decodeJSON(v); ok {
+			if pruned, ok := pruneJSON([]byte(v)); ok {
+				a, b := restutil.InferSchema(pruned, 1, isLiteralName), restutil.InferSchema(full, 1, isLiteralName)
+				if !reflect.DeepEqual(a, b) {
+					t.Fatalf("%q: pruned infers %v, decoded %v", v, a, b)
+				}
+			}
 		}
 	})
 }

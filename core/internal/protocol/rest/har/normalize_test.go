@@ -282,6 +282,19 @@ func TestNormalizePaths(t *testing.T) {
 	if sk.OverLimit != 1 {
 		t.Errorf("%d segments: OverLimit %d, want 1", maxPathSegments+1, sk.OverLimit)
 	}
+	// maxPathBytes counts the escaped path, leading '/' included.
+	for _, tc := range []struct {
+		path string
+		over int
+	}{
+		{"/" + strings.Repeat("a", maxPathBytes-1), 0},
+		{"/" + strings.Repeat("a", maxPathBytes), 1},
+		{"/" + strings.Repeat("%41", maxPathBytes/3+1), 1},
+	} {
+		if _, sk, _ := mustNormalize(t, harDoc(get("https://api.example.test"+tc.path))); sk.OverLimit != tc.over {
+			t.Errorf("%d-byte path: OverLimit %d, want %d", len(tc.path), sk.OverLimit, tc.over)
+		}
+	}
 }
 
 func TestJSONRPCHint(t *testing.T) {

@@ -11,37 +11,45 @@ import (
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/restutil"
 )
 
-// queryShape turns a raw query string into name -> types-only schema. A
-// name that isn't literal, or a pair that doesn't decode, is dropped and
-// counted; over restutil.MaxInferProps names drops them all. gql reports a
-// GraphQL-over-GET request (a query document, or an Apollo persisted
-// query). With infer false it only reports gql.
-func queryShape(raw string, c *counts, infer bool) (shape map[string]any, gql bool) {
+// parseQuery parses a raw query string; bad reports a pair that didn't
+// decode (ParseQuery keeps the ones that do).
+func parseQuery(raw string) (q url.Values, bad bool) {
 	if raw == "" {
 		return nil, false
 	}
 	q, err := url.ParseQuery(raw)
-	if err != nil {
-		c.dropped++ // ParseQuery keeps the pairs that decode
-	}
+	return q, err != nil
+}
+
+// queryIsGraphQL reports a GraphQL-over-GET request: a query document, or an
+// Apollo persisted query.
+func queryIsGraphQL(q url.Values) bool {
 	for _, v := range q["query"] {
 		if graphQLDoc(v) {
-			return nil, true
+			return true
 		}
 	}
 	if q.Has("operationName") {
 		for _, v := range q["extensions"] {
 			if strings.Contains(v, "persistedQuery") {
-				return nil, true
+				return true
 			}
 		}
 	}
-	if !infer {
-		return nil, false
+	return false
+}
+
+// queryShape turns a parsed query into name -> types-only schema. A name
+// that isn't literal, or a pair that didn't decode, is dropped and counted;
+// over restutil.MaxInferProps names drops them all. Names are copied, so the
+// shape never pins the URL they came from.
+func queryShape(q url.Values, bad bool, c *counts) (shape map[string]any) {
+	if bad {
+		c.dropped++
 	}
 	if len(q) > restutil.MaxInferProps {
 		c.dropped += len(q)
-		return nil, false
+		return nil
 	}
 	for name, vs := range q {
 		if !isLiteralName(name) {
@@ -58,9 +66,9 @@ func queryShape(raw string, c *counts, infer bool) (shape map[string]any, gql bo
 		if shape == nil {
 			shape = map[string]any{}
 		}
-		shape[name] = s
+		shape[strings.Clone(name)] = s
 	}
-	return shape, false
+	return shape
 }
 
 // scalarSchema is the type of a query or form value: a JSON boolean or
@@ -77,39 +85,62 @@ func scalarSchema(v string) map[string]any {
 
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
-// bodyOf shapes a request body. rpc reports a JSON-RPC body (a top-level
-// string jsonrpc or method), gql a GraphQL one. With infer false it only
-// reports gql. Values die here: only the shape is returned. The Content-Type
-// header is the fallback when postData has no mimeType.
-func bodyOf(r *harRequest, c *counts, infer bool) (b *bodyShape, rpc, gql bool) {
+// bodyInfo is what is known of a request body before any inference.
+type bodyInfo struct {
+	pd     *harPostData
+	mt, ct string // media type; Content-Type (postData.mimeType, else the header)
+	json   []byte // a JSON body's text, for the scanner; nil otherwise
+	// valid, gql and rpc are jsonMarkers' verdict on json.
+	valid, gql, rpc bool
+}
+
+// inspectBody reads a body's media type and, for JSON, scans it for the
+// GraphQL and JSON-RPC markers. It never decodes the body.
+func inspectBody(r *harRequest) bodyInfo {
 	pd := r.PostData
 	if pd == nil {
-		return nil, false, false
+		return bodyInfo{}
 	}
-	ct := pd.MimeType
-	if ct == "" {
-		ct = r.Headers.contentType
+	bi := bodyInfo{pd: pd, ct: pd.MimeType}
+	if bi.ct == "" {
+		bi.ct = r.Headers.contentType
+	}
+	bi.mt = mediaType(bi.ct)
+	if isJSONType(bi.mt) && !pd.Text.tooLarge && pd.Text.text != "" {
+		bi.json = []byte(pd.Text.text)
+		bi.valid, bi.gql, bi.rpc = jsonMarkers(bi.json)
+	}
+	return bi
+}
+
+func isJSONType(mt string) bool { return mt == "application/json" || strings.HasSuffix(mt, "+json") }
+
+// bodyShapeOf infers the shape of an inspected body that isn't GraphQL.
+// decoded is the capture's running total of JSON bytes inferred, against
+// maxDecodedBodyBytes. Values die here: only the shape is returned.
+func bodyShapeOf(bi bodyInfo, c *counts, decoded *int) *bodyShape {
+	pd := bi.pd
+	if pd == nil {
+		return nil
 	}
 	hasText := pd.Text.tooLarge || pd.Text.text != ""
-	switch mt := mediaType(ct); {
-	case mt == "application/json" || strings.HasSuffix(mt, "+json"):
+	switch {
+	case isJSONType(bi.mt):
 		switch {
 		case !hasText:
-			return nil, false, false
-		case pd.Text.tooLarge:
+			return nil
+		case pd.Text.tooLarge, *decoded+len(bi.json) > maxDecodedBodyBytes:
 			c.tooLarge++
-			return nil, false, false
+			return nil
+		case !bi.valid:
+			c.notModelled++
+			return nil
 		}
-		v, ok := decodeJSON(pd.Text.text)
+		*decoded += len(bi.json)
+		v, ok := pruneJSON(bi.json)
 		if !ok {
 			c.notModelled++
-			return nil, false, false
-		}
-		if isGraphQL(v) {
-			return nil, false, true
-		}
-		if !infer {
-			return nil, false, false
+			return nil
 		}
 		c.dropped += badKeys(v, 1)
 		s := restutil.InferSchema(v, 1, isLiteralName)
@@ -117,14 +148,13 @@ func bodyOf(r *harRequest, c *counts, infer bool) (b *bodyShape, rpc, gql bool) 
 			c.tooLarge++
 			s = map[string]any{"type": "object"}
 		}
-		return &bodyShape{"application/json", s}, isJSONRPC(v), false
-	case !infer:
-	case mt == restutil.CTForm || mt == restutil.CTMultipart:
-		return formShape(mt, ct, pd, c), false, false
+		return &bodyShape{"application/json", s}
+	case bi.mt == restutil.CTForm || bi.mt == restutil.CTMultipart:
+		return formShape(bi.mt, bi.ct, pd, c)
 	case hasText || len(pd.Params.list) > 0:
 		c.notModelled++
 	}
-	return nil, false, false
+	return nil
 }
 
 // formShape shapes a form body from postData.params, or else from its text.
@@ -184,9 +214,9 @@ func formShape(mt, ct string, pd *harPostData, c *counts) *bodyShape {
 			c.dropped++
 			bare = true
 		case f.file:
-			props[f.name] = map[string]any{"type": "string", "format": "binary"}
+			props[strings.Clone(f.name)] = map[string]any{"type": "string", "format": "binary"}
 		case props[f.name] == nil:
-			props[f.name] = map[string]any{"type": "string"}
+			props[strings.Clone(f.name)] = map[string]any{"type": "string"}
 		}
 	}
 	if !bare && len(props) == 0 {
@@ -197,39 +227,6 @@ func formShape(mt, ct string, pd *harPostData, c *counts) *bodyShape {
 		s["properties"] = props
 	}
 	return &bodyShape{mt, s}
-}
-
-// decodeJSON decodes exactly one JSON value, numbers as json.Number.
-func decodeJSON(text string) (any, bool) {
-	dec := json.NewDecoder(strings.NewReader(text))
-	dec.UseNumber()
-	var v any
-	if dec.Decode(&v) != nil {
-		return nil, false
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, false
-	}
-	return v, true
-}
-
-// isGraphQL reports a GraphQL-over-HTTP body: a query document, or an
-// Apollo persisted query with an operationName. A batch is judged by its
-// first element.
-func isGraphQL(v any) bool {
-	if a, ok := v.([]any); ok && len(a) > 0 {
-		v = a[0]
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return false
-	}
-	if q, ok := m["query"].(string); ok && graphQLDoc(q) {
-		return true
-	}
-	ext, _ := m["extensions"].(map[string]any)
-	_, op := m["operationName"].(string)
-	return ext["persistedQuery"] != nil && op
 }
 
 // graphQLDoc reports whether q starts like a GraphQL document: '{' then
@@ -251,14 +248,6 @@ func graphQLDoc(q string) bool {
 
 func isNameByte(c byte) bool {
 	return c == '_' || isDigit(c) || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
-}
-
-// isJSONRPC reports a body with a top-level string jsonrpc or method (P5).
-func isJSONRPC(v any) bool {
-	m, _ := v.(map[string]any)
-	_, rpc := m["jsonrpc"].(string)
-	_, method := m["method"].(string)
-	return rpc || method
 }
 
 // badKeys counts object keys in v that aren't literal names, visiting what
