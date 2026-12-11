@@ -20,18 +20,15 @@ linters:
     - usestdlibvars
   settings:
     depguard:
-      # Two rules: `secrets` keeps secret resolution in the app's cli, config and
-      # oauthstore; `protocol` (T17, SPEC §5.3) keeps core/internal/protocol/...
-      # to Encode/Decode — it never calls httpx or resolves a secret, and
-      # `invoke` does every network step. Library/app layering is not here:
-      # internal/archtest enforces it.
+      # `secrets` keeps secret resolution in the app's cli, config and
+      # oauthstore. The library's T17 `protocol` rule lives in plugit-core.
+      # Library/app layering is not here: internal/archtest enforces it.
       rules:
         # In the app, credential handling stays in cli, config and oauthstore.
         # config parses and validates secret *references* (keyring:/env:) at
         # load; it never resolves them. oauthstore keeps the OAuth refresh token
-        # in the keyring. The library (core/...) gets credentials through
-        # core.Credential and never imports the app at all: that direction is
-        # internal/archtest's TestLibraryImportsNoApp, tests included.
+        # in the keyring. The library (plugit-core) gets credentials through
+        # core.Credential and, as a separate module, can't import the app.
         secrets:
           files:
             - "!**/internal/cli/**"
@@ -41,19 +38,6 @@ linters:
           deny:
             - pkg: github.com/swayam5342/plugit/internal/secrets
               desc: secrets belong to the app's cli, config and oauthstore; the library takes a core.Credential
-        # A protocol never opens a connection or makes the call itself.
-        # (The raw "net" dialer is banned by forbidigo + core/internal/protocol/boundary_test.go;
-        # it is not denied here because `net` would prefix-match net/http, which
-        # the Protocol seam needs for *http.Request. A future grpc protocol goes
-        # behind the `grpc` build tag with its own guarded, tested exception.)
-        protocol:
-          files:
-            - "**/core/internal/protocol/**"
-          deny:
-            - pkg: github.com/swayam5342/plugit/core/internal/httpx
-              desc: T17 — a protocol must not call httpx; invoke makes the one call
-            - pkg: github.com/swayam5342/plugit/internal/secrets
-              desc: T17 — a protocol must not resolve a secret; invoke attaches credentials
     forbidigo:
       # stdout is reserved for JSON-RPC in `serve` and `run`. Write to an explicit
       # io.Writer (cmd.OutOrStdout(), os.Stderr, a logger) instead.
@@ -62,16 +46,16 @@ linters:
           msg: write to an explicit io.Writer; stdout is reserved for JSON-RPC
         - pattern: ^print(ln)?$
           msg: use log/slog
-        # T17: only core/internal/httpx may dial or build an HTTP client; invoke owns
-        # the one call. Excluded for core/internal/httpx below.
+        # T17: only plugit-core's internal/httpx may dial or build an HTTP client;
+        # invoke owns the one call. The app never does either.
         - pattern: ^net\.Dial.*$
-          msg: T17 — only core/internal/httpx may dial; invoke owns the one call
+          msg: T17 — only plugit-core's httpx may dial; invoke owns the one call
         - pattern: ^http\.(Client|DefaultClient|DefaultTransport).*$
-          msg: T17 — only core/internal/httpx may build an HTTP client; invoke owns the one call
+          msg: T17 — only plugit-core's httpx may build an HTTP client; invoke owns the one call
         - pattern: ^http\.(Transport|NewFileTransport).*$
-          msg: T17 — only core/internal/httpx may build an HTTP transport; invoke owns the one call
+          msg: T17 — only plugit-core's httpx may build an HTTP transport; invoke owns the one call
         - pattern: ^tls\.Dial.*$
-          msg: T17 — only core/internal/httpx may dial; invoke owns the one call
+          msg: T17 — only plugit-core's httpx may dial; invoke owns the one call
     gosec:
       excludes:
         - G104 # duplicate of errcheck
@@ -124,12 +108,6 @@ linters:
       # in a test is not the T17 production-boundary violation. The fmt.Print*
       # ban still applies (text scopes this to the T17 dialer/client messages).
       - path: _test\.go
-        linters: [forbidigo]
-        text: "T17 —"
-      # core/internal/httpx is the one place allowed to dial and construct the HTTP
-      # client (T17); the forbidigo dialer/client bans do not apply to it. The
-      # fmt.Print* ban still does (text scopes this to the T17 messages).
-      - path: core/internal/httpx/
         linters: [forbidigo]
         text: "T17 —"
 

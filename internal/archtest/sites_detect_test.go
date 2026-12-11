@@ -41,7 +41,7 @@ func TestBranchDetection(t *testing.T) {
 		"map indexed by a string":   {`_ = names[cfg.Name]`, false},
 	}
 	exports, pkgs := goList(t, moduleRoot(t, "."))
-	modelPath, configPath := modulePkg(t, pkgs, "/model"), modulePkg(t, pkgs, "/internal/config")
+	configPath := modulePkg(t, pkgs, "/internal/config")
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			src := `package x
@@ -101,29 +101,25 @@ func TestGuardFindsModuleRoot(t *testing.T) {
 // fakeModel is the part of the model package the guard keys on.
 const fakeModel = "package model\n\ntype Protocol string\n\nconst GraphQL Protocol = \"graphql\"\n"
 
-// The guard finds model wherever it lives and scans both roots: the core
-// facade and core/internal always, internal only in the subtest whose model
-// lives there (in the other, internal doesn't exist and is skipped). It skips
-// the model, the protocol packages and packages outside the scan roots.
-func TestGuardScansBothRoots(t *testing.T) {
-	for name, modelDir := range map[string]string{"model under internal": "internal/model", "model under core": "core/model"} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			writeFile(t, filepath.Join(root, "go.mod"), "module example.test/m\n\ngo 1.26\n")
-			writeFile(t, filepath.Join(root, modelDir, "model.go"), fakeModel)
-			branch := func(pkg, fn string) string {
-				return "package " + pkg + "\n\nimport \"example.test/m/" + modelDir + "\"\n\nfunc " + fn + "(p model.Protocol) bool { return p == model.GraphQL }\n"
-			}
-			writeFile(t, filepath.Join(root, "core", "internal", "x", "x.go"), branch("x", "F"))
-			writeFile(t, filepath.Join(root, "core", "internal", "protocol", "p", "p.go"), branch("p", "P"))
-			writeFile(t, filepath.Join(root, "core", "f.go"), branch("core", "G"))
-			writeFile(t, filepath.Join(root, "other", "c", "c.go"), branch("c", "C"))
-			writeFile(t, filepath.Join(root, modelDir, "branch.go"), "package model\n\nfunc B(p Protocol) bool { return p == GraphQL }\n")
-			got := slices.Sorted(maps.Keys(protocolBranches(t, root)))
-			if want := []string{"core/f.go:G", "core/internal/x/x.go:F"}; !slices.Equal(got, want) {
-				t.Errorf("protocolBranches = %q, want %q", got, want)
-			}
-		})
+// The guard type-checks plugit-core's model from outside the module (here a
+// replace, in PlugIt a go.work workspace or the module cache) and scans only
+// the app root, internal: it skips the app's protocol packages, every tree
+// outside internal, and the library module, which runs its own guard.
+func TestGuardScansAppRoot(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.test/m\n\ngo 1.26\n\nrequire "+corePath+" v0.0.0\n\nreplace "+corePath+" => ./plugit-core\n")
+	writeFile(t, filepath.Join(root, "plugit-core", "go.mod"), "module "+corePath+"\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(root, "plugit-core", "model", "model.go"), fakeModel)
+	branch := func(pkg, fn string) string {
+		return "package " + pkg + "\n\nimport \"" + modelPath + "\"\n\nfunc " + fn + "(p model.Protocol) bool { return p == model.GraphQL }\n"
+	}
+	writeFile(t, filepath.Join(root, "internal", "x", "x.go"), branch("x", "F"))
+	writeFile(t, filepath.Join(root, "internal", "protocol", "p", "p.go"), branch("p", "P"))
+	writeFile(t, filepath.Join(root, "other", "c", "c.go"), branch("c", "C"))
+	writeFile(t, filepath.Join(root, "plugit-core", "internal", "l", "l.go"), branch("l", "L"))
+	got := slices.Sorted(maps.Keys(protocolBranches(t, root)))
+	if want := []string{"internal/x/x.go:F"}; !slices.Equal(got, want) {
+		t.Errorf("protocolBranches = %q, want %q", got, want)
 	}
 }
 

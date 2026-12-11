@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/swayam5342/plugit/core"
-	"github.com/swayam5342/plugit/core/model"
+	core "github.com/swayam5342/plugit-core"
+	"github.com/swayam5342/plugit-core/model"
 	"github.com/swayam5342/plugit/internal/config"
 )
 

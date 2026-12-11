@@ -1,6 +1,6 @@
 package config
 
-import "github.com/swayam5342/plugit/core"
+import core "github.com/swayam5342/plugit-core"
 
 // harFormat is the source.format of a HAR capture.
 const harFormat = "har"

@@ -122,15 +122,15 @@ func TestGuardReadsEveryRegistry(t *testing.T) {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(dir), registryName), s+"}\n")
 	}
 	reg("internal/a", "internal/a/a.go:A")
-	reg("core/internal/b", "core/internal/b/b.go:B")
-	reg("core", "core/f.go:F")
+	reg("internal/b", "internal/b/b.go:B")
+	reg("other", "other/f.go:F") // outside the scan roots: never read
 	reg("internal/cli", "internal/cli/c.go:C", "internal/config/c.go:API.C", "internal/tui/t.go:T")
 	got, problems := registeredSites(t, root)
-	want := []string{"core/f.go:F", "core/internal/b/b.go:B", "internal/a/a.go:A", "internal/cli/c.go:C", "internal/config/c.go:API.C", "internal/tui/t.go:T"}
+	want := []string{"internal/a/a.go:A", "internal/b/b.go:B", "internal/cli/c.go:C", "internal/config/c.go:API.C", "internal/tui/t.go:T"}
 	if !slices.Equal(slices.Sorted(maps.Keys(got)), want) || len(problems) != 0 {
 		t.Errorf("registeredSites = %v (problems %q), want keys %q", got, problems, want)
 	}
-	if got["core/internal/b/b.go:B"] != "core/internal/b/protocol_sites_test.go" || got["internal/tui/t.go:T"] != "internal/cli/protocol_sites_test.go" {
+	if got["internal/b/b.go:B"] != "internal/b/protocol_sites_test.go" || got["internal/tui/t.go:T"] != "internal/cli/protocol_sites_test.go" {
 		t.Errorf("registries = %v", got)
 	}
 

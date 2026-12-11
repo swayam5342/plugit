@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/swayam5342/plugit/core/model"
+	"github.com/swayam5342/plugit-core/model"
 	"github.com/swayam5342/plugit/internal/config"
 )
 

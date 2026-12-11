@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swayam5342/plugit/core"
+	core "github.com/swayam5342/plugit-core"
 )
 
 var t0 = time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC)
