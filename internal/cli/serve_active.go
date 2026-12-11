@@ -119,6 +119,9 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 		logger.Info("re-parsing the spec snapshot", "reason", err.Error())
 	}
 	res, err := d.parse(ctx, data, cfg.ParseRequest())
+	if harStale(err) {
+		return nil, harStaleError{name: cfg.Name, err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", snapPath, err)
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
+	"github.com/swayam5342/plugit/core/internal/spec"
 	"github.com/swayam5342/plugit/core/model"
 )
 
@@ -493,13 +494,26 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 			// spec; the other HAR refusals match no spec sentinel.
 			{"unsupported spec (HAR)", core.ErrUnsupportedSpec, har.ErrUnsupportedHAR, ld(`{"plugit_har_shapes":2}`, ""), nil},
 			{"unsupported HAR", core.ErrUnsupportedHAR, har.ErrUnsupportedHAR, ld(`{"plugit_har_shapes":2}`, "har"),
-				[]error{core.ErrUnsupportedFormat, core.ErrInvalidSpec}},
+				[]error{core.ErrUnsupportedFormat, core.ErrInvalidSpec, core.ErrHAREndpointMismatch, core.ErrHARRetemplateNeedsCapture,
+					core.ErrHARTemplatingVersion, core.ErrHARParamPattern, core.ErrHAREndpoint}},
 			{"HAR endpoint mismatch", core.ErrHAREndpointMismatch, har.ErrEndpointMismatch,
 				shapes(`"templating":1,`+harEP, "https://other.example.test/v1"), nil},
 			{"HAR retemplate", core.ErrHARRetemplateNeedsCapture, har.ErrRetemplateNeedsCapture,
 				shapes(`"templating":1,"params":["/users/{}"],`+harEP, "https://api.example.test/v1"), nil},
 			{"HAR templating version", core.ErrHARTemplatingVersion, har.ErrTemplatingVersion,
 				shapes(`"templating":2,`+harEP, "https://api.example.test/v1"), nil},
+			// A bad param pattern is a bad request, not a bad capture.
+			{"HAR param pattern", core.ErrHARParamPattern, har.ErrParamPattern, func() error {
+				_, err := core.Load(ctx, []byte(`{"log":{"version":"1.2","entries":[]}}`),
+					core.LoadOptions{Endpoint: "https://api.example.test/v1", HARParams: []string{"/users/me"}, Trusted: trusted})
+				return err
+			}, nil},
+			// So is an endpoint the scrub can't pin.
+			{"HAR endpoint", core.ErrHAREndpoint, har.ErrEndpoint, func() error {
+				_, err := core.Load(ctx, []byte(`{"log":{"version":"1.2","entries":[]}}`),
+					core.LoadOptions{Endpoint: "https://api.example.test/?q", Trusted: trusted})
+				return err
+			}, nil},
 		} {
 			r.name += where
 			if r.not == nil {
@@ -546,6 +560,10 @@ func TestFacadeErrorsMatchInternal(t *testing.T) {
 				core.OAuthCredentials(core.OAuthConfig{Flow: "device_code", TokenURL: "https://auth.example.test/token", DeviceURL: "https://auth.example.test/device", ClientID: "c"}))
 		}, nil},
 		{"invalid policy", core.ErrInvalidPolicy, policy.ErrInvalid, func() error { return core.CheckMode("yolo") }, nil},
+		{"spec too large", core.ErrSpecTooLarge, spec.ErrTooLarge, func() error {
+			_, _, err := core.FetchSpec(ctx, filepath.Join("..", "testdata", "specs", "petstore3.json"), core.NetworkOptions{MaxSpecBytes: 4})
+			return err
+		}, specErrs},
 		{"private address", core.ErrPrivateAddress, httpx.ErrBlockedAddress, func() error {
 			return invoke(plain.URL, core.NetworkOptions{}, nil)
 		}, nil},

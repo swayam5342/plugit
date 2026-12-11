@@ -146,10 +146,13 @@ type OAuthConfig struct {
 // NetworkOptions are the upstream network settings. The zero value is the
 // safe default: private addresses refused, credentials never sent over plain
 // http to a remote host, a 30 s timeout and a 1 MiB response cap.
+// MaxSpecBytes is FetchSpec's cap only (0 is 20 MiB; at most 256 MiB, see
+// MaxSpecBytes).
 type NetworkOptions struct {
 	AllowPrivate, AllowInsecure bool
 	Timeout                     time.Duration
 	MaxResponseBytes            int64
+	MaxSpecBytes                int64
 }
 
 // Fixed is a parameter value the server sets on every call; the model never

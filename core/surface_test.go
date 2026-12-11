@@ -66,7 +66,7 @@ func TestSurface(t *testing.T) {
 	var loaded core.LoadResult
 	loaded, err = core.Load(ctx, data, core.LoadOptions{
 		Format: "openapi", Prefix: "", AllowUnsafePaths: false,
-		SelectionDepth: 0, MaxFields: 0, ResponseFields: nil, Endpoint: "",
+		SelectionDepth: 0, MaxFields: 0, ResponseFields: nil, Endpoint: "", HARTemplating: 0, HARParams: nil,
 		Trusted: false, Runner: &core.ParseRunner{Exe: "", Args: nil, Env: nil, Timeout: time.Minute, MaxOutput: 0},
 	})
 	if err != nil {
@@ -104,7 +104,7 @@ func TestSurface(t *testing.T) {
 		Manifest: m, Selected: sel, Mode: core.ModeReadOnly, Endpoint: api.URL,
 		Credentials: embedderCreds{},
 		Fixed:       []core.Fixed{{Name: "tenant", In: "header", Value: "acme", Secret: false}},
-		Network:     core.NetworkOptions{AllowPrivate: true, AllowInsecure: false, Timeout: 5 * time.Second, MaxResponseBytes: 1 << 16},
+		Network:     core.NetworkOptions{AllowPrivate: true, AllowInsecure: false, Timeout: 5 * time.Second, MaxResponseBytes: 1 << 16, MaxSpecBytes: 0},
 		RateLimit:   "100/min", Recorder: rec, LogArgs: "redacted", LogPreview: true,
 		Now: time.Now, Logger: nil,
 	}
@@ -199,7 +199,8 @@ func TestSurface(t *testing.T) {
 	for _, e := range []error{core.ErrUnsupportedFormat, core.ErrInvalidSpec, core.ErrUnsupportedSpec, core.ErrParseTimeout,
 		core.ErrParserCrashed, core.ErrNoChildHook, core.ErrProtocolUnsupported, core.ErrRefreshSave,
 		core.ErrPrivateAddress, core.ErrRedirectBlocked, core.ErrTooManyRedirects, core.ErrInvalidPolicy, core.ErrNoRefreshToken, model.ErrProtocolUnsupported,
-		core.ErrUnsupportedHAR, core.ErrHAREndpointMismatch, core.ErrHARRetemplateNeedsCapture, core.ErrHARTemplatingVersion} {
+		core.ErrUnsupportedHAR, core.ErrHAREndpointMismatch, core.ErrHARRetemplateNeedsCapture, core.ErrHARTemplatingVersion,
+		core.ErrHARParamPattern, core.ErrHAREndpoint, core.ErrSpecTooLarge} {
 		if e == nil || !errors.Is(e, e) {
 			t.Errorf("sentinel %v", e)
 		}
@@ -207,6 +208,46 @@ func TestSurface(t *testing.T) {
 	surfaceChecks(t)
 	surfaceModel(t)
 	surfaceApp(t, cfg)
+	surfaceHAR(t)
+}
+
+// surfaceHAR is how an app adds a HAR capture: the P4 size cap, a survey
+// of the capture's origins to pin one from, then the endpoint-scoped shapes
+// document it saves.
+func surfaceHAR(t *testing.T) {
+	ctx := t.Context()
+	src := filepath.Join("..", "testdata", "formats", "har", "multi-origin.har")
+	data, _, err := core.FetchSpec(ctx, src, core.NetworkOptions{MaxSpecBytes: core.MaxSpecBytes(src, "har")})
+	if err != nil || errors.Is(err, core.ErrSpecTooLarge) {
+		t.Fatal(err)
+	}
+	if core.CheckHARParams([]string{"/users/{}"}) != nil || !errors.Is(core.CheckHARParams([]string{"/users/me"}), core.ErrHARParamPattern) {
+		t.Error("CheckHARParams")
+	}
+	survey, err := core.Load(ctx, data, core.LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sh core.HARShapes
+	if sh, err = core.ReadHARShapes(survey.Snapshot); err != nil || sh.Endpoint != "" || len(sh.Survey) == 0 {
+		t.Fatalf("ReadHARShapes(survey) = %+v, %v", sh, err)
+	}
+	var o core.HAROrigin
+	for _, o = range sh.Survey {
+		if o.Origin == "" || o.Requests <= 0 {
+			t.Errorf("survey origin %+v", o)
+		}
+	}
+	scoped, err := core.Load(ctx, data, core.LoadOptions{Endpoint: "https://api.example.test/v1", HARTemplating: core.LatestHARTemplating})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh, err = core.ReadHARShapes(scoped.Snapshot); err != nil || sh.Endpoint != "https://api.example.test/v1" || len(sh.Survey) != 0 {
+		t.Errorf("ReadHARShapes(scoped) = %+v, %v", sh, err)
+	}
+	if _, err := core.ReadHARShapes(data); err == nil {
+		t.Error("ReadHARShapes took a raw capture")
+	}
 }
 
 // surfaceApp is how a command-line app uses the rest: it fetches a spec,

@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/swayam5342/plugit/core/internal/httpx"
 	"github.com/swayam5342/plugit/core/internal/isolate"
 	"github.com/swayam5342/plugit/core/internal/policy"
+	"github.com/swayam5342/plugit/core/internal/spec"
 	"github.com/swayam5342/plugit/core/model"
 )
 
@@ -37,6 +39,27 @@ func TestZeroValueOptionsAreSafe(t *testing.T) {
 		cfg.Credentials = countingSource{new(int)}
 		if _, _, err := build(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "https") {
 			t.Errorf("a credential over plain http with zero NetworkOptions: err = %v, want refused", err)
+		}
+	})
+	// A zero MaxSpecBytes is the 20 MiB spec cap, even for a .har path: only
+	// an explicit MaxSpecBytes (MaxSpecBytes(source, format)) raises it.
+	t.Run("NetworkOptions.MaxSpecBytes", func(t *testing.T) {
+		for _, name := range []string{"spec.json", "capture.har"} {
+			path := filepath.Join(t.TempDir(), name)
+			f, err := os.Create(path) // #nosec G304 -- a test temp file
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = f.Truncate(spec.DefaultMaxBytes + 1) // sparse: nothing is read before the size check
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := FetchSpec(t.Context(), path, NetworkOptions{}); !errors.Is(err, ErrSpecTooLarge) {
+				t.Errorf("%s over 20 MiB with zero NetworkOptions: err = %v, want ErrSpecTooLarge", name, err)
+			}
 		}
 	})
 	t.Run("ServerConfig", func(t *testing.T) {

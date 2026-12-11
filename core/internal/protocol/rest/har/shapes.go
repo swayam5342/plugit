@@ -25,9 +25,9 @@ var (
 	// ErrRetemplateNeedsCapture means a shapes document was templated with
 	// another version or other param patterns than the ones asked for.
 	ErrRetemplateNeedsCapture = errors.New("changing the templating version or param patterns needs the original capture: re-run plugit sync")
-	// errEndpoint means the endpoint isn't one the scrub can pin. It never
+	// ErrEndpoint means the endpoint isn't one the scrub can pin. It never
 	// echoes the endpoint: it may hold userinfo or a query value.
-	errEndpoint = errors.New("har: the endpoint must be an http or https URL with a host and no userinfo, query or fragment")
+	ErrEndpoint = errors.New("har: the endpoint must be an http or https URL with a host and no userinfo, query or fragment")
 )
 
 // Shapes is the value-free document a capture is scrubbed into: what is
@@ -250,11 +250,11 @@ type endpoint struct {
 func parseEndpoint(s string) (endpoint, error) {
 	u, err := url.Parse(s)
 	if err != nil || u.Opaque != "" || u.User != nil || !validHost(u) || strings.ContainsAny(s, "?#") {
-		return endpoint{}, errEndpoint
+		return endpoint{}, ErrEndpoint
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" || !validPort(u.Port()) {
-		return endpoint{}, errEndpoint
+		return endpoint{}, ErrEndpoint
 	}
 	ep := endpoint{origin: origin.Origin(u), display: displayOrigin(origin.Origin(u))}
 	if p := strings.TrimRight(u.EscapedPath(), "/"); p != "" {
@@ -263,7 +263,7 @@ func parseEndpoint(s string) (endpoint, error) {
 	}
 	for _, seg := range ep.base {
 		if dec, err := url.PathUnescape(seg); err != nil || dec == "." || dec == ".." {
-			return endpoint{}, errEndpoint
+			return endpoint{}, ErrEndpoint
 		}
 	}
 	return ep, nil

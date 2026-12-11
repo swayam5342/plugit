@@ -1,0 +1,64 @@
+package core
+
+import (
+	"net/url"
+	"strings"
+
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
+	"github.com/swayam5342/plugit/core/internal/spec"
+)
+
+// LatestHARTemplating is the newest HAR path-templating version
+// (LoadOptions.HARTemplating). An app records the version a capture was
+// templated with and keeps it until the user opts in to a newer one.
+const LatestHARTemplating = har.LatestTemplating
+
+// MaxSpecBytes is the FetchSpec cap (NetworkOptions.MaxSpecBytes) for a
+// source: 256 MiB for a HAR capture (format "har", or a file path or URL
+// path ending ".har" in any case), else the 20 MiB spec default.
+func MaxSpecBytes(source, format string) int64 {
+	p := source
+	if u, err := url.Parse(source); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		p = u.Path
+	}
+	if format == "har" || strings.HasSuffix(strings.ToLower(p), ".har") {
+		return har.MaxInputBytes
+	}
+	return spec.DefaultMaxBytes
+}
+
+// CheckHARParams checks HAR param patterns (LoadOptions.HARParams) as Load
+// does: each a "/"-rooted path of literal segments and {}, with at least one
+// {}. The error wraps ErrHARParamPattern and names a pattern by position,
+// never by value.
+func CheckHARParams(params []string) error { return har.CheckParams(params) }
+
+// HARShapes is what a HAR shapes document (LoadResult.Snapshot of a HAR
+// capture) says about itself: the endpoint it was scrubbed for, or, for a
+// survey (Load with no Endpoint), "" and the origins the capture reached.
+type HARShapes struct {
+	Endpoint string
+	Survey   []HAROrigin
+}
+
+// HAROrigin is one origin a HAR survey saw, in canonical form, and how many
+// requests went there. Origin "" counts the requests to the origins past the
+// survey's limit; it is not an endpoint.
+type HAROrigin struct {
+	Origin   string
+	Requests int
+}
+
+// ReadHARShapes decodes a HAR shapes document strictly. Anything else, a raw
+// capture included, is an error.
+func ReadHARShapes(snapshot []byte) (HARShapes, error) {
+	d, err := har.Inspect(snapshot)
+	if err != nil {
+		return HARShapes{}, err
+	}
+	out := HARShapes{Endpoint: d.Endpoint}
+	for _, o := range d.Survey {
+		out.Survey = append(out.Survey, HAROrigin{Origin: o.Origin, Requests: o.Count})
+	}
+	return out, nil
+}

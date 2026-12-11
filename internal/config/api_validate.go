@@ -165,6 +165,7 @@ func (c *API) Validate() error {
 // validateSections allows only the protocol config section matching proto
 // (SPEC §3.6) and range-checks it.
 func (c *API) validateSections(proto model.Protocol, bad func(string, string, ...any)) {
+	c.validateHAR(bad)
 	if c.GraphQL == nil {
 		return
 	}

@@ -54,8 +54,8 @@ func TestParseEndpoint(t *testing.T) {
 		"https://a<b>.example.test", "https://a_b.example.test", "https://a!b.example.test/v1", "https://[fe80::1%25en0]",
 		"https://[nothost]",
 	} {
-		if _, err := parseEndpoint(in); !errors.Is(err, errEndpoint) {
-			t.Errorf("%q: err = %v, want errEndpoint", in, err)
+		if _, err := parseEndpoint(in); !errors.Is(err, ErrEndpoint) {
+			t.Errorf("%q: err = %v, want ErrEndpoint", in, err)
 		}
 	}
 }

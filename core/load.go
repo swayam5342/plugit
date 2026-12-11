@@ -25,7 +25,11 @@ type LoadOptions struct {
 	// them: toolset name → tool key → fields (see Override.ResponseFields).
 	SelectionDepth, MaxFields int
 	ResponseFields            map[string]map[string][]string
-	Endpoint                  string // the API's endpoint, recorded in the manifest
+	Endpoint                  string // the API's endpoint, recorded in the manifest; a HAR capture is scrubbed for it ("" surveys its origins)
+	// HAR: the path-templating version (0 is LatestHARTemplating) and the
+	// param patterns ("/users/{}") that turn literal segments into params.
+	HARTemplating int
+	HARParams     []string
 	// Trusted parses in this process, ONLY for input you trust: a parser
 	// panic on a parser goroutine would crash the program. The default
 	// (false) parses in the child.

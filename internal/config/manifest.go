@@ -58,6 +58,9 @@ func (c *API) ParseRequest() core.LoadOptions {
 		r.SelectionDepth, r.MaxFields = g.SelectionDepth, g.MaxFields
 		r.ResponseFields = c.GraphQLResponseFields()
 	}
+	if c.HAR != nil {
+		r.HARTemplating, r.HARParams = c.HAR.Templating, c.HAR.Params
+	}
 	return r
 }
 

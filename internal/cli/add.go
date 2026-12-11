@@ -62,6 +62,7 @@ type addDeps struct {
 	out     io.Writer
 	stderr  io.Writer
 	confirm func(string) (bool, error)
+	ask     func(string) (string, error) // a line of text on the terminal; nil without one
 	parse   parseFunc
 	pick    func(context.Context, pickInput) (pickResult, error)
 	info    BuildInfo
@@ -89,7 +90,12 @@ store a keyring value with plugit auth. The Authorization --header, if one
 is given, is the credential, sent only to the pinned origin; otherwise the
 first --header is. Any other --header is a fixed header.
 
---format NAME skips format detection (openapi, postman, graphql-sdl,
+A HAR capture (a browser or proxy recording) keeps shapes only, never a
+captured value. Without --endpoint, plugit lists the origins it reached and
+asks which API to pin (its origin plus any base path); only that API's
+requests become tools, and nothing about the other origins is saved.
+
+--format NAME skips format detection (openapi, postman, har, graphql-sdl,
 graphql-introspection). --introspect treats the URL as a GraphQL endpoint:
 it is pinned, and the standard introspection query is POSTed there (with
 the credential) instead of reading a schema file.`,
@@ -109,6 +115,7 @@ the credential) instead of reading a schema file.`,
 				out:      cmd.OutOrStdout(),
 				stderr:   cmd.ErrOrStderr(),
 				confirm:  terminalConfirm(cmd),
+				ask:      terminalAsk(cmd),
 				parse:    core.Load,
 				info:     info,
 				resolver: secrets.NewResolver(),
@@ -134,7 +141,7 @@ the credential) instead of reading a schema file.`,
 	fl.StringSliceVar(&s.paths, "paths", nil, "with --from-run: only these path prefixes or globs")
 	fl.IntVar(&s.maxTools, "max-tools", defaultMaxTools, "with --from-run: refuse more tools than this")
 	fl.BoolVar(&s.yes, "yes", false, "pin the spec's server as the base URL without asking")
-	fl.StringVar(&s.format, "format", "", "source format, skipping detection: openapi, postman, graphql-sdl or graphql-introspection")
+	fl.StringVar(&s.format, "format", "", "source format, skipping detection: openapi, postman, har, graphql-sdl or graphql-introspection")
 	fl.BoolVar(&s.introspect, "introspect", false, "GraphQL: the URL is the endpoint; pin it and fetch the schema by introspection")
 	return cmd
 }
@@ -234,6 +241,9 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 		Policy:   config.Policy{Mode: mode},
 		Toolsets: map[string]config.Toolset{defaultToolset: ts},
 	}
+	if m.Format == formatHAR {
+		cfg.HAR = &config.HARConfig{Templating: core.LatestHARTemplating}
+	}
 	if cfg.Network.Timeout == 0 {
 		cfg.Network.Timeout = config.DefaultTimeout
 	}
@@ -306,15 +316,26 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 	// No config exists yet: the parse request comes from the flags.
 	req := core.LoadOptions{Format: s.format, Prefix: s.prefix, AllowUnsafePaths: s.allowInsecure, Endpoint: s.baseURL}
 	if !s.introspect {
-		data, sum, err := core.FetchSpec(ctx, s.spec, core.NetworkOptions{AllowPrivate: s.allowPrivate})
+		if s.baseURL != "" {
+			if _, err := validateBaseURL(s.baseURL, "--endpoint"); err != nil {
+				return addSource{}, err
+			}
+		}
+		data, sum, err := fetchSource(ctx, s.spec, s.format, s.allowPrivate)
 		if err != nil {
 			return addSource{}, err
 		}
-		res, err := d.parse(ctx, data, req)
+		res, used, err := parseSource(ctx, d.parse, data, req, func(origins []core.HAROrigin, list string) (string, error) {
+			return askHAREndpoint(s.yes, d.ask, d.stderr, origins, list)
+		})
 		if err != nil {
 			return addSource{}, err
 		}
-		return addSource{snapshot: res.SnapshotFor(data), sha256: sum, m: res.Manifest, advice: res.Advice, req: req}, nil
+		src := addSource{snapshot: res.SnapshotFor(data), sha256: sum, m: res.Manifest, advice: res.Advice, req: used}
+		if used.Endpoint != req.Endpoint {
+			src.endpoint = used.Endpoint // chosen from the survey: already pinned
+		}
+		return src, nil
 	}
 
 	if s.format != "" && s.format != formatIntrospection {
@@ -403,6 +424,9 @@ func pickerLint(api config.API, ts string, tools []model.Tool) func(config.Tools
 // saveAPIFiles writes the snapshot and manifest first and plugit.yaml last:
 // its presence is what makes the API exist.
 func saveAPIFiles(p config.Paths, cfg *config.API, snapshot []byte, m *model.Manifest, parser string) error {
+	if err := checkSnapshot(cfg, m, snapshot); err != nil {
+		return err
+	}
 	dir, err := p.APIDir(cfg.Name)
 	if err != nil {
 		return err
@@ -467,63 +491,4 @@ func initialSelection(tools []model.Tool, mode string) config.Toolset {
 		ts.Tools[string(t.Key)] = config.ToolOverride{}
 	}
 	return ts
-}
-
-// pinBaseURL picks the base URL to pin: --endpoint, or the spec's single
-// server after the user confirms it (SPEC T3).
-func pinBaseURL(s addSettings, servers []string, confirm func(string) (bool, error)) (string, error) {
-	if s.baseURL != "" {
-		u, err := validateBaseURL(s.baseURL, "--endpoint")
-		if err != nil {
-			return "", err
-		}
-		return u.String(), nil
-	}
-	u, err := chooseBaseURL("", servers, false)
-	if err != nil {
-		return "", err
-	}
-	if s.yes {
-		return u.String(), nil
-	}
-	if confirm == nil {
-		return "", fmt.Errorf("the spec's server is %s: confirm it with --yes, or pass --endpoint", u)
-	}
-	ok, err := confirm(fmt.Sprintf("Pin endpoint %s? Credentials will only ever be sent there.", u))
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", errors.New("endpoint not confirmed: pass --endpoint to pin a different one")
-	}
-	return u.String(), nil
-}
-
-// credentialConfig turns --header and --fixed flags into config: the
-// credential header (credentialHeader: Authorization if given, else the
-// first) becomes the auth credential (SPEC §9 item 4), any others fixed
-// headers.
-func credentialConfig(headerFlags, fixedFlags []string) (config.Auth, []config.Fixed, error) {
-	auth := config.Auth{Type: config.AuthNone}
-	headers, err := parseHeaderFlags(headerFlags)
-	if err != nil {
-		return auth, nil, err
-	}
-	fixedRefs, err := parseFixedFlags(fixedFlags)
-	if err != nil {
-		return auth, nil, err
-	}
-	var fixed []config.Fixed
-	ci := credentialHeader(headers)
-	for i, h := range headers {
-		if i == ci {
-			auth = config.Auth{Type: config.AuthHeader, Header: h.name, Secret: h.ref.String()}
-			continue
-		}
-		fixed = append(fixed, config.Fixed{Name: h.name, In: "header", Value: h.ref.String()})
-	}
-	for _, f := range fixedRefs {
-		fixed = append(fixed, config.Fixed{Name: f.name, Value: f.ref.String()})
-	}
-	return auth, fixed, nil
 }

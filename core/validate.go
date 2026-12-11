@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/swayam5342/plugit/core/internal/httpx"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/schema"
 )
 
@@ -134,6 +135,9 @@ func checkNetwork(o NetworkOptions) error {
 	}
 	if o.MaxResponseBytes < 0 || o.MaxResponseBytes > maxResponseBytes {
 		return fmt.Errorf("NetworkOptions: MaxResponseBytes must be between 0 (the default) and %d", maxResponseBytes)
+	}
+	if o.MaxSpecBytes < 0 || o.MaxSpecBytes > har.MaxInputBytes {
+		return fmt.Errorf("NetworkOptions: MaxSpecBytes must be between 0 (the default) and %d", har.MaxInputBytes)
 	}
 	return nil
 }

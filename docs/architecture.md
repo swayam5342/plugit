@@ -162,11 +162,14 @@ server, credential, recorder and rate limit per tenant.
 
 | Name | What it does |
 |---|---|
-| `FetchSpec` | Reads an API description from an http(s) URL (through the hardened client) or a local file. Returns the bytes and their SHA-256. The bytes are untrusted: hand them to `Load` |
+| `FetchSpec` | Reads an API description from an http(s) URL (through the hardened client) or a local file. Returns the bytes and their SHA-256. The bytes are untrusted: hand them to `Load`. `NetworkOptions.MaxSpecBytes` is its size cap (20 MiB when zero, at most 256 MiB); over it the error is `ErrSpecTooLarge` |
+| `MaxSpecBytes` | The `FetchSpec` cap for a source: 256 MiB for a HAR capture (format `har`, or a file or URL path ending `.har` in any case), else 20 MiB |
 | `Load` | Parses OpenAPI 3.x, Swagger 2.0, a Postman collection, a HAR capture, a GraphQL SDL schema or an introspection result into a `LoadResult`, in the parse child (section 3). A HAR capture is scrubbed to a value-free shapes document first: that is `LoadResult.Snapshot`, and it re-loads only for the same `Endpoint` |
 | `LoadResult` | The `model.Manifest`, the `Snapshot` to save instead of the input when the format scrubs it (`nil` keeps the input), and `Advice`: hints to print, never to save or send to the model |
 | `LoadResult.SnapshotFor` | What to save as the input's snapshot: `Snapshot`, or the input itself when it is `nil` |
-| `LoadOptions` | The format (`""` detects it), the tool-name prefix, GraphQL selection settings and response fields, the endpoint to record, `Trusted`, and the `Runner` |
+| `LoadOptions` | The format (`""` detects it), the tool-name prefix, GraphQL selection settings and response fields, the endpoint to record (a HAR capture is scrubbed for it; `""` gives a survey of its origins), the HAR templating version and param patterns, `Trusted`, and the `Runner` |
+| `LatestHARTemplating` | The newest HAR path-templating version (`LoadOptions.HARTemplating`; 0 means it). Record the version a capture was templated with and keep it until the user opts in |
+| `ReadHARShapes`, `HARShapes`, `HAROrigin` | Decodes a HAR shapes document (`LoadResult.Snapshot`): the endpoint it was scrubbed for, or for a survey the origins with request counts (origin `""` counts the requests to origins past the survey's limit). A raw capture is an error, so an app can check what it saves |
 | `LoadOptions.CacheKey` | Identifies what the options parse to, so a manifest can be cached by the input's hash and this key |
 | `ParseRunner` | How the parse child is started: the executable, arguments, environment, timeout and output cap |
 | `FormatNames` | The `LoadOptions.Format` values for a protocol, in detection order |
@@ -241,6 +244,7 @@ app can check its own settings first and name the bad field.
 | `CheckRate` | Is the string a rate limit: `N/sec`, `N/min` or `N/hour` |
 | `CheckProtocol` | Does this build serve the protocol (otherwise the error wraps `ErrProtocolUnsupported`) |
 | `CheckResponseFields` | Is the list an `Override`'s response fields |
+| `CheckHARParams` | Are the strings HAR param patterns (`LoadOptions.HARParams`): each a `/`-rooted path of literal segments and `{}`, with at least one `{}`. The same rule `Load` applies; errors wrap `ErrHARParamPattern` and never echo a pattern |
 | `ValidToolName` | May the string be a tool name |
 | `MaxNameLen`, `MaxDescription` | The longest tool name, and the longest description in runes |
 | `IsForbiddenHeader` | Is the header one plugit sets itself and never takes as a fixed param or argument (auth, cookies, hop-by-hop, `Host`, `Proxy-*`, `X-Forwarded-*`) |
@@ -294,6 +298,9 @@ broken one is `ErrInvalidSpec`; anything else forced through
 | `ErrHAREndpointMismatch` | A HAR shapes snapshot was scrubbed for another endpoint than `LoadOptions.Endpoint`, or is a survey: re-run `plugit sync`, which re-reads the capture. Matches no other spec error |
 | `ErrHARRetemplateNeedsCapture` | A HAR shapes snapshot was templated with another version or other param patterns: that needs the raw capture. Matches no other spec error |
 | `ErrHARTemplatingVersion` | A HAR templating version this build doesn't know. Matches no other spec error |
+| `ErrHARParamPattern` | A HAR param pattern isn't a `/`-rooted path of literal segments and `{}` with at least one `{}`. A bad request, not a bad input: matches no spec error |
+| `ErrHAREndpoint` | `LoadOptions.Endpoint` isn't one a HAR capture can be scrubbed for: it must be `http(s)://host[:port][/base/path]` with no query, fragment or userinfo. Matches no spec error |
+| `ErrSpecTooLarge` | `FetchSpec` read more than its cap (`NetworkOptions.MaxSpecBytes`) |
 
 ### Contracts for the interfaces you implement
 

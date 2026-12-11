@@ -34,6 +34,7 @@ import (
 	"github.com/swayam5342/plugit/core/internal/policy"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
+	"github.com/swayam5342/plugit/core/internal/spec"
 	"github.com/swayam5342/plugit/core/model"
 )
 
@@ -111,4 +112,15 @@ var (
 	// ErrHARTemplatingVersion: a HAR templating version this build doesn't
 	// know.
 	ErrHARTemplatingVersion = har.ErrTemplatingVersion
+	// ErrHARParamPattern: a HAR param pattern (LoadOptions.HARParams) is not
+	// a "/"-rooted path of literal segments and {}, with at least one {}.
+	// CheckHARParams and Load return it; it matches no spec error.
+	ErrHARParamPattern = har.ErrParamPattern
+	// ErrHAREndpoint: LoadOptions.Endpoint isn't one a HAR capture can be
+	// scrubbed for: it must be http(s)://host[:port][/base/path] with no
+	// query, fragment or userinfo. It matches no spec error.
+	ErrHAREndpoint = har.ErrEndpoint
+	// ErrSpecTooLarge: FetchSpec read more than its cap
+	// (NetworkOptions.MaxSpecBytes).
+	ErrSpecTooLarge = spec.ErrTooLarge
 )

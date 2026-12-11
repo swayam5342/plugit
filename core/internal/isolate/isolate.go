@@ -142,13 +142,17 @@ var errorKinds = []struct {
 	{"har-endpoint", har.ErrEndpointMismatch},
 	{"har-retemplate", har.ErrRetemplateNeedsCapture},
 	{"har-templating-version", har.ErrTemplatingVersion},
+	{"har-param-pattern", har.ErrParamPattern},
+	{"har-endpoint-invalid", har.ErrEndpoint},
 }
 
 // notInvalid are the refusals that aren't malformed input: an unsupported
-// format or version, or a HAR snapshot that needs re-reading the capture.
+// format or version, a HAR snapshot that needs re-reading the capture, or a
+// bad HAR endpoint or param pattern (the request's fault, not the input's).
 var notInvalid = []error{
 	ingest.ErrUnsupportedFormat, openapi.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec,
 	har.ErrUnsupportedHAR, har.ErrEndpointMismatch, har.ErrRetemplateNeedsCapture, har.ErrTemplatingVersion,
+	har.ErrParamPattern, har.ErrEndpoint,
 }
 
 // Dispatch parses data with the module's formats in this process: the

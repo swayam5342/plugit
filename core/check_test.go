@@ -96,9 +96,11 @@ func TestSettingChecksMatchLibrary(t *testing.T) {
 // Runner, which change where the parse runs, not its result.
 func TestLoadOptionsCacheKey(t *testing.T) {
 	o := LoadOptions{Format: "graphql-sdl", Prefix: "gh", AllowUnsafePaths: true, SelectionDepth: 3, MaxFields: 50,
-		ResponseFields: map[string]map[string][]string{"default": {"query user": {"id"}}}, Endpoint: "https://api.example.test/graphql"}
+		ResponseFields: map[string]map[string][]string{"default": {"query user": {"id"}}}, Endpoint: "https://api.example.test/graphql",
+		HARTemplating: 1, HARParams: []string{"/users/{}"}}
 	want, err := ingest.Request{Format: o.Format, Options: ingest.Options{Prefix: o.Prefix, AllowUnsafePaths: true,
-		SelectionDepth: 3, MaxFields: 50, ResponseFields: o.ResponseFields, Endpoint: o.Endpoint}}.SHA256()
+		SelectionDepth: 3, MaxFields: 50, ResponseFields: o.ResponseFields, Endpoint: o.Endpoint,
+		HARTemplating: 1, HARParams: o.HARParams}}.SHA256()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +115,40 @@ func TestLoadOptionsCacheKey(t *testing.T) {
 	o.Prefix = "other"
 	if other, _ := o.CacheKey(); other == want {
 		t.Error("a different prefix kept the cache key")
+	}
+}
+
+// CheckHARParams is the check the HAR scrub applies to param patterns: an
+// app validates its config with it before any parse, so the two never
+// disagree. Errors wrap ErrHARParamPattern and never echo a pattern.
+func TestCheckHARParams(t *testing.T) {
+	many := make([]string, 257)
+	for i := range many {
+		many[i] = "/a/{}"
+	}
+	for _, tc := range []struct {
+		params []string
+		ok     bool
+	}{
+		{nil, true},
+		{[]string{"/users/{}"}, true},
+		{[]string{"/users/{}/settings", "/{}"}, true},
+		{[]string{"users/{}"}, false},
+		{[]string{"/"}, false},
+		{[]string{"/users/me"}, false},
+		{[]string{"/users/{id}"}, false},
+		{[]string{"/users//{}"}, false},
+		{[]string{"/users/alice@x.test/{}"}, false},
+		{[]string{"/users/{}", "/secret-0123456789abcdef0123456789abcdef/{}"}, false},
+		{many, false},
+	} {
+		err := CheckHARParams(tc.params)
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrHARParamPattern)) {
+			t.Errorf("CheckHARParams(%q) = %v, want ok=%v", tc.params, err, tc.ok)
+		}
+		if err != nil && (strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "0123456789abcdef")) {
+			t.Errorf("CheckHARParams echoes a pattern: %v", err)
+		}
 	}
 }
 

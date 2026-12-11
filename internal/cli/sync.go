@@ -26,11 +26,14 @@ type syncSettings struct {
 	toolset string
 	yes     bool
 	addNew  bool
-	out     io.Writer
-	stderr  io.Writer
-	parse   parseFunc
-	info    BuildInfo
-	review  func(ctx context.Context, in tui.SyncInput) ([]model.OpKey, error)
+	// retemplate moves a HAR capture to the latest path templating
+	// (otherwise sync keeps the stored har.templating).
+	retemplate bool
+	out        io.Writer
+	stderr     io.Writer
+	parse      parseFunc
+	info       BuildInfo
+	review     func(ctx context.Context, in tui.SyncInput) ([]model.OpKey, error)
 	// resolver and keyring resolve the credential when sync re-introspects
 	// (nil: the real environment and keyring).
 	resolver *secrets.Resolver
@@ -55,7 +58,10 @@ plugit edit). The pinned endpoint is never changed, whatever the new spec's
 servers say (SPEC T3).
 
 On a terminal a review screen lets you pick which new operations to add.
-Otherwise pass --yes (and --add-new to add every new operation).`,
+Otherwise pass --yes (and --add-new to add every new operation).
+
+A HAR capture is re-read and scrubbed again for the pinned endpoint, with
+the stored har.templating; --retemplate moves it to the latest version.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := g.paths()
@@ -79,6 +85,7 @@ Otherwise pass --yes (and --add-new to add every new operation).`,
 	f.StringVar(&s.toolset, "toolset", defaultToolset, "toolset that new operations are added to")
 	f.BoolVar(&s.yes, "yes", false, "apply without the review screen")
 	f.BoolVar(&s.addNew, "add-new", false, "with --yes, add every new operation to the toolset")
+	f.BoolVar(&s.retemplate, "retemplate", false, "HAR: re-template the capture's paths with the latest templating version")
 	return cmd
 }
 
@@ -92,9 +99,24 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		return fmt.Errorf("toolset name: %w", err)
 	}
 	logger := slog.New(slog.NewTextHandler(s.stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if s.retemplate && cfg.Source.Format != formatHAR {
+		return fmt.Errorf("--retemplate applies only to an API added from a HAR capture; %s's source.format is %q", name, cfg.Source.Format)
+	}
 	old, err := loadManifest(ctx, p, cfg, runDeps{parse: s.parse, info: s.info}, logger)
+	// A HAR snapshot that no longer matches plugit.yaml (endpoint or
+	// templating changed) is what sync is for: re-read the capture, and
+	// compare against nothing.
+	stale := harStale(err)
+	if stale {
+		_, _ = fmt.Fprintln(s.stderr, "note: the saved capture doesn't match plugit.yaml; re-reading it (every operation shows as new)")
+		old, err = &model.Manifest{Protocol: model.REST, Format: formatHAR}, nil
+	}
 	if err != nil {
 		return err
+	}
+	retemplate := s.retemplate && cfg.HAR != nil && cfg.HAR.Templating != core.LatestHARTemplating
+	if s.retemplate {
+		cfg.HAR.Templating = core.LatestHARTemplating // validation guarantees the section for a HAR source
 	}
 
 	var data []byte
@@ -104,12 +126,12 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		// it again instead of downloading it as a spec file.
 		data, sum, err = introspectAPI(ctx, p, cfg, runDeps{resolver: s.resolver, keyring: s.keyring, info: s.info}, logger)
 	} else {
-		data, sum, err = core.FetchSpec(ctx, cmp.Or(s.spec, cfg.Source.URL), core.NetworkOptions{AllowPrivate: cfg.Network.AllowPrivate})
+		data, sum, err = fetchSource(ctx, cmp.Or(s.spec, cfg.Source.URL), cfg.Source.Format, cfg.Network.AllowPrivate)
 	}
 	if err != nil {
 		return err
 	}
-	if sum == cfg.Source.SHA256 {
+	if sum == cfg.Source.SHA256 && !stale && !retemplate {
 		_, err := fmt.Fprintf(s.out, "%s is up to date: the spec hasn't changed.\n", name)
 		return err
 	}
@@ -126,6 +148,9 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		return err
 	}
 	updated := res.Manifest
+	if updated.Format == formatHAR && len(updated.Tools) == 0 {
+		return fmt.Errorf("no requests in %s's new capture matched its endpoint %s; nothing changed", name, cfg.Endpoint)
+	}
 	printAdvice(s.stderr, res.Advice)
 	if cfg.Source.Format == "" {
 		// A config from before M8 (no source.format): the format was

@@ -120,8 +120,19 @@ func TestFetchSpec(t *testing.T) {
 	if err != nil || string(data) != `{"openapi":"3.0.3"}` || len(sum) != 64 {
 		t.Errorf("FetchSpec = %q %q %v (the BOM is dropped, the sum is of the bytes as read)", data, sum, err)
 	}
-	if _, _, err := core.FetchSpec(t.Context(), up.URL, core.NetworkOptions{AllowPrivate: true, MaxResponseBytes: 4}); err == nil {
-		t.Error("FetchSpec ignored MaxResponseBytes")
+	if _, _, err := core.FetchSpec(t.Context(), up.URL, core.NetworkOptions{AllowPrivate: true, MaxSpecBytes: 4}); !errors.Is(err, core.ErrSpecTooLarge) {
+		t.Errorf("FetchSpec over MaxSpecBytes = %v, want ErrSpecTooLarge", err)
+	}
+	// MaxSpecBytes is the spec cap, up to a HAR capture's; MaxResponseBytes
+	// is for API responses and doesn't cap a spec.
+	if _, _, err := core.FetchSpec(t.Context(), up.URL, core.NetworkOptions{AllowPrivate: true, MaxSpecBytes: 256<<20 + 1}); err == nil {
+		t.Error("FetchSpec took a MaxSpecBytes over the HAR cap")
+	}
+	if _, _, err := core.FetchSpec(t.Context(), up.URL, core.NetworkOptions{AllowPrivate: true, MaxSpecBytes: 256 << 20}); err != nil {
+		t.Errorf("FetchSpec with MaxSpecBytes at the HAR cap: %v", err)
+	}
+	if _, _, err := core.FetchSpec(t.Context(), up.URL, core.NetworkOptions{AllowPrivate: true, MaxResponseBytes: 4}); err != nil {
+		t.Errorf("FetchSpec applied MaxResponseBytes to the spec: %v", err)
 	}
 	if _, _, err := core.FetchSpec(t.Context(), up.URL, core.NetworkOptions{AllowPrivate: true, Timeout: time.Hour}); err == nil {
 		t.Error("FetchSpec took a timeout over the limit")
@@ -135,6 +146,32 @@ func TestFetchSpec(t *testing.T) {
 	}
 	if _, _, err := core.FetchSpec(t.Context(), "file://"+file, core.NetworkOptions{}); err == nil {
 		t.Error("FetchSpec accepted a file:// URL")
+	}
+}
+
+// MaxSpecBytes is SPEC P4's cap: 256 MB for a HAR capture (--format har, or
+// a file or URL path ending .har in any case), 20 MiB for anything else.
+func TestMaxSpecBytes(t *testing.T) {
+	const harCap, specCap = 256 << 20, 20 << 20
+	for _, tc := range []struct {
+		source, format string
+		want           int64
+	}{
+		{"capture.har", "", harCap},
+		{`C:\captures\Shop.HAR`, "", harCap},
+		{"/captures/shop.Har", "", harCap},
+		{"https://example.test/exports/shop.har?sig=x", "", harCap},
+		{"https://example.test/exports/shop.json?name=x.har", "", specCap},
+		{"https://example.test/shop.har#x", "", harCap},
+		{"capture.json", "har", harCap},
+		{"capture.json", "", specCap},
+		{"openapi.yaml", "openapi", specCap},
+		{"capture.har.json", "", specCap},
+		{"", "", specCap},
+	} {
+		if got := core.MaxSpecBytes(tc.source, tc.format); got != tc.want {
+			t.Errorf("MaxSpecBytes(%q, %q) = %d, want %d", tc.source, tc.format, got, tc.want)
+		}
 	}
 }
 
