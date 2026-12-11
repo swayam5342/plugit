@@ -9,13 +9,15 @@ import (
 	"github.com/swayam5342/plugit/core/internal/ingest"
 )
 
-// scrubMarker prefixes every fuzzed value FuzzScrubNoValues plants.
+// scrubMarker prefixes every fuzzed value FuzzScrubNoValues plants; the
+// output is checked for it in any case.
 const scrubMarker = "zqV"
 
 // FuzzScrubNoValues (T20): a fuzzed value planted as a header, cookie,
 // query, JSON body or response-body value, or as a non-literal path
 // segment, never reaches Scrub's output, advice or error, for a scrub or a
-// survey.
+// survey. The scrub keeps both operations (the GET one unless its path is
+// over maxPathBytes), so no placement passes by being dropped.
 func FuzzScrubNoValues(f *testing.F) {
 	for _, s := range []string{"", "x", "a b/c?d#e", `"}]}`, "@example.test", "%40", "..", "{}", "\x00\xff", "eyJhbGciOiJIUzI1NiJ9.e30.x", strings.Repeat("ab", 1500)} {
 		f.Add(s)
@@ -44,8 +46,22 @@ func FuzzScrubNoValues(f *testing.F) {
 				t.Fatalf("%q: a valid capture was refused: %v", ep, err) // also keeps the property from passing vacuously
 			}
 			all := string(out) + strings.Join(adv, "\n")
-			if strings.Contains(all, scrubMarker) {
+			if strings.Contains(strings.ToLower(all), strings.ToLower(scrubMarker)) {
 				t.Fatalf("%q: a planted value survived:\n%s", ep, all)
+			}
+			if ep == "" {
+				continue
+			}
+			u, err := url.Parse(apiEndpoint + "/items/" + seg)
+			wantGet := err == nil && len(u.EscapedPath()) <= maxPathBytes
+			var get, post bool
+			for _, op := range decodeOut(t, out).Operations {
+				key := op.Method + " " + op.Path // string keys keep net/http out of this package
+				get = get || strings.HasPrefix(key, "GET /items/{")
+				post = post || key == "POST /items"
+			}
+			if get != wantGet || !post {
+				t.Fatalf("operations GET /items/{...} %v (want %v), POST /items %v (want true):\n%s", get, wantGet, post, out)
 			}
 		}
 	})

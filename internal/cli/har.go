@@ -57,7 +57,7 @@ func forceHAR(format string, data []byte) (_ string, forced bool) {
 
 // forcedHARError says why a parse forceHAR forced was read as a HAR.
 func forcedHARError(err error) error {
-	return fmt.Errorf("read as a HAR capture because it is over 20 MiB and named .har: %w", err)
+	return fmt.Errorf("read as a HAR capture because it is over %d MiB and named .har: %w", core.MaxSpecBytes("", "")>>20, err)
 }
 
 // chooseFunc picks the endpoint to scrub a HAR capture for from its survey:

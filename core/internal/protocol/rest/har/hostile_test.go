@@ -22,6 +22,12 @@ var hostileValues = []string{
 	"192.0.2.1",
 }
 
+// tokenPaths are the templates of secrets.har's path tokens (JWT, base64url
+// session ID, ghp_, email with @ and %40). Each is captured once under its
+// own literal, so only the literal rule, never the vary-merge, makes the
+// param.
+var tokenPaths = []string{"/jwt/{jwt_id}", "/sid/{sid_id}/refresh", "/gh/{gh_id}/repos", "/mail/{mail_id}/inbox", "/mailenc/{mailenc_id}/outbox"}
+
 // TestScrubHostileValues (T20): the JWT, base64url, ghp_ and email path
 // segments become params, and no listed value, raw or escaped, reaches a
 // scrub or a survey.
@@ -49,8 +55,8 @@ func TestScrubHostileValues(t *testing.T) {
 		if ep == "" {
 			continue
 		}
-		for _, p := range []string{`"path":"/sessions/{sessions_id}"`, `"path":"/users/{users_id}/profile","count":3`} {
-			if !strings.Contains(string(out), p) {
+		for _, p := range tokenPaths {
+			if !strings.Contains(string(out), `"path":"`+p+`","count":1`) {
 				t.Errorf("no %s: %s", p, out)
 			}
 		}
@@ -79,6 +85,9 @@ func largeHAR(entries, body int) []byte {
 // capture of 5,500 entries scrubs inside the child timeout, keeping the
 // first MaxEntries.
 func TestScrubLargeHARWithinBudget(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a wall-clock bound, slow and over 1 GB under -race; CI's race-off step runs it")
+	}
 	if testing.Short() {
 		t.Skip("builds a 200 MB capture")
 	}
@@ -86,10 +95,7 @@ func TestScrubLargeHARWithinBudget(t *testing.T) {
 	if len(data) < 190<<20 || len(data) > MaxInputBytes {
 		t.Fatalf("capture is %d MiB, want about 200", len(data)>>20)
 	}
-	budget := 10 * time.Second
-	if raceEnabled {
-		budget *= 5
-	}
+	const budget = 10 * time.Second
 	start := time.Now()
 	out, _, err := Scrub(data, ingest.Options{Endpoint: apiEndpoint})
 	elapsed := time.Since(start)
