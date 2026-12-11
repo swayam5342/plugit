@@ -18,7 +18,8 @@ import (
 	"github.com/swayam5342/plugit/internal/tui"
 )
 
-const usersYAML = `version: 1
+// meYAML is an OpenAPI API with an override on a fixed resource.
+const meYAML = `version: 1
 name: pets
 source: {url: https://example.test/openapi.yaml}
 endpoint: %s
@@ -26,55 +27,59 @@ network: {allow_private: true}
 toolsets:
   default:
     tools:
-      "GET /users/alice": {name: get_alice, description: Fetch Alice., policy: deny, rate_limit: 1/min}
-  careful:
-    tools:
-      "GET /users/alice": {policy: confirm}
+      "GET /users/me": {name: get_me, policy: allow}
 `
 
-const usersSpecV1 = `openapi: 3.0.3
+const meSpecV1 = `openapi: 3.0.3
 info: {title: Users, version: '1'}
 paths:
-  /users/alice:
+  /users/me:
     get:
-      operationId: getAlice
+      operationId: getMe
       responses: {'200': {description: ok}}
 `
 
-// usersSpecV2 is the capture re-templated: /users/alice became a param.
-const usersSpecV2 = `openapi: 3.0.3
+// meSpecV2 drops /users/me and adds /users/{id}: a new operation whose
+// user the model picks, not the old one renamed.
+const meSpecV2 = `openapi: 3.0.3
 info: {title: Users, version: '2'}
 paths:
-  /users/{users_id}:
+  /users/{id}:
     get:
       operationId: getUser
       parameters:
-        - {name: users_id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: string}}
       responses: {'200': {description: ok}}
 `
 
 const (
-	aliceKey = "GET /users/alice"
-	usersKey = "GET /users/{users_id}"
+	aliceKey = aliceSettings
+	usersKey = userSettings
 )
 
-func setupRenameAPI(t *testing.T) config.Paths {
+// setupRenameAPI adds usersCapture (an override on the alice tool in
+// default and in careful) and returns a newer capture of the same API in
+// which three users vary, so templating turns the name into a param.
+func setupRenameAPI(t *testing.T) (config.Paths, string) {
 	t.Helper()
-	p := setupAPI(t, "https://api.example.test")
-	cfgPath, _ := p.APIConfig("pets")
-	if err := config.WriteFileAtomic(cfgPath, fmt.Appendf(nil, usersYAML, "https://api.example.test")); err != nil {
+	p, _ := addUsersHAR(t)
+	cfg, err := config.LoadAPI(p, "pets")
+	if err != nil {
 		t.Fatal(err)
 	}
-	writeSnapshot(t, p, usersSpecV1)
-	return p
+	cfg.Toolsets["careful"] = config.Toolset{Tools: map[string]config.ToolOverride{aliceKey: {Policy: "confirm"}}}
+	if err := config.SaveAPI(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	return p, captureOf(t, "/users/alice/settings", "/users/bob/settings", "/users/carol/settings", "/health")
 }
 
 func TestSyncAdoptRekeysOverride(t *testing.T) {
-	p := setupRenameAPI(t)
+	p, capture := setupRenameAPI(t)
 	before := toolsetsOf(t, p)
 	out := &bytes.Buffer{}
 	s := syncDeps(out)
-	s.spec, s.yes = writeSpec(t, usersSpecV2), true
+	s.spec, s.yes = capture, true
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
 		t.Fatalf("sync: %v\n%s", err, out)
 	}
@@ -87,7 +92,7 @@ func TestSyncAdoptRekeysOverride(t *testing.T) {
 			t.Errorf("%s: moved override = %+v, want %+v", name, got, ts.Tools[aliceKey])
 		}
 	}
-	if want := "renamed: GET /users/alice → GET /users/{users_id} (toolsets: careful, default)"; !strings.Contains(out.String(), want) {
+	if want := "renamed: " + aliceKey + " → " + usersKey + " (toolsets: careful, default)"; !strings.Contains(out.String(), want) {
 		t.Errorf("output missing %q:\n%s", want, out)
 	}
 	if strings.Contains(out.String(), "+ "+usersKey) || strings.Contains(out.String(), "- "+aliceKey) {
@@ -116,13 +121,13 @@ func missingAfterSync(t *testing.T, p config.Paths, ts string) []model.OpKey {
 
 func TestSyncRekeyNeedsConfirmation(t *testing.T) {
 	t.Run("text mode without --yes changes nothing", func(t *testing.T) {
-		p := setupRenameAPI(t)
+		p, capture := setupRenameAPI(t)
 		cfgPath, _ := p.APIConfig("pets")
 		before, _ := os.ReadFile(cfgPath)
 		out := &bytes.Buffer{}
 		s := syncDeps(out)
-		s.spec = writeSpec(t, usersSpecV2)
-		if err := syncAPI(t.Context(), p, "pets", s); err == nil || !strings.Contains(err.Error(), "--yes") {
+		s.spec = capture
+		if err := syncAPI(t.Context(), p, "pets", s); err == nil || !strings.Contains(err.Error(), "--yes also moves the toolset entries of every rename listed") {
 			t.Fatalf("err = %v", err)
 		}
 		if after, _ := os.ReadFile(cfgPath); !bytes.Equal(before, after) || !strings.Contains(out.String(), "renamed: ") {
@@ -130,10 +135,10 @@ func TestSyncRekeyNeedsConfirmation(t *testing.T) {
 		}
 	})
 	t.Run("no tick keeps the old key, listed as missing", func(t *testing.T) {
-		p := setupRenameAPI(t)
+		p, capture := setupRenameAPI(t)
 		before := toolsetsOf(t, p)
 		s := syncDeps(&bytes.Buffer{})
-		s.spec = writeSpec(t, usersSpecV2)
+		s.spec = capture
 		var seen tui.SyncInput
 		s.review = func(_ context.Context, in tui.SyncInput) (tui.SyncChoice, error) {
 			seen = in
@@ -153,17 +158,18 @@ func TestSyncRekeyNeedsConfirmation(t *testing.T) {
 		}
 	})
 	t.Run("a tick moves it", func(t *testing.T) {
-		p := setupRenameAPI(t)
+		p, capture := setupRenameAPI(t)
 		before := toolsetsOf(t, p)
 		s := syncDeps(&bytes.Buffer{})
-		s.spec = writeSpec(t, usersSpecV2)
+		s.spec = capture
 		s.review = func(_ context.Context, in tui.SyncInput) (tui.SyncChoice, error) {
 			return tui.SyncChoice{Rename: in.Diff.Renamed}, nil
 		}
 		if err := syncAPI(t.Context(), p, "pets", s); err != nil {
 			t.Fatal(err)
 		}
-		if got := toolsetsOf(t, p)["default"].Tools; !reflect.DeepEqual(got, map[string]config.ToolOverride{usersKey: before["default"].Tools[aliceKey]}) {
+		got := toolsetsOf(t, p)["default"].Tools
+		if _, ok := got[aliceKey]; ok || !reflect.DeepEqual(got[usersKey], before["default"].Tools[aliceKey]) {
 			t.Errorf("default after a ticked rename = %+v", got)
 		}
 		if got := missingAfterSync(t, p, "default"); len(got) != 0 {
@@ -180,7 +186,8 @@ func TestSyncDiffTextShowsRename(t *testing.T) {
 			{From: evil, To: "GET /users/{users_id}/x"},
 			{From: "GET /orgs/acme", To: "GET /orgs/{orgs_id}"},
 		}},
-		Listed: map[model.OpKey][]string{aliceKey: {"careful", "default"}, "GET /orgs/acme": {"default"}, "GET /orgs/{orgs_id}": {"default"}},
+		Listed:       map[model.OpKey][]string{aliceKey: {"careful", "default"}, "GET /orgs/acme": {"default"}, "GET /orgs/{orgs_id}": {"default"}},
+		AutoSelected: map[model.OpKey][]string{"GET /users/{users_id}/x": {"by-tag"}},
 	}
 	var out bytes.Buffer
 	if err := printSyncDiff(&out, "https://api.example.test", d, "", nil); err != nil {
@@ -188,8 +195,8 @@ func TestSyncDiffTextShowsRename(t *testing.T) {
 	}
 	o := out.String()
 	for _, want := range []string{
-		"renamed: GET /users/alice → GET /users/{users_id} (toolsets: careful, default)\n",
-		"renamed: GET /users/al]0;owned" + "ice → GET /users/{users_id}/x\n",
+		"renamed: " + aliceKey + " → " + usersKey + " (toolsets: careful, default)\n",
+		"renamed: GET /users/al]0;owned" + "ice → GET /users/{users_id}/x  ! served at once by by-tag (selected by tags or methods)\n",
 		"renamed: GET /orgs/acme → GET /orgs/{orgs_id} (toolsets: default; default already lists GET /orgs/{orgs_id}, so its entry for GET /orgs/acme stays)\n",
 	} {
 		if !strings.Contains(o, want) {
@@ -246,7 +253,51 @@ func TestApplyRenamesKeepsExistingTarget(t *testing.T) {
 	if got := cfg.Toolsets["other"].Tools; !reflect.DeepEqual(got, map[string]config.ToolOverride{usersKey: old}) {
 		t.Errorf("other = %+v", got)
 	}
+	if !reflect.DeepEqual(other.Tools, map[string]config.ToolOverride{aliceKey: old}) {
+		t.Errorf("the caller's map changed: %+v", other.Tools)
+	}
 	if got := cfg.Toolsets["unused"]; got.Tools != nil {
 		t.Errorf("a toolset without the key gained entries: %+v", got)
+	}
+}
+
+// An OpenAPI spec that drops /users/me and adds /users/{id} is a removal
+// and an addition, even with --yes: the allow override on the fixed
+// resource never moves to a user the model picks.
+func TestSyncOpenAPIIsNeverARename(t *testing.T) {
+	p := setupAPI(t, "https://api.example.test")
+	cfgPath, _ := p.APIConfig("pets")
+	if err := config.WriteFileAtomic(cfgPath, fmt.Appendf(nil, meYAML, "https://api.example.test")); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot(t, p, meSpecV1)
+	before := toolsetsOf(t, p)
+	out := &bytes.Buffer{}
+	s := syncDeps(out)
+	s.spec, s.yes = writeSpec(t, meSpecV2), true
+	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
+		t.Fatalf("sync: %v\n%s", err, out)
+	}
+	o := out.String()
+	if strings.Contains(o, "renamed: ") || !strings.Contains(o, "+ GET /users/{id}") || !strings.Contains(o, "- GET /users/me") {
+		t.Errorf("want a removal and an addition, no rename:\n%s", o)
+	}
+	if after := toolsetsOf(t, p); !reflect.DeepEqual(before, after) {
+		t.Errorf("toolsets changed:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+// A toolset that selects by tags serves a renamed tool's new key at once,
+// as it would an added one: syncDiff flags it.
+func TestSyncDiffFlagsAutoServedRename(t *testing.T) {
+	tl := func(path string) model.Tool {
+		return model.Tool{Key: model.NewOpKey("GET", path), Tags: []string{"users"}, Safety: model.ReadOnly, HTTP: &model.HTTPOp{Method: "GET", Path: path}}
+	}
+	old := &model.Manifest{Format: formatHAR, Tools: []model.Tool{tl("/users/alice")}}
+	updated := &model.Manifest{Format: formatHAR, Tools: []model.Tool{tl("/users/{users_id}")}}
+	cfg := config.API{Toolsets: map[string]config.Toolset{"by-tag": {IncludeTags: []string{"users"}}, "listed": {Tools: map[string]config.ToolOverride{"GET /other": {}}}}}
+	d := syncDiff(old, updated, cfg)
+	if len(d.Renamed) != 1 || !slices.Equal(d.AutoSelected["GET /users/{users_id}"], []string{"by-tag"}) {
+		t.Errorf("renamed %v, auto-selected %v", d.Renamed, d.AutoSelected)
 	}
 }

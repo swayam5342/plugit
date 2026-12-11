@@ -21,8 +21,9 @@ type SyncDiff struct {
 	// Listed names, per key, the toolsets that list it, sorted (for a
 	// rename, both its From and its To key).
 	Listed map[model.OpKey][]string
-	// AutoSelected names, per added key, the toolsets that serve it at once
-	// through include_tags or methods (no keys listed), sorted.
+	// AutoSelected names, per added key and per rename's To key, the
+	// toolsets that serve it at once through include_tags or methods (no
+	// keys listed), sorted.
 	AutoSelected map[model.OpKey][]string
 	// BaseURLListed reports whether the new spec still lists the endpoint.
 	BaseURLListed bool
@@ -126,7 +127,8 @@ func (s *SyncScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				s.selected[s.cursor] = !s.selected[s.cursor]
 			}
 		case "a", "n":
-			for i := range n {
+			// Added operations only: each rename needs its own tick (SPEC P3).
+			for i := range len(s.in.Diff.Added) {
 				s.selected[i] = msg.String() == "a"
 			}
 		case "pgdown":
@@ -214,6 +216,9 @@ func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 				}
 			}
 			add(box + safe(string(r.From)) + th.Dim.Render(" → ") + safe(string(r.To)) + note)
+			if auto := d.AutoSelected[r.To]; len(auto) > 0 {
+				add("      " + th.Warn.Render("served at once by "+safe(strings.Join(auto, ", "))+" (selected by tags or methods)"))
+			}
 		}
 		add("")
 	}
@@ -249,7 +254,11 @@ func (s *SyncScreen) View() tea.View {
 	w := max(s.width, 20)
 	d := s.in.Diff
 	title := th.Accent.Render("✦ ") + th.Title.Render("plugit") + th.Dim.Render(" · sync · ") + th.Title.Render(safe(s.in.API))
-	count := th.Dim.Render(fmt.Sprintf("+%d ~%d -%d", len(d.Added), len(d.Changed), len(d.Removed)))
+	counts := fmt.Sprintf("+%d ~%d -%d", len(d.Added), len(d.Changed), len(d.Removed))
+	if len(d.Renamed) > 0 {
+		counts += fmt.Sprintf(" →%d", len(d.Renamed))
+	}
+	count := th.Dim.Render(counts)
 	lines := th.box(w, th.Border, spread(title, count, w-4), th.Dim.Render("Review the new spec. Every override in plugit.yaml is kept."))
 
 	body, cur := s.body(w)

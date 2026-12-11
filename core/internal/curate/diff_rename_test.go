@@ -8,7 +8,8 @@ import (
 	"github.com/swayam5342/plugit/core/model"
 )
 
-func manifestOf(ts ...model.Tool) *model.Manifest { return &model.Manifest{Tools: ts} }
+// manifestOf is a HAR manifest: renames are a HAR re-template (SPEC P3/N4).
+func manifestOf(ts ...model.Tool) *model.Manifest { return &model.Manifest{Format: "har", Tools: ts} }
 
 func TestRenamesLiteralToParam(t *testing.T) {
 	keep := tool("GET", "/pets", "pets")
@@ -75,6 +76,9 @@ func TestRenamesNeedMatchingSegments(t *testing.T) {
 		"literal to another literal": {"/users/alice", "/users/bob"},
 		"param to literal":           {"/users/{id}", "/users/me"},
 		"partly templated segment":   {"/files/a.json", "/files/{name}.json"},
+		"empty trailing segment":     {"/users/", "/users/{id}"},
+		"root":                       {"/", "/{x}"},
+		"empty middle segment":       {"/a//b", "/a/{x}/b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := Diff(manifestOf(tool("GET", c[0], "a")), manifestOf(tool("GET", c[1], "a")))
@@ -111,5 +115,26 @@ func TestRenamesDeterministic(t *testing.T) {
 		if got := Diff(manifestOf(old...), manifestOf(updated...)).Renamed; !slices.Equal(got, want) {
 			t.Fatalf("shuffled input renamed %v, want %v", got, want)
 		}
+	}
+}
+
+// Only a HAR re-template is a rename: an OpenAPI spec that drops /users/me
+// and adds /users/{id} replaced a fixed resource with one the model picks,
+// so its override must not follow.
+func TestRenamesHAROnly(t *testing.T) {
+	for name, formats := range map[string][2]string{
+		"openapi":        {"openapi", "openapi"},
+		"postman":        {"postman", "postman"},
+		"openapi to har": {"openapi", "har"},
+		"har to openapi": {"har", "openapi"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old := &model.Manifest{Format: formats[0], Tools: []model.Tool{tool("GET", "/users/me", "me")}}
+			updated := &model.Manifest{Format: formats[1], Tools: []model.Tool{tool("GET", "/users/{id}", "u")}}
+			d := Diff(old, updated)
+			if len(d.Renamed) != 0 || !slices.Equal(keys(d.Removed), []model.OpKey{"GET /users/me"}) || !slices.Equal(keys(d.Added), []model.OpKey{"GET /users/{id}"}) {
+				t.Errorf("renamed %v, removed %v, added %v", d.Renamed, keys(d.Removed), keys(d.Added))
+			}
+		})
 	}
 }

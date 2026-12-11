@@ -13,7 +13,8 @@ import (
 )
 
 // syncDiff joins the manifest diff with cfg's toolsets: which
-// toolsets list each key (both keys of a rename), which serve a new key at once through
+// toolsets list each key (both keys of a rename), which serve a new key
+// (added, or a rename's new key) at once through
 // include_tags or methods, and whether the new spec still lists the
 // endpoint.
 func syncDiff(old, updated *model.Manifest, cfg config.API) tui.SyncDiff {
@@ -33,12 +34,22 @@ func syncDiff(old, updated *model.Manifest, cfg config.API) tui.SyncDiff {
 			}
 		}
 	}
+	// New keys: the added ones and every rename's To.
+	fresh := map[model.OpKey]*model.Tool{}
 	for _, a := range d.Added {
+		fresh[a.Key] = a.New
+	}
+	for _, r := range d.Renamed {
+		if i := slices.IndexFunc(updated.Tools, func(t model.Tool) bool { return t.Key == r.To }); i >= 0 {
+			fresh[r.To] = &updated.Tools[i]
+		}
+	}
+	for k, t := range fresh {
 		for _, name := range names {
 			ts := cfg.Toolsets[name]
 			// With no keys listed, Select picks exactly the tools the filters match.
-			if len(ts.Tools) == 0 && (len(ts.IncludeTags) > 0 || len(ts.Methods) > 0) && selects(*a.New, ts) {
-				d.AutoSelected[a.Key] = append(d.AutoSelected[a.Key], name)
+			if len(ts.Tools) == 0 && (len(ts.IncludeTags) > 0 || len(ts.Methods) > 0) && selects(*t, ts) {
+				d.AutoSelected[k] = append(d.AutoSelected[k], name)
 			}
 		}
 	}

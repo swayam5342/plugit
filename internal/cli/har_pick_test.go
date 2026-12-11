@@ -27,10 +27,20 @@ const (
 // usersCapture is a capture where one user's name is a path literal.
 func usersCapture(t *testing.T) string {
 	t.Helper()
+	return captureOf(t, "/users/alice/settings", "/health")
+}
+
+// captureOf is a capture of GET requests to usersHAREndpoint's paths.
+func captureOf(t *testing.T, paths ...string) string {
+	t.Helper()
 	entry := func(path string) string {
 		return fmt.Sprintf(`{"_resourceType":"xhr","request":{"method":"GET","url":"https://api.example.test%s","httpVersion":"http/2.0","headers":[{"name":"accept","value":"application/json"}],"queryString":[],"cookies":[],"headersSize":-1,"bodySize":0},"response":{"status":200,"statusText":"","httpVersion":"http/2.0","headers":[],"cookies":[],"content":{"size":2,"mimeType":"application/json","text":"{}"},"redirectURL":"","headersSize":-1,"bodySize":-1},"startedDateTime":"2026-01-01T00:00:02.000Z","time":20,"timings":{"send":0,"wait":19,"receive":1}}`, path)
 	}
-	har := `{"log":{"version":"1.2","creator":{"name":"test","version":"1"},"entries":[` + entry("/users/alice/settings") + "," + entry("/health") + `]}}`
+	entries := make([]string, len(paths))
+	for i, p := range paths {
+		entries[i] = entry(p)
+	}
+	har := `{"log":{"version":"1.2","creator":{"name":"test","version":"1"},"entries":[` + strings.Join(entries, ",") + `]}}`
 	path := filepath.Join(t.TempDir(), "users.har")
 	if err := os.WriteFile(path, []byte(har), 0o600); err != nil { // #nosec G703 -- a path in the test temp dir
 		t.Fatal(err)

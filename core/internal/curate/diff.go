@@ -24,9 +24,9 @@ type OpChange struct {
 // toolsets that serve each key.
 type ManifestDiff struct {
 	Added, Removed, Changed []OpChange
-	// Renamed pairs a removed REST key with the added key it became (a HAR
-	// re-template: /users/alice → /users/{users_id}), sorted by From. Its
-	// keys are in neither Added nor Removed (SPEC P3).
+	// Renamed pairs a removed key with the added key it became when a HAR
+	// capture was re-templated (/users/alice → /users/{users_id}), sorted
+	// by From. Its keys are in neither Added nor Removed (SPEC P3/N4).
 	Renamed                     []Rename
 	ServersBefore, ServersAfter []string
 	ServersChanged              bool
@@ -49,6 +49,9 @@ type FieldError struct {
 func (d ManifestDiff) Empty() bool {
 	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0 && len(d.Renamed) == 0 && !d.ServersChanged && len(d.FieldErrors) == 0
 }
+
+// harFormat is the HAR format's name (model.Manifest.Format).
+const harFormat = "har"
 
 // Rename is an operation whose key changed from From to To.
 type Rename struct{ From, To model.OpKey }
@@ -85,7 +88,11 @@ func Diff(old, updated *model.Manifest) ManifestDiff {
 	slices.SortFunc(d.Added, byKey)
 	slices.SortFunc(d.Removed, byKey)
 	slices.SortFunc(d.Changed, byKey)
-	d.Renamed = renames(restKeys(d.Removed), restKeys(d.Added))
+	// Only a HAR re-template is a rename. A spec that drops /users/me and
+	// adds /users/{id} replaced a fixed resource with one the model picks.
+	if old.Format == harFormat && updated.Format == harFormat {
+		d.Renamed = renames(restKeys(d.Removed), restKeys(d.Added))
+	}
 	renamed := map[model.OpKey]bool{}
 	for _, r := range d.Renamed {
 		renamed[r.From], renamed[r.To] = true, true
@@ -205,7 +212,8 @@ func retemplated(o, n model.OpKey) bool {
 		return false
 	}
 	for i := range op {
-		if op[i] != np[i] && !isParam(np[i]) {
+		// Templating never turns an empty segment into a param.
+		if op[i] != np[i] && (op[i] == "" || !isParam(np[i])) {
 			return false
 		}
 	}

@@ -120,19 +120,20 @@ type FieldError struct {
 // key, the declared servers, and the response fields that no longer compile.
 type ManifestDiff struct {
 	Added, Removed, Changed []OpChange
-	// Renamed pairs a removed REST operation with the added one it became
-	// when its path was re-templated (/users/alice → /users/{users_id}),
-	// sorted by From; those keys are in neither Added nor Removed.
+	// Renamed pairs a removed operation with the added one it became when
+	// a HAR capture's paths were re-templated (/users/alice →
+	// /users/{users_id}), sorted by From; those keys are in neither Added
+	// nor Removed. Only two HAR manifests have renames.
 	Renamed                     []Rename
 	ServersBefore, ServersAfter []string
 	ServersChanged              bool
 	FieldErrors                 []FieldError
 }
 
-// Rename is an operation whose key changed from From to To: a removed REST
-// key and an added one with the same method and segments, where every
-// segment that differs became a {param}, and neither key could pair with
-// another.
+// Rename is an operation whose key changed from From to To: in two HAR
+// manifests, a removed key and an added one with the same method and
+// segments, where every segment that differs went from a non-empty one to
+// a {param}, and neither key could pair with another.
 type Rename struct{ From, To model.OpKey }
 
 // Empty reports whether nothing changed: no operation added, removed,

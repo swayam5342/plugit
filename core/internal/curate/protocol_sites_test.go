@@ -60,7 +60,7 @@ func checkRestKeys(t *testing.T, p model.Protocol) {
 		}
 		return tl
 	}
-	d := Diff(&model.Manifest{Tools: []model.Tool{op("/users/alice")}}, &model.Manifest{Tools: []model.Tool{op("/users/{id}")}})
+	d := Diff(&model.Manifest{Format: "har", Tools: []model.Tool{op("/users/alice")}}, &model.Manifest{Format: "har", Tools: []model.Tool{op("/users/{id}")}})
 	if got, want := len(d.Renamed) == 1, p == model.REST; got != want {
 		t.Errorf("%s: renamed %v", p, d.Renamed)
 	}

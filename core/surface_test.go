@@ -405,11 +405,13 @@ func diffParts(d core.ManifestDiff) ([]core.OpChange, []core.FieldError) {
 	if d.Empty() != (len(d.Added)+len(d.Removed)+len(d.Changed)+len(d.FieldErrors)+len(d.Renamed) == 0 && !d.ServersChanged) {
 		panic("ManifestDiff.Empty")
 	}
-	for _, r := range append([]core.Rename(nil), d.Renamed...) {
-		_, _ = r.From, r.To
+	for _, r := range d.Renamed {
+		_, _ = renameKeys(r)
 	}
 	return append(append(d.Added, d.Removed...), d.Changed...), d.FieldErrors
 }
+
+func renameKeys(r core.Rename) (from, to model.OpKey) { return r.From, r.To }
 
 // surfaceModel uses every export of core/model.
 func surfaceModel(t *testing.T) {

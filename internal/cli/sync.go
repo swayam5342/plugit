@@ -200,7 +200,11 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 			return err
 		}
 		if !s.yes {
-			return errors.New("review the changes above, then run again with --yes to adopt them (add --add-new to add the new operations); nothing changed")
+			msg := "review the changes above, then run again with --yes to adopt them (add --add-new to add the new operations)"
+			if len(diff.Renamed) > 0 {
+				msg += "; --yes also moves the toolset entries of every rename listed to its new key"
+			}
+			return errors.New(msg + "; nothing changed")
 		}
 		if s.addNew {
 			for _, a := range diff.Added {
@@ -296,6 +300,9 @@ func printSyncDiff(w io.Writer, baseURL string, d tui.SyncDiff, lintNote string,
 				note += "; " + strings.Join(clash, ", ") + " already lists " + to + ", so its entry for " + from + " stays"
 			}
 			note += ")"
+		}
+		if auto := d.AutoSelected[r.To]; len(auto) > 0 {
+			note += "  ! served at once by " + strings.Join(auto, ", ") + " (selected by tags or methods)"
 		}
 		fmt.Fprintf(&b, "renamed: %s → %s%s\n", from, to, note)
 	}

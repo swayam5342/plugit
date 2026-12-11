@@ -80,7 +80,8 @@ func TestDiffCopiesRenamed(t *testing.T) {
 	tl := func(path string) model.Tool {
 		return model.Tool{Key: model.NewOpKey("GET", path), HTTP: &model.HTTPOp{Method: "GET", Path: path}}
 	}
-	old, updated := &model.Manifest{Tools: []model.Tool{tl("/users/alice")}}, &model.Manifest{Tools: []model.Tool{tl("/users/{users_id}")}}
+	old := &model.Manifest{Format: "har", Tools: []model.Tool{tl("/users/alice")}}
+	updated := &model.Manifest{Format: "har", Tools: []model.Tool{tl("/users/{users_id}")}}
 	want := curate.Diff(old, updated).Renamed
 	d := Diff(old, updated)
 	if len(want) != 1 || len(d.Renamed) != 1 || d.Renamed[0].From != want[0].From || d.Renamed[0].To != want[0].To {

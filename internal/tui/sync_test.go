@@ -155,7 +155,7 @@ func TestSyncScreenRenamesNeedTick(t *testing.T) {
 		t.Error("view carries a key's control characters")
 	}
 	v := ansi.Strip(raw)
-	for _, want := range []string{"Renamed (1)", "GET /users/al[2Jice → GET /users/{users_id}", "toolsets: default"} {
+	for _, want := range []string{"Renamed (1)", "GET /users/al[2Jice → GET /users/{users_id}", "toolsets: default", "+2 ~1 -1 →1"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("view missing %q:\n%s", want, v)
 		}
@@ -166,6 +166,18 @@ func TestSyncScreenRenamesNeedTick(t *testing.T) {
 	}
 
 	s = NewSyncScreen(in)
+	s.Update(key("a"))
+	pressS(s, "enter")
+	if c, ok := s.Result(); !ok || len(c.Add) != 2 || c.Rename != nil {
+		t.Errorf("a ticked a rename: %+v %v", c, ok)
+	}
+
+	in.Diff.AutoSelected = map[model.OpKey][]string{r.To: {"by-tag"}}
+	s = NewSyncScreen(in)
+	s.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
+	if v := syncView(s); !strings.Contains(v, "served at once by by-tag") {
+		t.Errorf("rename row doesn't flag the auto-serving toolset:\n%s", v)
+	}
 	s.Update(key("down"))
 	s.Update(key("down"))
 	s.Update(key("space"))

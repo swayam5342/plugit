@@ -263,7 +263,7 @@ app can check its own settings first and name the bad field.
 | `Lint`, `LintInput`, `Finding` | Quality and safety rules over the tools and each toolset, most severe first |
 | `EstimateTokens`, `EstimateToolTokens`, `FormatTokens` | Roughly what the selected tools cost in the model's context, and how to show it (`≈1.2k`) |
 | `Diff`, `ManifestDiff`, `OpChange`, `FieldError` | What changed between the manifest in use and a newly loaded one. `ManifestDiff.Empty` reports whether nothing did |
-| `Rename` (`ManifestDiff.Renamed`) | A REST operation whose path was re-templated (`GET /users/alice` → `GET /users/{users_id}`): same method and segment count, every differing segment now a `{param}`, paired one-to-one (an ambiguous pair stays added and removed). Sorted by `From`; those keys are in neither `Added` nor `Removed`. `Diff` is pure, so it also follows renames between two manifests in memory. Moving toolset entries to `To` is the app's job, and only once the user confirms |
+| `Rename` (`ManifestDiff.Renamed`) | An operation whose HAR capture path was re-templated (`GET /users/alice` → `GET /users/{users_id}`). Only two HAR manifests have renames: an OpenAPI `/users/me` → `/users/{id}` stays a removal and an addition. Same method and segment count, every differing segment a non-empty one that became a `{param}`, paired one-to-one (an ambiguous pair stays added and removed). Sorted by `From`; those keys are in neither `Added` nor `Removed`. `Diff` is pure, so it also follows renames between two manifests in memory. Moving toolset entries to `To` is the app's job, and only once the user confirms |
 
 ### Errors
 
