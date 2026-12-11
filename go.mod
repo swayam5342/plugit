@@ -11,7 +11,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/pb33f/go-yaml v0.2.0
 	github.com/spf13/cobra v1.10.2
-	github.com/swayam5342/plugit-core v0.0.0
+	github.com/swayam5342/plugit-core v0.1.0
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.48.0
@@ -60,5 +60,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/swayam5342/plugit-core => ../plugit-core
