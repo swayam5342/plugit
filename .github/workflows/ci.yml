@@ -77,21 +77,21 @@ jobs:
         # redact's streaming quote scan (memory independent of the number of
         # quotes), the HAR walker and HAR detection skipping a 50 MiB value
         # unread, HAR normalize's decode and kept-shape bounds, and the shapes
-        # decode's value budget. Deterministic, so they run on every OS. bash
-        # (with -e) so a failure in the first command fails the step on
-        # Windows too.
+        # decode's size and value budgets. Deterministic, so they run on every
+        # OS. bash (with -e) so a failure in the first command fails the step
+        # on Windows too.
         shell: bash
         run: |
           go test -count=1 -run '^TestDetectSDLCheapReject$' ./core/internal/protocol/graphql
           go test -count=1 -run '^TestCanonicalStringsStreamsQuotes$' ./core/internal/redact
-          go test -count=1 -run '^(TestWalkSkipsResponseTextWithoutAlloc|TestNormalizeRequestDecodeBounded|TestNormalizeShapeBudget|TestNormalizeWideQueriesHeap|TestNormalizeSegmentsDoNotPinURL|TestDetectSkipsRootValueWithoutAlloc|TestDecodeShapesValueBudget)$' ./core/internal/protocol/rest/har
+          go test -count=1 -run '^(TestWalkSkipsResponseTextWithoutAlloc|TestNormalizeRequestDecodeBounded|TestNormalizeShapeBudget|TestNormalizeWideQueriesHeap|TestNormalizeSegmentsDoNotPinURL|TestDetectSkipsRootValueWithoutAlloc|TestDecodeShapesValueBudget|TestDecodeShapesTooLarge)$' ./core/internal/protocol/rest/har
       - name: go test (race off) for the SPEC's 2 s ingest bounds
         # Loosened under -race. Wall-clock bounds run on Linux only, where the
         # runners are the least noisy.
         if: runner.os == 'Linux'
         run: |
           go test -count=1 -run '^(TestGitHubSDLIngestsUnder2s|TestGoldenLargeSpecs)$' ./core/internal/protocol/graphql ./core/internal/protocol/rest/openapi
-          go test -count=1 -run '^TestNormalizeBodyCPU$' ./core/internal/protocol/rest/har
+          go test -count=1 -run '^(TestNormalizeBodyCPU|TestScrubLargeHARWithinBudget)$' ./core/internal/protocol/rest/har
 
   fuzz:
     if: inputs.full
@@ -109,6 +109,11 @@ jobs:
           - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzIsOpenAPI }
           - { pkg: ./core/internal/protocol/graphql, fn: FuzzSDL }
           - { pkg: ./core/internal/protocol/graphql, fn: FuzzSelection }
+          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzWalkEntries }
+          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzScrubIdempotent }
+          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzScrubNoValues }
+          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzTemplateNoValueSegment }
+          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzJSONMarkers }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

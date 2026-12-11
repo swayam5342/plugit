@@ -24,9 +24,13 @@ func formatsParse(got *[]string) parseFunc {
 	}
 }
 
+// forcedHARNote is how a forced HAR parse's error explains the format.
+const forcedHARNote = "read as a HAR capture because it is over 20 MiB and named .har"
+
 // A source over the 20 MiB spec cap got in only as a HAR (its name), so
 // it is parsed as one: an OpenAPI document named .har fails fast in the HAR
-// detector and never reaches the OpenAPI parser at that size.
+// detector and never reaches the OpenAPI parser at that size. The error
+// says why it was read as a HAR.
 func TestLargeNonHARNamedHARIsParsedAsHAR(t *testing.T) {
 	big := filepath.Join(t.TempDir(), "openapi.har")
 	doc := fmt.Sprintf(`{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{},"x-pad":%q}`, strings.Repeat("a", 22<<20))
@@ -38,8 +42,8 @@ func TestLargeNonHARNamedHARIsParsedAsHAR(t *testing.T) {
 		var formats []string
 		d.parse = formatsParse(&formats)
 		err := addAPI(t.Context(), addSettingsFor(big, func(s *addSettings) { s.fromRun, s.baseURL = true, harEndpoint }), d)
-		if !errors.Is(err, core.ErrUnsupportedHAR) {
-			t.Fatalf("err = %v, want the HAR detector's ErrUnsupportedHAR", err)
+		if !errors.Is(err, core.ErrUnsupportedHAR) || !strings.Contains(err.Error(), forcedHARNote) {
+			t.Fatalf("err = %v, want the HAR detector's ErrUnsupportedHAR, saying why", err)
 		}
 		for _, f := range formats {
 			if f != formatHAR {
@@ -55,8 +59,29 @@ func TestLargeNonHARNamedHARIsParsedAsHAR(t *testing.T) {
 		d := deps(&bytes.Buffer{}, nil)
 		d.parse = formatsParse(&formats)
 		err := runServe(t.Context(), settings(big, func(s *runSettings) { s.baseURL = harEndpoint }), d)
-		if !errors.Is(err, core.ErrUnsupportedHAR) || len(formats) == 0 || formats[0] != formatHAR {
+		if !errors.Is(err, core.ErrUnsupportedHAR) || !strings.Contains(err.Error(), forcedHARNote) || len(formats) == 0 || formats[0] != formatHAR {
 			t.Errorf("err = %v, formats %q; want ErrUnsupportedHAR from a har parse", err, formats)
+		}
+	})
+	t.Run("sync", func(t *testing.T) {
+		// A config from before source.format: no saved format to force.
+		up := newUpstream(t)
+		p, d, _ := addEnv(t)
+		if err := addAPI(t.Context(), addSettingsFor(writeSpec(t, fmt.Sprintf(petSpec, up.URL)), func(s *addSettings) { s.fromRun, s.baseURL = true, up.URL }), d); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.LoadAPI(p, "pets")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Source.Format = ""
+		if err := config.SaveAPI(p, cfg); err != nil {
+			t.Fatal(err)
+		}
+		s := syncDeps(&bytes.Buffer{})
+		s.spec, s.yes = big, true
+		if err := syncAPI(t.Context(), p, "pets", s); !errors.Is(err, core.ErrUnsupportedHAR) || !strings.Contains(err.Error(), forcedHARNote) {
+			t.Errorf("err = %v, want ErrUnsupportedHAR saying why", err)
 		}
 	})
 }

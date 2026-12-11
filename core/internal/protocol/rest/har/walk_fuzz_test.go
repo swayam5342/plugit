@@ -23,6 +23,7 @@ const fuzzMarker = "ZqXmArK"
 //     object that is a sub-slice of the input;
 //   - it accepts a document only if it is valid JSON, and valid JSON nested at
 //     most maxScanDepth deep never gives a syntax error;
+//   - any error wraps ErrUnsupportedHAR or is a scan (syntax) error;
 //   - normalize never panics, and a value planted in a query, a header or a
 //     body (around the fuzzed text v) never reaches its output.
 func FuzzWalkEntries(f *testing.F) {
@@ -57,6 +58,8 @@ func FuzzWalkEntries(f *testing.F) {
 			t.Fatalf("walker accepted invalid JSON %q", data)
 		case errors.As(err, &syn) && valid && nesting(doc) <= maxScanDepth:
 			t.Fatalf("valid JSON %q gave a syntax error: %v", data, err)
+		case err != nil && syn == nil && !errors.Is(err, ErrUnsupportedHAR):
+			t.Fatalf("%q: err %v is neither ErrUnsupportedHAR nor a scan error", data, err)
 		}
 		_, _, _, _, _ = normalize(data, keepAll)
 		_, _, _, _, _ = normalize(data, nil)

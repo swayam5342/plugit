@@ -151,9 +151,13 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	// GraphQL document (default and override) is re-validated against the new
 	// schema; overrides that no longer compile come back as diff entries.
 	req := cfg.ParseRequest()
-	req.Format = forceHAR(req.Format, data)
+	var forced bool
+	req.Format, forced = forceHAR(req.Format, data)
 	res, err := s.parse(ctx, data, req)
 	if err != nil {
+		if forced {
+			return forcedHARError(err)
+		}
 		if cfg.Source.Format != "" {
 			// The saved format is forced (SPEC P4), --spec included.
 			return fmt.Errorf("%s's new source didn't parse as %s, its saved source.format: %w (if the API moved to another format, remove it and add it again with plugit add)",

@@ -47,12 +47,17 @@ func fetchSource(ctx context.Context, src, format string, allowPrivate bool) ([]
 // forceHAR is the format to parse data with: one over the spec cap got in
 // only by being named a HAR, so with no format it is parsed as one, and
 // anything else fails fast in the HAR detector instead of reaching another
-// format's parser at up to 256 MB.
-func forceHAR(format string, data []byte) string {
+// format's parser at up to 256 MB. forced reports that it did.
+func forceHAR(format string, data []byte) (_ string, forced bool) {
 	if format == "" && int64(len(data)) > core.MaxSpecBytes("", "") {
-		return formatHAR
+		return formatHAR, true
 	}
-	return format
+	return format, false
+}
+
+// forcedHARError says why a parse forceHAR forced was read as a HAR.
+func forcedHARError(err error) error {
+	return fmt.Errorf("read as a HAR capture because it is over 20 MiB and named .har: %w", err)
 }
 
 // chooseFunc picks the endpoint to scrub a HAR capture for from its survey:
@@ -65,9 +70,13 @@ type chooseFunc func(origins []core.HAROrigin, list string) (string, error)
 // no tools is an error (no request matched the endpoint). It returns the
 // result and the request that made it.
 func parseSource(ctx context.Context, parse parseFunc, data []byte, req core.LoadOptions, choose chooseFunc) (core.LoadResult, core.LoadOptions, error) {
-	req.Format = forceHAR(req.Format, data)
+	var forced bool
+	req.Format, forced = forceHAR(req.Format, data)
 	res, err := parse(ctx, data, req)
 	if err != nil {
+		if forced {
+			err = forcedHARError(err)
+		}
 		return res, req, harLoadError(err)
 	}
 	if res.Manifest.Format != formatHAR {
