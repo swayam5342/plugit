@@ -8,14 +8,35 @@ import (
 	"golang.org/x/term"
 
 	"github.com/swayam5342/plugit/core"
+	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/clients"
+	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/tui"
 )
+
+type pickResult struct {
+	toolset  config.Toolset
+	mode     string
+	harParam string // a HAR param pattern chosen with t; the selection is unsaved
+}
+
+type pickInput struct {
+	api      string
+	tools    []model.Tool // as loaded; the picker prepares them with hidden
+	hidden   []string     // fixed and credential parameter names
+	prefix   string
+	mode     string
+	selected config.Toolset
+	lint     func(config.Toolset) []core.Finding
+	format   string // the manifest's source format: "har" offers t
+	status   string // a first status line, for a reopened picker
+	dirty    bool   // the reopened picker holds unsaved work
+}
 
 // runPicker runs the terminal picker (SPEC §2.3). The picker draws on
 // stdout: add and edit are interactive commands, never MCP servers.
 func runPicker(ctx context.Context, in pickInput) (pickResult, error) {
-	ts, mode, err := tui.RunPicker(ctx, tui.PickerInput{
+	res, err := tui.RunPicker(ctx, tui.PickerInput{
 		API:      in.api,
 		Tools:    in.tools,
 		Hidden:   in.hidden,
@@ -24,8 +45,11 @@ func runPicker(ctx context.Context, in pickInput) (pickResult, error) {
 		Selected: in.selected,
 		Lint:     in.lint,
 		Describe: core.Describe,
+		Format:   in.format,
+		Status:   in.status,
+		Dirty:    in.dirty,
 	}, os.Stdin, os.Stdout)
-	return pickResult{toolset: ts, mode: mode}, err
+	return pickResult{toolset: res.Toolset, mode: res.Mode, harParam: res.HARParam}, err
 }
 
 // chooseClients returns the interactive client chooser for install and

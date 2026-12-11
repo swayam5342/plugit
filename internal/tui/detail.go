@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
@@ -45,6 +46,11 @@ func (p *Picker) updateDetail(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "q", "i", "backspace", "left":
 		p.detail = nil
+	case "t":
+		if p.isHAR() {
+			p.detail = nil
+			p.startHARParam(d.tool)
+		}
 	case "down", "j":
 		d.offset++
 	case "up", "k":
@@ -169,6 +175,11 @@ func (p *Picker) detailView() tea.View {
 	title := th.Accent.Render("✦ ") + th.Title.Render("plugit") + th.Dim.Render(" · tool · ") + th.Title.Render(safe(t.Name))
 	badge, target := describe(p.in.Describe, t)
 	sub := th.method(badge).Render(safe(badge)) + " " + safe(target)
+	hints := []string{"↑↓", "scroll", "esc", "back"}
+	if p.isHAR() {
+		sub = th.method(badge).Render(safe(badge)) + " " + styled(p.harPathSegs(t, lipgloss.NewStyle()))
+		hints = append(hints, "t:", harHint[3:])
+	}
 	lines := th.box(w, th.Border, spread(title, th.pill(p.policyMode), w-4), sub)
 
 	body := p.detailBody(w)
@@ -183,7 +194,7 @@ func (p *Picker) detailView() tea.View {
 	if len(body) > h {
 		pos = th.Dim.Render(fmt.Sprintf("%d-%d of %d ", p.detail.offset+1, p.detail.offset+len(shown), len(body)))
 	}
-	lines = append(lines, spread("  "+th.hints(w/2, "↑↓", "scroll", "esc", "back"), pos, w))
+	lines = append(lines, spread("  "+th.hints(max(w/2, w-16), hints...), pos, w))
 
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = true

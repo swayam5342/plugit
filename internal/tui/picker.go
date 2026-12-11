@@ -49,6 +49,14 @@ type PickerInput struct {
 	// "acme.v1.Issues/Get". The cli layer injects core.Describe.
 	// When nil, the badge/target fall back to the REST method and path.
 	Describe func(model.Tool) (badge, target string)
+	// Format is the manifest's source format. For "har" the picker shows
+	// each tool's literal path segments and offers t (PickerResult.HARParam).
+	Format string
+	// Status is a first status line, and Dirty marks the picker as holding
+	// unsaved work: for a picker reopened after the caller applied a
+	// HARParam.
+	Status string
+	Dirty  bool
 }
 
 // describe is the per-protocol badge and target for a tool (SPEC §2.3),
@@ -89,6 +97,7 @@ const (
 	modeDescribe
 	modeFields
 	modeConfirmQuit
+	modeHARParam
 )
 
 // Picker is the tool picker: a Bubble Tea model.
@@ -134,6 +143,9 @@ type Picker struct {
 	detail     *detailState
 	lintErrors int
 	lintWorst  map[model.OpKey]string // the worst finding's severity
+
+	harTool, harCursor int    // the t chooser: the tool, and the literal it is on
+	harParam           string // the pattern chosen with t
 }
 
 // NewPicker builds a picker.
@@ -149,6 +161,8 @@ func NewPicker(in PickerInput) *Picker {
 		th:         newTheme(true),
 		height:     30,
 		policyMode: in.Mode,
+		status:     in.Status,
+		dirty:      in.Dirty,
 	}
 	present := map[model.OpKey]bool{}
 	for _, t := range p.tools {
@@ -401,15 +415,16 @@ func (p *Picker) cycleMode(confirmed bool) {
 }
 
 // RunPicker runs the picker on a terminal and returns the saved selection
-// and policy mode, or ErrCancelled.
-func RunPicker(ctx context.Context, in PickerInput, r io.Reader, w io.Writer) (config.Toolset, string, error) {
+// and policy mode, or the unsaved ones with the pattern chosen with t, or
+// ErrCancelled.
+func RunPicker(ctx context.Context, in PickerInput, r io.Reader, w io.Writer) (PickerResult, error) {
 	p := NewPicker(in)
 	if _, err := tea.NewProgram(p, programOptions(ctx, r, w)...).Run(); err != nil {
-		return config.Toolset{}, "", err
+		return PickerResult{}, err
 	}
 	ts, saved := p.Result()
-	if !saved {
-		return config.Toolset{}, "", ErrCancelled
+	if !saved && p.harParam == "" {
+		return PickerResult{}, ErrCancelled
 	}
-	return ts, p.Mode(), nil
+	return PickerResult{Toolset: ts, Mode: p.Mode(), HARParam: p.harParam}, nil
 }

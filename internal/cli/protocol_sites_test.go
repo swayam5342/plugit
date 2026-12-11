@@ -47,6 +47,7 @@ var protocolSites = map[string]struct {
 	"internal/tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both and the stable sort keeps their manifest order"},
 	"internal/tui/sync.go:SyncScreen.body":                  {Neutral: "display only: Added rows show the badge and target from the injected Describe (the cli wires core.Describe, checked per protocol in core's registry); the OpKey method/path is only the fallback for an entry with no New tool, which curate.Diff never produces"},
 	"internal/tui/detail.go:Picker.detailBody":              {Neutral: "shows a REST tool's request body content type; other protocols have no body line"},
+	"internal/tui/picker_har.go:pathSegments":               {Neutral: "splits a HAR tool's OpKey path for its literal-segment review; HAR is a REST format, and a non-REST key's path is \"\", which has no segments"},
 }
 
 // protoFixtures is one tool per protocol in the P3 table, and whether this

@@ -67,7 +67,7 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 		current.Tools = map[string]config.ToolOverride{}
 	}
 	res, err := d.pick(ctx, pickInput{api: name, tools: m.Tools, hidden: hidden, prefix: cfg.Prefix, mode: cfg.PolicyMode(), selected: current,
-		lint: pickerLint(*cfg, tsName, m.Tools)})
+		lint: pickerLint(*cfg, tsName, m.Tools), format: m.Format})
 	if errors.Is(err, tui.ErrCancelled) {
 		_, err := fmt.Fprintln(d.out, "Cancelled; nothing saved.")
 		return err
@@ -88,6 +88,9 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	before := *cfg
 	before.Toolsets = maps.Clone(cfg.Toolsets)
 	cfg.Toolsets[tsName] = ts
+	if res.harParam != "" {
+		return saveEditHARParam(p, cfg, res.harParam, len(active.Tools()), d.out)
+	}
 	if err := recompileManifest(ctx, p, &before, cfg, m, tsName, d); err != nil {
 		return err
 	}

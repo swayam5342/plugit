@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,11 +242,15 @@ func surfaceHAR(t *testing.T) {
 			t.Errorf("survey origin %+v", o)
 		}
 	}
-	scoped, err := core.Load(ctx, data, core.LoadOptions{Endpoint: "https://api.example.test/v1", HARTemplating: core.LatestHARTemplating})
+	scoped, err := core.Load(ctx, data, core.LoadOptions{Endpoint: "https://api.example.test/v1", HARTemplating: core.LatestHARTemplating,
+		HARParams: []string{"/users/{}", "/orders/{}", "/users/{}"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sh, err = core.ReadHARShapes(scoped.Snapshot); err != nil || sh.Endpoint != "https://api.example.test/v1" || len(sh.Survey) != 0 {
+	// The snapshot records the templating and params it was made with
+	// (canonical: sorted, no repeats), so an app can reload a stale one.
+	if sh, err = core.ReadHARShapes(scoped.Snapshot); err != nil || sh.Endpoint != "https://api.example.test/v1" || len(sh.Survey) != 0 ||
+		sh.Templating != core.LatestHARTemplating || !slices.Equal(sh.Params, []string{"/orders/{}", "/users/{}"}) {
 		t.Errorf("ReadHARShapes(scoped) = %+v, %v", sh, err)
 	}
 	if _, err := core.ReadHARShapes(data); err == nil {

@@ -42,21 +42,6 @@ type addSettings struct {
 	introspect           bool   // --introspect: spec is the GraphQL endpoint
 }
 
-type pickResult struct {
-	toolset config.Toolset
-	mode    string
-}
-
-type pickInput struct {
-	api      string
-	tools    []model.Tool // as loaded; the picker prepares them with hidden
-	hidden   []string     // fixed and credential parameter names
-	prefix   string
-	mode     string
-	selected config.Toolset
-	lint     func(config.Toolset) []core.Finding
-}
-
 type addDeps struct {
 	paths   config.Paths
 	out     io.Writer
@@ -200,8 +185,8 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 		}
 	} else {
 		draft := config.API{Name: s.name, Endpoint: baseURL, Prefix: s.prefix, Auth: auth, Fixed: fixed, Policy: config.Policy{Mode: s.mode}}
-		res, err := d.pick(ctx, pickInput{api: s.name, tools: m.Tools, hidden: hidden, prefix: s.prefix, mode: s.mode, selected: initialSelection(prepared, s.mode),
-			lint: pickerLint(draft, defaultToolset, m.Tools)})
+		res, err := pickAdd(ctx, d, &src, pickInput{api: s.name, tools: m.Tools, hidden: hidden, prefix: s.prefix, mode: s.mode, selected: initialSelection(prepared, s.mode),
+			lint: pickerLint(draft, defaultToolset, m.Tools)}, draft)
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(d.out, "Cancelled; nothing saved.")
 			return err
@@ -210,6 +195,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 			return err
 		}
 		ts = res.toolset
+		m, prepared = src.m, prepareAll(src.m.Tools, hidden) // t may have re-read a HAR capture
 		if res.mode != "" {
 			mode = res.mode
 		}
@@ -242,7 +228,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 		Toolsets: map[string]config.Toolset{defaultToolset: ts},
 	}
 	if m.Format == formatHAR {
-		cfg.HAR = &config.HARConfig{Templating: core.LatestHARTemplating}
+		cfg.HAR = &config.HARConfig{Templating: core.LatestHARTemplating, Params: src.req.HARParams}
 	}
 	if cfg.Network.Timeout == 0 {
 		cfg.Network.Timeout = config.DefaultTimeout
@@ -298,6 +284,9 @@ const maxWarningPrint = 300
 // sha256, the manifest, and the endpoint when it is already pinned
 // (--introspect).
 type addSource struct {
+	// raw is a HAR capture as read, held in memory only so the picker's t
+	// can scrub it again; never written anywhere.
+	raw      []byte
 	snapshot []byte
 	sha256   string // of the raw input, so sync notices a new one
 	m        *model.Manifest
@@ -332,6 +321,9 @@ func loadAddSource(ctx context.Context, s addSettings, d addDeps, auth config.Au
 			return addSource{}, err
 		}
 		src := addSource{snapshot: res.SnapshotFor(data), sha256: sum, m: res.Manifest, advice: res.Advice, req: used}
+		if res.Manifest.Format == formatHAR {
+			src.raw = data
+		}
 		if used.Endpoint != req.Endpoint {
 			src.endpoint = used.Endpoint // chosen from the survey: already pinned
 		}

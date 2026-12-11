@@ -42,11 +42,14 @@ func (p *Picker) helpLines() []string {
 	if !p.showHelp {
 		return nil
 	}
-	return p.th.keyGrid(max(p.width, 20),
-		"↑↓ j k", "move", "space", "toggle tool or group", "enter", "fold group",
+	pairs := []string{"↑↓ j k", "move", "space", "toggle tool or group", "enter", "fold group",
 		"a / n", "all / none shown", "/", "filter", "esc", "clear filter",
 		"r", "rename", "e", "edit description", "p", "tool policy", "m", "API mode",
-		"i", "tool detail", "f", "response fields", "s", "save", "q", "quit", "?", "hide shortcuts")
+		"i", "tool detail", "f", "response fields", "s", "save", "q", "quit", "?", "hide shortcuts"}
+	if p.isHAR() {
+		pairs = append(pairs, "t", "literal segment → {param}")
+	}
+	return p.th.keyGrid(max(p.width, 20), pairs...)
 }
 
 func (p *Picker) listHeight() int {
@@ -95,12 +98,13 @@ func (p *Picker) rowSegs(r row, cursor bool) []seg {
 	if !offered {
 		method, name = th.Dim, th.Dim
 	}
-	ss := []seg{
-		box,
-		{fmt.Sprintf("%-7s ", safe(badge)), method},
-		{fmt.Sprintf("%-*s ", pathWidth, truncate(safe(target), pathWidth)), th.Dim},
-		{fmt.Sprintf("%-*s", p.nameWidth, safe(p.displayName(t))), name},
+	ss := []seg{box, {fmt.Sprintf("%-7s ", safe(badge)), method}}
+	if p.isHAR() {
+		ss = append(append(ss, fitSegs(p.harPathSegs(t, th.Dim), pathWidth, th.Dim)...), seg{" ", th.Dim})
+	} else {
+		ss = append(ss, seg{fmt.Sprintf("%-*s ", pathWidth, truncate(safe(target), pathWidth)), th.Dim})
 	}
+	ss = append(ss, seg{fmt.Sprintf("%-*s", p.nameWidth, safe(p.displayName(t))), name})
 	if n, ok := p.toolTokens[t.Key]; ok && on {
 		ss = append(ss, seg{"  " + core.FormatTokens(n), th.Dim})
 	}
@@ -230,12 +234,17 @@ func (p *Picker) View() tea.View {
 	case modeFilter, modeRename, modeDescribe, modeFields:
 		border = th.Focus
 		input = th.Accent.Render(p.inputLabel) + p.input.View()
+	case modeHARParam:
+		border = th.Focus
+		input = p.harChooserLine()
 	case modeConfirmQuit:
 		border = th.Warn
 		input = th.Warn.Render("Discard your changes? ") + th.Dim.Render("y discards · any other key keeps editing")
 	default:
 		if p.filter != "" {
 			input = th.Accent.Render("/ ") + safe(p.filter) + th.Dim.Render("   esc clears")
+		} else if p.isHAR() {
+			input = th.Dim.Render("> / filter · space toggle · i details · s save · " + harHint)
 		} else {
 			input = th.Dim.Render("> / filter · space toggle · m mode · i details · s save")
 		}

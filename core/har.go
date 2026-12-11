@@ -47,10 +47,16 @@ func CheckHARParams(params []string) error { return har.CheckParams(params) }
 
 // HARShapes is what a HAR shapes document (LoadResult.Snapshot of a HAR
 // capture) says about itself: the endpoint it was scrubbed for, or, for a
-// survey (Load with no Endpoint), "" and the origins the capture reached.
+// survey (Load with no Endpoint), "" and the origins the capture reached;
+// and the templating version and param patterns (canonical: sorted, no
+// repeats) it was made with. Load re-reads a shapes document only with
+// those same three, so an app whose config moved on can still load an old
+// one to compare against.
 type HARShapes struct {
-	Endpoint string
-	Survey   []HAROrigin
+	Endpoint   string
+	Survey     []HAROrigin
+	Templating int
+	Params     []string
 }
 
 // HAROrigin is one origin a HAR survey saw, in canonical form, and how many
@@ -70,7 +76,7 @@ func ReadHARShapes(snapshot []byte) (HARShapes, error) {
 	if err != nil {
 		return HARShapes{}, err
 	}
-	out := HARShapes{Endpoint: d.Endpoint}
+	out := HARShapes{Endpoint: d.Endpoint, Templating: d.Templating, Params: d.Params}
 	for _, o := range d.Survey {
 		out.Survey = append(out.Survey, HAROrigin{Origin: o.Origin, Requests: o.Count})
 	}

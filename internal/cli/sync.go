@@ -109,11 +109,16 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	old, err := loadManifest(ctx, p, cfg, runDeps{parse: s.parse, info: s.info}, logger)
 	// A HAR snapshot that no longer matches plugit.yaml (endpoint or
 	// templating changed) is what sync is for: re-read the capture, and
-	// compare against nothing.
+	// compare against the snapshot as it was made (so re-templated tools
+	// show as renames), or, when the endpoint changed, against nothing.
 	stale := harStale(err)
 	if stale {
-		_, _ = fmt.Fprintln(s.stderr, "note: the saved capture doesn't match plugit.yaml; re-reading it (every operation shows as new)")
-		old, err = &model.Manifest{Protocol: model.REST, Format: formatHAR}, nil
+		if old, err = staleHARManifest(ctx, p, cfg, s.parse); err != nil {
+			_, _ = fmt.Fprintln(s.stderr, "note: the saved capture doesn't match plugit.yaml; re-reading it (every operation shows as new)")
+			old, err = &model.Manifest{Protocol: model.REST, Format: formatHAR}, nil
+		} else {
+			_, _ = fmt.Fprintln(s.stderr, "note: plugit.yaml's har: settings changed since the last sync; re-reading the capture")
+		}
 	}
 	if err != nil {
 		return err
