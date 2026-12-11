@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Run the full test matrix and fuzzing
+        description: Run the full test matrix
         type: boolean
         default: true
       all_os:
@@ -15,7 +15,7 @@ on:
   workflow_call:
     inputs:
       full:
-        description: Run the full test matrix and fuzzing
+        description: Run the full test matrix
         type: boolean
         default: true
       all_os:
@@ -31,6 +31,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # The app never builds against a local go.work workspace in CI.
+  GOWORK: "off"
   GOLANGCI_LINT_VERSION: v2.15.0
   GOVULNCHECK_VERSION: v1.9.0
 
@@ -58,8 +60,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PRs: ubuntu + stable only. Manual full run: ubuntu x 2 Go (tests and
-        # fuzz on Linux only). Release (workflow_call): 3 OS x 2 Go.
+        # PRs: ubuntu + stable only. Manual full run: ubuntu x 2 Go. Release
+        # (workflow_call): 3 OS x 2 Go. The fuzz and race-off jobs live in plugit-core.
         os: ${{ fromJSON(inputs.full && inputs.all_os && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
         go: ${{ fromJSON(inputs.full && '["oldstable","stable"]' || '["stable"]') }}
     runs-on: ${{ matrix.os }}
@@ -72,57 +74,6 @@ jobs:
           go-version: ${{ matrix.go }}
       - name: go test -race
         run: go test -race -count=1 -timeout 30m ./...
-      - name: go test (race off) for the allocation bounds
-        # Skipped under -race: DetectSDL's zero-allocation cheap reject,
-        # redact's streaming quote scan (memory independent of the number of
-        # quotes), the HAR walker and HAR detection skipping a 50 MiB value
-        # unread, HAR normalize's decode and kept-shape bounds, and the shapes
-        # decode's size and value budgets. Deterministic, so they run on every
-        # OS. bash (with -e) so a failure in the first command fails the step
-        # on Windows too.
-        shell: bash
-        run: |
-          go test -count=1 -run '^TestDetectSDLCheapReject$' ./core/internal/protocol/graphql
-          go test -count=1 -run '^TestCanonicalStringsStreamsQuotes$' ./core/internal/redact
-          go test -count=1 -run '^(TestWalkSkipsResponseTextWithoutAlloc|TestNormalizeRequestDecodeBounded|TestNormalizeShapeBudget|TestNormalizeWideQueriesHeap|TestNormalizeSegmentsDoNotPinURL|TestDetectSkipsRootValueWithoutAlloc|TestDecodeShapesValueBudget|TestDecodeShapesTooLarge)$' ./core/internal/protocol/rest/har
-      - name: go test (race off) for the SPEC's 2 s ingest bounds
-        # Loosened under -race. Wall-clock bounds run on Linux only, where the
-        # runners are the least noisy.
-        if: runner.os == 'Linux'
-        run: |
-          go test -count=1 -run '^(TestGitHubSDLIngestsUnder2s|TestGoldenLargeSpecs)$' ./core/internal/protocol/graphql ./core/internal/protocol/rest/openapi
-          go test -count=1 -run '^(TestNormalizeBodyCPU|TestScrubLargeHARWithinBudget)$' ./core/internal/protocol/rest/har
-
-  fuzz:
-    if: inputs.full
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - { pkg: ./core/internal/redact, fn: FuzzStringNeverLeaksSecret }
-          - { pkg: ./core/internal/redact, fn: FuzzCanonicalJSON }
-          - { pkg: ./core/internal/redact, fn: FuzzEscapedSecretCaught }
-          - { pkg: ./core/internal/protocol/rest, fn: FuzzEncodeBody }
-          - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzParse }
-          - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzRefCheck }
-          - { pkg: ./core/internal/protocol/rest/openapi, fn: FuzzIsOpenAPI }
-          - { pkg: ./core/internal/protocol/graphql, fn: FuzzSDL }
-          - { pkg: ./core/internal/protocol/graphql, fn: FuzzSelection }
-          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzWalkEntries }
-          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzScrubIdempotent }
-          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzScrubNoValues }
-          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzTemplateNoValueSegment }
-          - { pkg: ./core/internal/protocol/rest/har, fn: FuzzJSONMarkers }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-      - name: fuzz ${{ matrix.target.fn }} (short)
-        run: go test ${{ matrix.target.pkg }} -run '^$' -fuzz '^${{ matrix.target.fn }}$' -fuzztime 30s -fuzzminimizetime 5s
 
   vulncheck:
     runs-on: ubuntu-latest

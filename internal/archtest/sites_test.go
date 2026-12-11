@@ -24,10 +24,16 @@ import (
 )
 
 // scanRoots are the trees the guard checks, relative to the module root:
-// internal (the app) and core (the public facade, core/model and
-// core/internal). They don't overlap, so no package
-// or registry is read twice. A root that doesn't exist yet is skipped.
-var scanRoots = []string{"internal", "core"}
+// internal (the app). plugit-core runs the same guard over its own tree.
+var scanRoots = []string{"internal"}
+
+// corePath is plugit-core, the library the app is built on; modelPath is its
+// model package, which the guard keys on. The guard type-checks model through
+// `go list -export`: from a go.work workspace, a replace or the module cache.
+const (
+	corePath  = "github.com/swayam5342/plugit-core"
+	modelPath = corePath + "/model"
+)
 
 // Every function under a scan root, outside the model and protocol packages,
 // that branches on a protocol or on a tool's op shape must be in a
@@ -167,7 +173,6 @@ func typeCheck(t *testing.T, fset *token.FileSet, exports map[string]string, pat
 func protocolBranches(t *testing.T, root string) map[string][]string {
 	t.Helper()
 	exports, pkgs := goList(t, root)
-	modelPath := modulePkg(t, pkgs, "/model")
 	var targets []listedPkg
 	for _, p := range pkgs {
 		rel, err := filepath.Rel(root, p.Dir)
@@ -176,7 +181,7 @@ func protocolBranches(t *testing.T, root string) map[string][]string {
 		}
 		r := filepath.ToSlash(rel)
 		inRoot := slices.ContainsFunc(scanRoots, func(sr string) bool { return r == sr || strings.HasPrefix(r, sr+"/") })
-		isProto := strings.Contains("/"+r+"/", "/internal/protocol/") // internal/protocol/** and core/internal/protocol/**
+		isProto := strings.Contains("/"+r+"/", "/internal/protocol/") // internal/protocol/**
 		if inRoot && !isProto && p.ImportPath != modelPath {
 			targets = append(targets, p)
 		}

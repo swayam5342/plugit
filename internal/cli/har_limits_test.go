@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/swayam5342/plugit/core"
+	core "github.com/swayam5342/plugit-core"
 	"github.com/swayam5342/plugit/internal/config"
 )
 

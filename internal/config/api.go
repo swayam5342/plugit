@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/swayam5342/plugit/core"
-	"github.com/swayam5342/plugit/core/model"
+	core "github.com/swayam5342/plugit-core"
+	"github.com/swayam5342/plugit-core/model"
 )
 
 // CurrentVersion is the plugit.yaml schema version this build reads and

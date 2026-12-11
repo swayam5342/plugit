@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/swayam5342/plugit/core"
+	core "github.com/swayam5342/plugit-core"
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/store"
 	"github.com/swayam5342/plugit/internal/tui"

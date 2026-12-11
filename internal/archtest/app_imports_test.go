@@ -15,19 +15,20 @@ import (
 )
 
 // appPkgs are the app packages under internal/: the plugit program, built
-// on the public facade. They import only core, core/model, each other, the
-// standard library and third-party modules.
+// on plugit-core's public facade. They import only plugit-core, its model,
+// each other, the standard library and third-party modules.
 var appPkgs = []string{"cli", "clients", "config", "oauthstore", "secrets", "store", "tui"}
 
 // Every app package file and cmd/plugit (the main package), tests included,
-// imports from this module only core, core/model and app packages: never
-// core/internal, where the library lives. internal/ holds only app packages
-// and internal/archtest, which is tests only and imported by nothing.
+// imports from this module and plugit-core only plugit-core (the core
+// facade), its model and app packages: never anything else of plugit-core.
+// internal/ holds only app packages and internal/archtest, which is tests
+// only and imported by nothing.
 func TestAppImportsOnlyCore(t *testing.T) {
 	root := moduleRoot(t, ".")
 	mod := modulePath(t, root)
 	allowed := func(imp string) bool {
-		if imp == mod+"/core" || imp == mod+"/core/model" {
+		if imp == corePath || imp == modelPath {
 			return true
 		}
 		return slices.ContainsFunc(appPkgs, func(p string) bool {
@@ -41,7 +42,7 @@ func TestAppImportsOnlyCore(t *testing.T) {
 	}
 	for _, e := range entries {
 		if e.IsDir() && e.Name() != "archtest" && !slices.Contains(appPkgs, e.Name()) {
-			t.Errorf("internal/%s is not an app package: add it to appPkgs, or put library code under core/internal", e.Name())
+			t.Errorf("internal/%s is not an app package: add it to appPkgs, or put library code in plugit-core", e.Name())
 		}
 	}
 
@@ -62,7 +63,8 @@ func TestAppImportsOnlyCore(t *testing.T) {
 			}
 			for _, is := range f.Imports {
 				imp, _ := strconv.Unquote(is.Path.Value)
-				if (imp == mod || strings.HasPrefix(imp, mod+"/")) && !allowed(imp) {
+				ours := imp == mod || strings.HasPrefix(imp, mod+"/") || imp == corePath || strings.HasPrefix(imp, corePath+"/")
+				if ours && !allowed(imp) {
 					rel, _ := filepath.Rel(root, path)
 					bad[filepath.ToSlash(rel)+" imports "+imp] = true
 				}
@@ -94,45 +96,4 @@ func modulePath(t *testing.T, root string) string {
 	}
 	t.Fatal("go.mod has no module line")
 	return ""
-}
-
-// Every file under core/ and examples/, tests included, imports nothing of
-// the app (this module's internal/...) and never the keyring: the library
-// takes credentials through core.Credential and persists through interfaces
-// the app implements. Go's internal rule doesn't stop core from importing
-// internal/..., and an import cycle catches it only for app packages that
-// import core. examples/ embeds the library as a user would: from this
-// module it imports only core and core/model.
-func TestLibraryImportsNoApp(t *testing.T) {
-	root := moduleRoot(t, ".")
-	mod := modulePath(t, root)
-	const keyring = "github.com/zalando/go-keyring"
-	bad := map[string]bool{}
-	for _, tree := range []string{"core", "examples"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
-				return err
-			}
-			f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-			if err != nil {
-				return err
-			}
-			for _, is := range f.Imports {
-				imp, _ := strconv.Unquote(is.Path.Value)
-				refused := imp == keyring || strings.HasPrefix(imp, mod+"/internal/") ||
-					tree == "examples" && (imp == mod || strings.HasPrefix(imp, mod+"/")) && imp != mod+"/core" && imp != mod+"/core/model"
-				if refused {
-					rel, _ := filepath.Rel(root, path)
-					bad[filepath.ToSlash(rel)+" imports "+imp] = true
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("scanning %s: %v", tree, err)
-		}
-	}
-	for _, b := range slices.Sorted(maps.Keys(bad)) {
-		t.Errorf("%s: the library never reaches into the app (examples import only core and core/model)", b)
-	}
 }

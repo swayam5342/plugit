@@ -7,7 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/swayam5342/plugit/core"
+	core "github.com/swayam5342/plugit-core"
 )
 
 type seg struct {

@@ -270,6 +270,8 @@ go build -o plugit ./cmd/plugit
 go test -race ./...
 ```
 
+PlugIt is built on [plugit-core](https://github.com/swayam5342/plugit-core), the Go library that parses API descriptions and serves the tools. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
 <br>
 
 ## License

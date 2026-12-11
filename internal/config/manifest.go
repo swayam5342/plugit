@@ -10,8 +10,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/swayam5342/plugit/core"
-	"github.com/swayam5342/plugit/core/model"
+	core "github.com/swayam5342/plugit-core"
+	"github.com/swayam5342/plugit-core/model"
 )
 
 // MaxManifestBytes caps manifest.json (the same cap as the parse child's
