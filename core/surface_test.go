@@ -221,6 +221,9 @@ func surfaceHAR(t *testing.T) {
 	if err != nil || errors.Is(err, core.ErrSpecTooLarge) {
 		t.Fatal(err)
 	}
+	if core.MaxHARShapesBytes < 1<<20 {
+		t.Error("MaxHARShapesBytes")
+	}
 	if core.CheckHARParams([]string{"/users/{}"}) != nil || !errors.Is(core.CheckHARParams([]string{"/users/me"}), core.ErrHARParamPattern) {
 		t.Error("CheckHARParams")
 	}

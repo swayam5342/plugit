@@ -2,6 +2,10 @@ package har
 
 import "fmt"
 
+// MaxShapesBytes is the largest shapes document a scrub writes or a decode
+// reads.
+const MaxShapesBytes = maxShapesBytes
+
 // CheckParams checks P1 param patterns exactly as the scrub does, so an app
 // can refuse a bad config before any parse. Errors wrap ErrParamPattern and
 // name a pattern by position, never by value.

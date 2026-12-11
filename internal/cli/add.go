@@ -424,6 +424,11 @@ func pickerLint(api config.API, ts string, tools []model.Tool) func(config.Tools
 // saveAPIFiles writes the snapshot and manifest first and plugit.yaml last:
 // its presence is what makes the API exist.
 func saveAPIFiles(p config.Paths, cfg *config.API, snapshot []byte, m *model.Manifest, parser string) error {
+	// Everything is checked before the first write: a config that wouldn't
+	// load, or a snapshot that wouldn't read back, leaves the API as it was.
+	if _, err := config.MarshalAPI(cfg); err != nil {
+		return err
+	}
 	if err := checkSnapshot(cfg, m, snapshot); err != nil {
 		return err
 	}

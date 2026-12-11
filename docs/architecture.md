@@ -163,13 +163,14 @@ server, credential, recorder and rate limit per tenant.
 | Name | What it does |
 |---|---|
 | `FetchSpec` | Reads an API description from an http(s) URL (through the hardened client) or a local file. Returns the bytes and their SHA-256. The bytes are untrusted: hand them to `Load`. `NetworkOptions.MaxSpecBytes` is its size cap (20 MiB when zero, at most 256 MiB); over it the error is `ErrSpecTooLarge` |
-| `MaxSpecBytes` | The `FetchSpec` cap for a source: 256 MiB for a HAR capture (format `har`, or a file or URL path ending `.har` in any case), else 20 MiB |
+| `MaxSpecBytes` | The `FetchSpec` cap for a source: 256 MiB for a HAR capture (format `har`, or with no format a file or URL path ending `.har` in any case), else 20 MiB. An explicit format wins over the name |
 | `Load` | Parses OpenAPI 3.x, Swagger 2.0, a Postman collection, a HAR capture, a GraphQL SDL schema or an introspection result into a `LoadResult`, in the parse child (section 3). A HAR capture is scrubbed to a value-free shapes document first: that is `LoadResult.Snapshot`, and it re-loads only for the same `Endpoint` |
 | `LoadResult` | The `model.Manifest`, the `Snapshot` to save instead of the input when the format scrubs it (`nil` keeps the input), and `Advice`: hints to print, never to save or send to the model |
 | `LoadResult.SnapshotFor` | What to save as the input's snapshot: `Snapshot`, or the input itself when it is `nil` |
 | `LoadOptions` | The format (`""` detects it), the tool-name prefix, GraphQL selection settings and response fields, the endpoint to record (a HAR capture is scrubbed for it; `""` gives a survey of its origins), the HAR templating version and param patterns, `Trusted`, and the `Runner` |
 | `LatestHARTemplating` | The newest HAR path-templating version (`LoadOptions.HARTemplating`; 0 means it). Record the version a capture was templated with and keep it until the user opts in |
-| `ReadHARShapes`, `HARShapes`, `HAROrigin` | Decodes a HAR shapes document (`LoadResult.Snapshot`): the endpoint it was scrubbed for, or for a survey the origins with request counts (origin `""` counts the requests to origins past the survey's limit). A raw capture is an error, so an app can check what it saves |
+| `ReadHARShapes`, `HARShapes`, `HAROrigin` | Decodes a HAR shapes document (`LoadResult.Snapshot`): the endpoint it was scrubbed for, or for a survey the origins with request counts (origin `""` counts the requests to origins past the survey's limit). A raw capture is an error, so an app can check what it saves. It decodes the parse child's output in the calling process: the decode is capped at `MaxHARShapesBytes` and bounded in complexity before it starts |
+| `MaxHARShapesBytes` | The largest HAR shapes document `Load` writes or reads: a snapshot store must hold one this size |
 | `LoadOptions.CacheKey` | Identifies what the options parse to, so a manifest can be cached by the input's hash and this key |
 | `ParseRunner` | How the parse child is started: the executable, arguments, environment, timeout and output cap |
 | `FormatNames` | The `LoadOptions.Format` values for a protocol, in detection order |

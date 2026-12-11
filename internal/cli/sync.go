@@ -138,7 +138,9 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	// The child re-parses with the saved toolsets' response_fields, so every
 	// GraphQL document (default and override) is re-validated against the new
 	// schema; overrides that no longer compile come back as diff entries.
-	res, err := s.parse(ctx, data, cfg.ParseRequest())
+	req := cfg.ParseRequest()
+	req.Format = forceHAR(req.Format, data)
+	res, err := s.parse(ctx, data, req)
 	if err != nil {
 		if cfg.Source.Format != "" {
 			// The saved format is forced (SPEC P4), --spec included.
@@ -207,6 +209,9 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		// format parser detection ran, so the manifest is the one that
 		// request gives.
 		cfg.Source.Format = updated.Format
+		if updated.Format == formatHAR && cfg.HAR == nil {
+			cfg.HAR = &config.HARConfig{Templating: core.LatestHARTemplating}
+		}
 		if cfg.Protocol == "" {
 			cfg.Protocol = string(cmp.Or(updated.Protocol, model.REST))
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
@@ -18,16 +19,40 @@ const formatHAR = "har"
 // harCapMessage is the error for a HAR source over the input cap (N1).
 const harCapMessage = `the capture is over 256 MB; export it again without response content (most browsers offer "export HAR without content" or a sanitized export)`
 
+// harFetchTimeout is the download timeout for a HAR source: a capture may
+// be up to 256 MB, where the spec default (15 s) is for 20 MiB.
+const harFetchTimeout = 2 * time.Minute
+
+// harSource reports whether src gets the HAR input cap (SPEC P4): format
+// har, or no format and a name ending .har.
+func harSource(src, format string) bool {
+	return core.MaxSpecBytes(src, format) > core.MaxSpecBytes("", "")
+}
+
 // fetchSource reads a spec or capture with its SPEC P4 cap: 256 MB for a
-// HAR source (format har, or a path ending .har), else 20 MiB. A HAR over
-// its cap gets advice on exporting a smaller one.
+// HAR source, else 20 MiB. A HAR over its cap gets advice on exporting a
+// smaller one.
 func fetchSource(ctx context.Context, src, format string, allowPrivate bool) ([]byte, string, error) {
-	limit := core.MaxSpecBytes(src, format)
-	data, sum, err := core.FetchSpec(ctx, src, core.NetworkOptions{AllowPrivate: allowPrivate, MaxSpecBytes: limit})
-	if errors.Is(err, core.ErrSpecTooLarge) && limit > core.MaxSpecBytes("", "") {
+	o := core.NetworkOptions{AllowPrivate: allowPrivate, MaxSpecBytes: core.MaxSpecBytes(src, format)}
+	if harSource(src, format) {
+		o.Timeout = harFetchTimeout
+	}
+	data, sum, err := core.FetchSpec(ctx, src, o)
+	if errors.Is(err, core.ErrSpecTooLarge) && harSource(src, format) {
 		return nil, "", errors.New(harCapMessage)
 	}
 	return data, sum, err
+}
+
+// forceHAR is the format to parse data with: one over the spec cap got in
+// only by being named a HAR, so with no format it is parsed as one, and
+// anything else fails fast in the HAR detector instead of reaching another
+// format's parser at up to 256 MB.
+func forceHAR(format string, data []byte) string {
+	if format == "" && int64(len(data)) > core.MaxSpecBytes("", "") {
+		return formatHAR
+	}
+	return format
 }
 
 // chooseFunc picks the endpoint to scrub a HAR capture for from its survey:
@@ -40,6 +65,7 @@ type chooseFunc func(origins []core.HAROrigin, list string) (string, error)
 // no tools is an error (no request matched the endpoint). It returns the
 // result and the request that made it.
 func parseSource(ctx context.Context, parse parseFunc, data []byte, req core.LoadOptions, choose chooseFunc) (core.LoadResult, core.LoadOptions, error) {
+	req.Format = forceHAR(req.Format, data)
 	res, err := parse(ctx, data, req)
 	if err != nil {
 		return res, req, harLoadError(err)
@@ -70,6 +96,12 @@ func parseSource(ctx context.Context, parse parseFunc, data []byte, req core.Loa
 		if res, err = parse(ctx, data, req); err != nil {
 			return res, req, harLoadError(err)
 		}
+	}
+	// The request a saved config makes (format and templating recorded), so
+	// its cache key matches and the result isn't parsed again.
+	req.Format = formatHAR
+	if req.HARTemplating == 0 {
+		req.HARTemplating = core.LatestHARTemplating
 	}
 	if len(res.Manifest.Tools) == 0 {
 		return res, req, fmt.Errorf("no requests in the capture matched the endpoint %s: try one of the surveyed origins (leave out --endpoint to list them)",
@@ -104,11 +136,15 @@ func errChooseEndpoint(list string) error {
 	return fmt.Errorf("the capture has requests to these origins; pass --endpoint with the API's origin and base path:\n%s", strings.TrimSuffix(list, "\n"))
 }
 
-// checkSnapshot refuses to save a HAR snapshot that isn't a shapes document
+// checkSnapshot refuses a snapshot plugit couldn't read back, and a HAR
+// snapshot that isn't a shapes document
 // scrubbed for one endpoint: a survey, or (if the scrubbed snapshot were ever
 // lost, so SnapshotFor fell back to the input) the raw capture with every
 // token and cookie in it (T20). Other formats pass.
 func checkSnapshot(cfg *config.API, m *model.Manifest, snapshot []byte) error {
+	if len(snapshot) > config.MaxSnapshotBytes {
+		return fmt.Errorf("refusing to save a %d-byte snapshot: over the %d bytes plugit reads back; nothing saved", len(snapshot), config.MaxSnapshotBytes)
+	}
 	if cfg.Source.Format != formatHAR && m.Format != formatHAR {
 		return nil
 	}
@@ -136,11 +172,12 @@ func harStale(err error) bool {
 	return errors.Is(err, core.ErrHAREndpointMismatch) || errors.Is(err, core.ErrHARRetemplateNeedsCapture)
 }
 
-// askHAREndpoint is add's choice from a survey: the endpoint typed at the
-// prompt (an origin, plus the API's base path), or with --yes the only
-// origin. Without a terminal it asks for --endpoint.
+// askHAREndpoint is add's choice from a survey: with --yes the only origin
+// (never a prompt), else the endpoint typed at the prompt (an origin, plus
+// the API's base path). Several origins with --yes, or no terminal, need
+// --endpoint.
 func askHAREndpoint(yes bool, ask func(string) (string, error), stderr io.Writer, origins []core.HAROrigin, list string) (string, error) {
-	if ask == nil {
+	if yes || ask == nil {
 		if yes && len(origins) == 1 {
 			return origins[0].Origin, nil
 		}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -187,6 +188,9 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 			if _, err := validateBaseURL(s.baseURL, "--endpoint"); err != nil {
 				return err
 			}
+		} else if credentials && harSource(s.spec, s.format) {
+			// A capture's origins are never trusted with a credential.
+			return errors.New("credentials are configured, so pass --endpoint explicitly: a capture's origins are not trusted to receive them")
 		}
 		data, _, err := fetchSource(ctx, s.spec, s.format, s.allowPrivate)
 		if err != nil {

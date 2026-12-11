@@ -150,7 +150,8 @@ func TestFetchSpec(t *testing.T) {
 }
 
 // MaxSpecBytes is SPEC P4's cap: 256 MB for a HAR capture (--format har, or
-// a file or URL path ending .har in any case), 20 MiB for anything else.
+// with no format a file or URL path ending .har in any case), 20 MiB for
+// anything else.
 func TestMaxSpecBytes(t *testing.T) {
 	const harCap, specCap = 256 << 20, 20 << 20
 	for _, tc := range []struct {
@@ -166,6 +167,9 @@ func TestMaxSpecBytes(t *testing.T) {
 		{"capture.json", "har", harCap},
 		{"capture.json", "", specCap},
 		{"openapi.yaml", "openapi", specCap},
+		// An explicit format wins over the name.
+		{"api.har", "openapi", specCap},
+		{"https://example.test/api.HAR", "postman", specCap},
 		{"capture.har.json", "", specCap},
 		{"", "", specCap},
 	} {

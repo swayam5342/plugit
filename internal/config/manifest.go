@@ -18,8 +18,10 @@ import (
 // output).
 const MaxManifestBytes = 256 << 20
 
-// MaxSnapshotBytes caps spec.snapshot.json (the spec fetch limit).
-const MaxSnapshotBytes = 20 << 20
+// MaxSnapshotBytes caps source.snapshot: the spec fetch limit, or the
+// largest HAR shapes document, whichever is larger, so every snapshot add or
+// sync writes reads back. It is re-parsed in the isolate child.
+const MaxSnapshotBytes = max(20<<20, core.MaxHARShapesBytes)
 
 const manifestFormat = 1
 

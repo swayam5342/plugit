@@ -13,15 +13,27 @@ import (
 // templated with and keeps it until the user opts in to a newer one.
 const LatestHARTemplating = har.LatestTemplating
 
+// MaxHARShapesBytes is the largest HAR shapes document (LoadResult.Snapshot
+// of a HAR capture) Load writes or reads: an app's snapshot store must hold
+// one this size.
+const MaxHARShapesBytes = har.MaxShapesBytes
+
 // MaxSpecBytes is the FetchSpec cap (NetworkOptions.MaxSpecBytes) for a
-// source: 256 MiB for a HAR capture (format "har", or a file path or URL
-// path ending ".har" in any case), else the 20 MiB spec default.
+// source: 256 MiB for a HAR capture (format "har", or with format "" a file
+// path or URL path ending ".har" in any case), else the 20 MiB spec default.
+// An explicit format wins over the name.
 func MaxSpecBytes(source, format string) int64 {
+	if format != "" {
+		if format == "har" {
+			return har.MaxInputBytes
+		}
+		return spec.DefaultMaxBytes
+	}
 	p := source
 	if u, err := url.Parse(source); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 		p = u.Path
 	}
-	if format == "har" || strings.HasSuffix(strings.ToLower(p), ".har") {
+	if strings.HasSuffix(strings.ToLower(p), ".har") {
 		return har.MaxInputBytes
 	}
 	return spec.DefaultMaxBytes
@@ -49,8 +61,10 @@ type HAROrigin struct {
 	Requests int
 }
 
-// ReadHARShapes decodes a HAR shapes document strictly. Anything else, a raw
-// capture included, is an error.
+// ReadHARShapes decodes a HAR shapes document strictly, in this process: it
+// is the parse child's output, and the decode is capped at
+// MaxHARShapesBytes and bounded in complexity before it starts. Anything
+// else, a raw capture included, is an error.
 func ReadHARShapes(snapshot []byte) (HARShapes, error) {
 	d, err := har.Inspect(snapshot)
 	if err != nil {
