@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -136,9 +135,10 @@ func subsumes(n, p string) bool {
 // with: the snapshot loaded with the templating and params it records
 // itself, and cfg's endpoint, which the child checks against the one the
 // snapshot records. So a tool an edit re-templated shows as a rename. When
-// the snapshot itself is the reason it can't load (the endpoint changed,
-// or it doesn't decode) it is nil with no error, and sync compares with
-// nothing; any other error (cancel, timeout, a crashed child) is returned.
+// the snapshot can't be loaded (the endpoint changed, it doesn't decode, or
+// it crashes or stalls the parse child) it is nil with no error, and sync
+// compares with nothing: a hostile snapshot never blocks the sync that
+// replaces it. Only the caller giving up (ctx done) is an error.
 func staleHARManifest(ctx context.Context, p config.Paths, cfg *config.API, parse parseFunc) (*model.Manifest, error) {
 	snapPath, err := p.SpecSnapshot(cfg.Name)
 	if err != nil {
@@ -156,10 +156,10 @@ func staleHARManifest(ctx context.Context, p config.Paths, cfg *config.API, pars
 	req.HARTemplating, req.HARParams = sh.Templating, sh.Params
 	res, err := parse(ctx, data, req)
 	switch {
-	case errors.Is(err, core.ErrHAREndpointMismatch) || errors.Is(err, core.ErrInvalidSpec):
-		return nil, nil
+	case err != nil && ctx.Err() != nil:
+		return nil, fmt.Errorf("loading %s's saved capture to compare with: %w", cfg.Name, ctx.Err())
 	case err != nil:
-		return nil, fmt.Errorf("loading %s's saved capture to compare with: %w", cfg.Name, err)
+		return nil, nil //nolint:nilerr // the snapshot can't be loaded: compare with nothing
 	}
 	return res.Manifest, nil
 }

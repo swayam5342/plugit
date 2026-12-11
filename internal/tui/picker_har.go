@@ -98,7 +98,7 @@ func applyPatterns(segs, patterns []string) []string {
 			}
 		}
 		for i, s := range ps {
-			if match && s == "{}" {
+			if match && s == "{}" && isLiteralSeg(out[i]) { // a param keeps its name
 				out[i] = "{}"
 			}
 		}
@@ -129,7 +129,7 @@ func (p *Picker) harPathSegs(t model.Tool, base lipgloss.Style) []seg {
 		mark = "·"
 	}
 	var out []seg
-	for _, s := range pathSegments(t) {
+	for _, s := range applyPatterns(pathSegments(t), p.in.HARParams) {
 		out = append(out, seg{"/", base})
 		if isLiteralSeg(s) {
 			out = append(out, seg{mark + safe(s), lit})
@@ -216,27 +216,47 @@ func (p *Picker) chooseHARParam(segs []string, at int) tea.Cmd {
 	return tea.Quit
 }
 
-// harChooserLine is the chooser in the input box: the keys first (so a
-// long path is what gets cut), then the path with each literal numbered
-// and the current one in brackets.
+// harChooserLine is the chooser in the input box: a short key hint, then
+// the path with literals 1-9 numbered (the digit keys) and the current one
+// in brackets. A path too long for the box is cut from the left, never past
+// the cursor, so the literal enter would choose is always in view.
 func (p *Picker) harChooserLine() string {
 	th := p.th
 	segs := p.chooserSegs()
 	pos := literalPositions(segs)
-	var b strings.Builder
-	b.WriteString(th.Accent.Render("turn into a {param}") + th.Dim.Render(" (←→ move · 1-9 or enter choose · esc cancel): "))
+	label := th.Accent.Render("{param}: ") + th.Dim.Render("←→ · 1-9/enter · esc  ")
+	parts := make([]string, len(segs))
+	cur, width := 0, 0
 	for i, s := range segs {
-		b.WriteString(th.Dim.Render("/"))
-		switch j := slices.Index(pos, i); {
-		case j == p.harCursor:
-			b.WriteString(th.Accent.Bold(true).Render("[" + strconv.Itoa(j+1) + ":" + safe(s) + "]"))
-		case j >= 0:
-			b.WriteString(th.Dim.Render(strconv.Itoa(j+1)+":") + th.Bold.Render(safe(s)))
-		default:
-			b.WriteString(th.Dim.Render(safe(s)))
+		j := slices.Index(pos, i)
+		num := ""
+		if j >= 0 && j < 9 {
+			num = strconv.Itoa(j+1) + ":"
 		}
+		switch {
+		case j == p.harCursor:
+			cur = i
+			parts[i] = th.Dim.Render("/") + th.Accent.Bold(true).Render("["+num+safe(s)+"]")
+		case j >= 0:
+			parts[i] = th.Dim.Render("/"+num) + th.Bold.Render(safe(s))
+		default:
+			parts[i] = th.Dim.Render("/" + safe(s))
+		}
+		width += ansi.StringWidth(parts[i])
 	}
-	return b.String()
+	room := max(p.width, 20) - 4 - ansi.StringWidth(label) // the input box's inner width, less the hint
+	k := 0
+	for k < cur && width > room {
+		width -= ansi.StringWidth(parts[k])
+		if k == 0 {
+			width++ // the "…"
+		}
+		k++
+	}
+	if k > 0 {
+		label += th.Dim.Render("…")
+	}
+	return label + strings.Join(parts[k:], "")
 }
 
 // HARParam is the pattern the user chose with t, or "".

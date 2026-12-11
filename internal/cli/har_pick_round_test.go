@@ -231,27 +231,80 @@ func TestAddHARRescrubErrorKeepsSession(t *testing.T) {
 	}
 }
 
-// sync falls back to comparing with nothing only when the stale snapshot
-// can't be loaded for a reason the snapshot itself gives; any other error
-// (cancel, timeout, a crashed child) is returned.
-func TestSyncStaleHARReturnsLoadErrors(t *testing.T) {
-	p, _ := addUsersHAR(t)
-	ed, _ := editDeps(p, pickThenSave(t, settingsPattern))
+// A stale snapshot that crashes or stalls the parse child never blocks the
+// sync that replaces it: sync compares with nothing. Only the caller giving
+// up (its ctx done) stops it.
+func TestSyncStaleHARLoadErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		cancel bool
+	}{
+		{"crashed child falls back", core.ErrParserCrashed, false},
+		{"child timeout falls back", core.ErrParseTimeout, false},
+		{"cancelled caller is returned", context.Canceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := addUsersHAR(t)
+			ed, _ := editDeps(p, pickThenSave(t, settingsPattern))
+			if err := editAPI(t.Context(), p, "pets", "", ed); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			out := &bytes.Buffer{}
+			s := syncDeps(out)
+			s.yes = true
+			parses := 0
+			s.parse = func(pctx context.Context, data []byte, req core.LoadOptions) (core.LoadResult, error) {
+				parses++
+				if parses == 2 { // the stale snapshot, with its own params
+					if tc.cancel {
+						cancel()
+					}
+					return core.LoadResult{}, tc.err
+				}
+				return core.Load(pctx, data, req)
+			}
+			err := syncAPI(ctx, p, "pets", s)
+			if tc.cancel {
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("sync = %v, want the cancellation", err)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out.String(), "Synced pets") {
+				t.Errorf("sync = %v\n%s, want it to fall back and finish", err, out)
+			}
+		})
+	}
+}
+
+// A pattern that subsumes one recorded in an earlier round replaces it,
+// and edit says so.
+func TestEditHARTReplacesNote(t *testing.T) {
+	p, d, _ := addEnv(t)
+	src := captureOf(t, "/users/alice/friends/bob", "/health")
+	if err := addAPI(t.Context(), addSettingsFor(src, func(s *addSettings) { s.fromRun, s.baseURL = true, usersHAREndpoint }), d); err != nil {
+		t.Fatal(err)
+	}
+	ed, _ := editDeps(p, pickThenSave(t, aliceFriend))
 	if err := editAPI(t.Context(), p, "pets", "", ed); err != nil {
 		t.Fatal(err)
 	}
-	out := &bytes.Buffer{}
-	s := syncDeps(out)
+	s := syncDeps(&bytes.Buffer{})
 	s.yes = true
-	parses := 0
-	s.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (core.LoadResult, error) {
-		parses++
-		if parses == 2 { // the stale snapshot, with its own params
-			return core.LoadResult{}, context.DeadlineExceeded
-		}
-		return core.Load(ctx, data, req)
+	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
+		t.Fatal(err)
 	}
-	if err := syncAPI(t.Context(), p, "pets", s); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("sync = %v, want the load error", err)
+	ed, out := editDeps(p, pickThenSave(t, anyFriend))
+	if err := editAPI(t.Context(), p, "pets", "", ed); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Recorded " + anyFriend + " in har.params (replacing " + aliceFriend + ")"; !strings.Contains(out.String(), want) {
+		t.Errorf("output %q missing %q", out, want)
+	}
+	if got := addEnvParams(t, p); !slices.Equal(got, []string{anyFriend}) {
+		t.Errorf("har.params = %q", got)
 	}
 }

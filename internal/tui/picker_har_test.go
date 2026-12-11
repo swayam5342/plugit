@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -35,11 +36,14 @@ func harTools() []model.Tool {
 	}
 }
 
+// chooserHint opens the chooser's line in the input box.
+const chooserHint = "{param}: ←→ · 1-9/enter · esc"
+
 // chooserLine is the chooser's line in the input box, as plain text.
 func chooserLine(t *testing.T, p *Picker) string {
 	t.Helper()
 	for _, l := range strings.Split(view(p), "\n") {
-		if strings.Contains(l, "turn into a {param}") {
+		if strings.Contains(l, chooserHint) {
 			return strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "│"))
 		}
 	}
@@ -115,7 +119,7 @@ func TestPickerTEmitsPattern(t *testing.T) {
 	p := newHARTest(harTools()...)
 	moveTo(t, p, "get_settings")
 	press(p, "t")
-	if got, want := chooserLine(t, p), "turn into a {param} (←→ move · 1-9 or enter choose · esc cancel): /[1:users]/2:alice/3:settings"; got != want {
+	if got, want := chooserLine(t, p), chooserHint+"  /[1:users]/2:alice/3:settings"; got != want {
 		t.Errorf("chooser = %q, want %q", got, want)
 	}
 	if !isQuit(press(p, "2")) {
@@ -141,7 +145,7 @@ func TestPickerTChooserKeys(t *testing.T) {
 	}
 	press(p, "t")
 	arrow(p, tea.KeyRight, 2)
-	if got := chooserLine(t, p); !strings.HasSuffix(got, ": /1:users/{users_id}/2:keys/[3:main]") {
+	if got := chooserLine(t, p); !strings.HasSuffix(got, "  /1:users/{users_id}/2:keys/[3:main]") {
 		t.Errorf("cursor not on main: %q", got)
 	}
 	if !isQuit(press(p, "enter")) || p.HARParam() != "/users/{}/keys/{}" {
@@ -155,7 +159,7 @@ func TestPickerTChooserExcludesEmpty(t *testing.T) {
 	p := newHARTest(harTools()...)
 	moveTo(t, p, "get_team")
 	press(p, "t")
-	if got := chooserLine(t, p); !strings.HasSuffix(got, ": /[1:teams]/2:alpha/") {
+	if got := chooserLine(t, p); !strings.HasSuffix(got, "  /[1:teams]/2:alpha/") {
 		t.Errorf("chooser = %q", got)
 	}
 	arrow(p, tea.KeyRight, 2) // only two literals: stays on alpha, never on the empty one
@@ -173,11 +177,81 @@ func TestPickerTAppliesRecordedPatterns(t *testing.T) {
 	p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	moveTo(t, p, "get_friend")
 	press(p, "t")
-	if got := chooserLine(t, p); !strings.HasSuffix(got, ": /[1:users]/2:alice/3:friends/{}") {
+	if got := chooserLine(t, p); !strings.HasSuffix(got, "  /[1:users]/2:alice/3:friends/{}") {
 		t.Errorf("chooser = %q, want bob not offered", got)
 	}
+	press(p, "esc")
+	// The row shows the pending param too, instead of highlighting bob.
+	if row := p.currentRowText(); !strings.Contains(row, "/users/alice/friends/{}") {
+		t.Errorf("row = %q, want the pending {} shown", row)
+	}
+	press(p, "t")
 	if !isQuit(press(p, "2")) || p.HARParam() != "/users/{}/friends/{}" {
 		t.Errorf("pattern = %q, want /users/{}/friends/{}", p.HARParam())
+	}
+
+	// A pattern already applied (add re-read the capture) leaves the
+	// param's name as it is.
+	q := NewPicker(PickerInput{API: "users", Tools: []model.Tool{tl("GET", "/users/{users_id}/keys", "get_keys")}, Format: "har", Mode: "read-only",
+		HARParams: []string{"/users/{}/keys"}})
+	moveTo(t, q, "get_keys")
+	if row := q.currentRowText(); !strings.Contains(row, "/users/{users_id}/keys") {
+		t.Errorf("row = %q, want the applied param's name kept", row)
+	}
+}
+
+// At 100 columns the chooser always shows the cursor and its number: the
+// hint is short, and a path too long to fit is cut from the left.
+func TestPickerTChooserCursorVisible(t *testing.T) {
+	at100 := func(tools ...model.Tool) *Picker {
+		p := newHARTest(tools...)
+		p.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+		return p
+	}
+	p := at100(tl("GET", "/users/alice/friends/bob/settings", "get_deep"))
+	moveTo(t, p, "get_deep")
+	press(p, "t")
+	arrow(p, tea.KeyRight, 4)
+	if got := chooserLine(t, p); !strings.Contains(got, "[5:settings]") {
+		t.Errorf("cursor not visible: %q", got)
+	}
+
+	var segs []string
+	for i := range 8 {
+		segs = append(segs, fmt.Sprintf("segment%d-%s", i+1, strings.Repeat("x", 22)))
+	}
+	q := at100(tl("GET", "/"+strings.Join(segs, "/"), "get_long"))
+	moveTo(t, q, "get_long")
+	press(q, "t")
+	if got := chooserLine(t, q); !strings.Contains(got, "[1:"+segs[0]+"]") {
+		t.Errorf("first literal not visible: %q", got)
+	}
+	for _, n := range []int{3, 7} {
+		arrow(q, tea.KeyRight, n-q.harCursor)
+		got := chooserLine(t, q)
+		if want := fmt.Sprintf("[%d:%s]", n+1, segs[n]); !strings.Contains(got, want) {
+			t.Errorf("cursor on literal %d: %q, want %q in it", n+1, got, want)
+		}
+		if !strings.Contains(got, "  …/") {
+			t.Errorf("a cut path should start with …: %q", got)
+		}
+	}
+}
+
+// Only literals 1-9 are numbered (the digit keys); later ones are reached
+// with the arrows.
+func TestPickerTChooserNumbersNine(t *testing.T) {
+	var segs []string
+	for i := range 11 {
+		segs = append(segs, fmt.Sprintf("s%c", 'a'+i))
+	}
+	p := newHARTest(tl("GET", "/"+strings.Join(segs, "/"), "get_many"))
+	moveTo(t, p, "get_many")
+	press(p, "t")
+	arrow(p, tea.KeyRight, 10)
+	got := chooserLine(t, p)
+	if !strings.Contains(got, "9:si/sj/[sk]") || strings.Contains(got, "10:") {
+		t.Errorf("chooser = %q", got)
 	}
 }
 

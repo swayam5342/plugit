@@ -43,7 +43,8 @@ var (
 	// ErrTemplatingVersion means a templating version this build doesn't know.
 	ErrTemplatingVersion = errors.New("this HAR templating version needs a newer plugit")
 	// ErrParamPattern means a P1 param pattern is not a "/"-rooted path of
-	// literal segments and {}, with at least one {}.
+	// literal segments, empty segments (structure: a trailing or doubled
+	// slash) and {}, with at least one {}.
 	ErrParamPattern = errors.New("har param pattern must be a /-rooted path of literal segments, empty segments and {}, with at least one {}")
 	// ErrPathTooLong means a captured path has more than 32 segments.
 	ErrPathTooLong = errors.New("HAR path has too many segments")

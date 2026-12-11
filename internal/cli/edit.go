@@ -98,13 +98,15 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	if !slices.Equal(params, recorded) {
 		// New patterns need the capture (sync re-reads it): the cache is
 		// left stale, and serve refuses the API until then.
-		if cfg.HAR == nil {
-			return fmt.Errorf("%s has no har: section for the patterns; nothing saved", name)
-		}
-		cfg.HAR.Params = params
+		cfg.HAR.Params = params // only a HAR manifest offers t, and validation requires har: for a HAR source
 		added := slices.DeleteFunc(slices.Clone(params), func(s string) bool { return slices.Contains(recorded, s) })
-		harNote = fmt.Sprintf(" Recorded %s in har.params: it applies at the next plugit sync %s (it re-reads the capture); until then serve refuses this API.",
-			core.CleanText(strings.Join(added, ", "), 300), name)
+		replaced := slices.DeleteFunc(slices.Clone(recorded), func(s string) bool { return slices.Contains(params, s) })
+		note := ""
+		if len(replaced) > 0 {
+			note = " (replacing " + core.CleanText(strings.Join(replaced, ", "), 300) + ")"
+		}
+		harNote = fmt.Sprintf(" Recorded %s in har.params%s: it applies at the next plugit sync %s (it re-reads the capture); until then serve refuses this API.",
+			core.CleanText(strings.Join(added, ", "), 300), note, name)
 	} else if err := recompileManifest(ctx, p, &before, cfg, m, tsName, d); err != nil {
 		return err
 	}
