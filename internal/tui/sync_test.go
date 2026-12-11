@@ -61,9 +61,9 @@ func TestSyncScreenChooseAndApply(t *testing.T) {
 	if !isQuit(pressS(s, "enter")) {
 		t.Fatal("enter should apply")
 	}
-	add, ok := s.Result()
-	if !ok || !slices.Equal(add, []model.OpKey{"POST /pets/{id}/photos"}) {
-		t.Errorf("result = %v, %v", add, ok)
+	c, ok := s.Result()
+	if !ok || !slices.Equal(c.Add, []model.OpKey{"POST /pets/{id}/photos"}) {
+		t.Errorf("result = %v, %v", c, ok)
 	}
 }
 
@@ -71,8 +71,8 @@ func TestSyncScreenAllAndCancel(t *testing.T) {
 	s := newSyncTest()
 	s.Update(key("a"))
 	pressS(s, "enter")
-	if add, ok := s.Result(); !ok || len(add) != 2 {
-		t.Errorf("a: %v %v", add, ok)
+	if c, ok := s.Result(); !ok || len(c.Add) != 2 {
+		t.Errorf("a: %v %v", c, ok)
 	}
 	s = newSyncTest()
 	s.Update(key("space"))
@@ -137,5 +137,40 @@ func TestSyncScreenRESTDescribeUnchanged(t *testing.T) {
 	rest := func(t model.Tool) (string, string) { return t.HTTP.Method, t.HTTP.Path }
 	if a, b := render(nil), render(rest); a != b {
 		t.Errorf("REST sync view changed with Describe wired:\n%q\n%q", a, b)
+	}
+}
+
+// Renames have their own group, and each needs its own tick (SPEC P3):
+// enter alone adopts none of them.
+func TestSyncScreenRenamesNeedTick(t *testing.T) {
+	r := core.Rename{From: "GET /users/al\x1b[2Jice", To: "GET /users/{users_id}"}
+	d := syncDiff()
+	d.Renamed = []core.Rename{r}
+	d.Listed[r.From] = []string{"default"}
+	in := SyncInput{API: "pets", Diff: d, BaseURL: "https://pets.example.test", Toolset: "default"}
+	s := NewSyncScreen(in)
+	s.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
+	raw := s.View().Content
+	if strings.Contains(raw, "\x1b[2J") {
+		t.Error("view carries a key's control characters")
+	}
+	v := ansi.Strip(raw)
+	for _, want := range []string{"Renamed (1)", "GET /users/al[2Jice → GET /users/{users_id}", "toolsets: default"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view missing %q:\n%s", want, v)
+		}
+	}
+	pressS(s, "enter")
+	if c, ok := s.Result(); !ok || len(c.Rename) != 0 {
+		t.Errorf("untouched renames adopted: %v %v", c, ok)
+	}
+
+	s = NewSyncScreen(in)
+	s.Update(key("down"))
+	s.Update(key("down"))
+	s.Update(key("space"))
+	pressS(s, "enter")
+	if c, ok := s.Result(); !ok || len(c.Add) != 0 || !slices.Equal(c.Rename, []core.Rename{r}) {
+		t.Errorf("ticked rename: %+v %v", c, ok)
 	}
 }

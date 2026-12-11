@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -12,16 +13,23 @@ import (
 )
 
 // syncDiff joins the manifest diff with cfg's toolsets: which
-// toolsets list each key, which serve a new key at once through
+// toolsets list each key (both keys of a rename), which serve a new key at once through
 // include_tags or methods, and whether the new spec still lists the
 // endpoint.
 func syncDiff(old, updated *model.Manifest, cfg config.API) tui.SyncDiff {
 	d := tui.SyncDiff{ManifestDiff: core.Diff(old, updated), Listed: map[model.OpKey][]string{}, AutoSelected: map[model.OpKey][]string{}}
 	names := slices.Sorted(maps.Keys(cfg.Toolsets))
+	var keys []model.OpKey
 	for _, c := range slices.Concat(d.Added, d.Changed, d.Removed) {
+		keys = append(keys, c.Key)
+	}
+	for _, r := range d.Renamed {
+		keys = append(keys, r.From, r.To)
+	}
+	for _, k := range keys {
 		for _, name := range names {
-			if _, ok := cfg.Toolsets[name].Tools[string(c.Key)]; ok {
-				d.Listed[c.Key] = append(d.Listed[c.Key], name)
+			if _, ok := cfg.Toolsets[name].Tools[string(k)]; ok {
+				d.Listed[k] = append(d.Listed[k], name)
 			}
 		}
 	}
@@ -63,4 +71,33 @@ func addToToolset(cfg *config.API, toolset string, keys []model.OpKey) {
 		}
 	}
 	cfg.Toolsets[toolset] = ts
+}
+
+// applyRenames moves every toolset entry listed under a rename's From key
+// to its To key, the whole override with it (SPEC P3: only for renames the
+// user confirmed). A toolset that already lists the To key keeps both
+// entries as they are; each such clash comes back as a note.
+func applyRenames(cfg *config.API, rs []core.Rename) (clashes []string) {
+	for _, name := range slices.Sorted(maps.Keys(cfg.Toolsets)) {
+		ts := cfg.Toolsets[name]
+		cloned := false
+		for _, r := range rs {
+			o, ok := ts.Tools[string(r.From)]
+			if !ok {
+				continue
+			}
+			if _, taken := ts.Tools[string(r.To)]; taken {
+				clashes = append(clashes, fmt.Sprintf("toolset %s already lists %s, so its entry for %s stays (listed as missing until you remove it with plugit edit)",
+					name, tui.Safe(string(r.To)), tui.Safe(string(r.From))))
+				continue
+			}
+			if !cloned {
+				ts.Tools, cloned = maps.Clone(ts.Tools), true
+			}
+			ts.Tools[string(r.To)] = o
+			delete(ts.Tools, string(r.From))
+		}
+		cfg.Toolsets[name] = ts
+	}
+	return clashes
 }

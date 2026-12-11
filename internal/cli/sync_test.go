@@ -178,9 +178,9 @@ func TestSyncReview(t *testing.T) {
 	s := syncDeps(&bytes.Buffer{})
 	s.spec = writeSpec(t, petSpecV2)
 	var seen tui.SyncInput
-	s.review = func(_ context.Context, in tui.SyncInput) ([]model.OpKey, error) {
+	s.review = func(_ context.Context, in tui.SyncInput) (tui.SyncChoice, error) {
 		seen = in
-		return []model.OpKey{"GET /owners"}, nil
+		return tui.SyncChoice{Add: []model.OpKey{"GET /owners"}}, nil
 	}
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
 		t.Fatal(err)
@@ -200,7 +200,9 @@ func TestSyncReview(t *testing.T) {
 	p = setupSyncAPI(t, up.URL)
 	cfgPath, _ := p.APIConfig("pets")
 	before, _ := os.ReadFile(cfgPath)
-	s.review = func(context.Context, tui.SyncInput) ([]model.OpKey, error) { return nil, tui.ErrCancelled }
+	s.review = func(context.Context, tui.SyncInput) (tui.SyncChoice, error) {
+		return tui.SyncChoice{}, tui.ErrCancelled
+	}
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -219,9 +221,9 @@ func TestSyncUpToDate(t *testing.T) {
 	}
 	out := &bytes.Buffer{}
 	s.out = out
-	s.review = func(context.Context, tui.SyncInput) ([]model.OpKey, error) {
+	s.review = func(context.Context, tui.SyncInput) (tui.SyncChoice, error) {
 		t.Error("review shown for an unchanged spec")
-		return nil, nil
+		return tui.SyncChoice{}, nil
 	}
 	if err := syncAPI(t.Context(), p, "pets", s); err != nil || !strings.Contains(out.String(), "up to date") {
 		t.Errorf("err = %v, out = %s", err, out)

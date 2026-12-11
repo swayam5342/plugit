@@ -73,3 +73,20 @@ func fill(t *testing.T, name string, v reflect.Value) {
 		t.Fatalf("Override.%s: kind %v isn't filled: teach fill it", name, v.Kind())
 	}
 }
+
+// Diff copies curate's renames into the facade's ManifestDiff, and Empty
+// counts them.
+func TestDiffCopiesRenamed(t *testing.T) {
+	tl := func(path string) model.Tool {
+		return model.Tool{Key: model.NewOpKey("GET", path), HTTP: &model.HTTPOp{Method: "GET", Path: path}}
+	}
+	old, updated := &model.Manifest{Tools: []model.Tool{tl("/users/alice")}}, &model.Manifest{Tools: []model.Tool{tl("/users/{users_id}")}}
+	want := curate.Diff(old, updated).Renamed
+	d := Diff(old, updated)
+	if len(want) != 1 || len(d.Renamed) != 1 || d.Renamed[0].From != want[0].From || d.Renamed[0].To != want[0].To {
+		t.Errorf("facade Renamed = %v, curate %v", d.Renamed, want)
+	}
+	if d.Empty() || len(d.Added)+len(d.Removed) != 0 {
+		t.Errorf("Empty = %v, added %v, removed %v", d.Empty(), d.Added, d.Removed)
+	}
+}

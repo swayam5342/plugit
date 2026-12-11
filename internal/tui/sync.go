@@ -18,13 +18,26 @@ import (
 // view of what a sync changes.
 type SyncDiff struct {
 	core.ManifestDiff
-	// Listed names, per key, the toolsets that list it, sorted.
+	// Listed names, per key, the toolsets that list it, sorted (for a
+	// rename, both its From and its To key).
 	Listed map[model.OpKey][]string
 	// AutoSelected names, per added key, the toolsets that serve it at once
 	// through include_tags or methods (no keys listed), sorted.
 	AutoSelected map[model.OpKey][]string
 	// BaseURLListed reports whether the new spec still lists the endpoint.
 	BaseURLListed bool
+}
+
+// Clashes names the toolsets that list both r's keys: adopting r leaves
+// their entries as they are, since moving would overwrite the new key's.
+func (d SyncDiff) Clashes(r core.Rename) []string {
+	var out []string
+	for _, ts := range d.Listed[r.From] {
+		if slices.Contains(d.Listed[r.To], ts) {
+			out = append(out, ts)
+		}
+	}
+	return out
 }
 
 // SyncInput configures the Sync diff screen (SPEC §2.3).
@@ -39,8 +52,17 @@ type SyncInput struct {
 	Describe func(model.Tool) (badge, target string)
 }
 
+// SyncChoice is what the user chose on the Sync diff screen: the new
+// operations to add to the toolset, and the renames whose toolset entries
+// move to the new key (each needs its own tick, SPEC P3).
+type SyncChoice struct {
+	Add    []model.OpKey
+	Rename []core.Rename
+}
+
 // SyncScreen shows what a new spec changes and lets the user pick which
-// new operations to add. Overrides are always kept.
+// new operations to add and which renames to follow. Overrides are always
+// kept. The rows are the added operations, then the renames.
 type SyncScreen struct {
 	in       SyncInput
 	selected map[int]bool
@@ -57,18 +79,23 @@ func NewSyncScreen(in SyncInput) *SyncScreen {
 	return &SyncScreen{in: in, selected: map[int]bool{}, width: 100, height: 30, th: newTheme(true)}
 }
 
-// Result returns the chosen new operations and whether to apply.
-func (s *SyncScreen) Result() ([]model.OpKey, bool) {
+// Result returns the choice and whether to apply.
+func (s *SyncScreen) Result() (SyncChoice, bool) {
 	if !s.ok {
-		return nil, false
+		return SyncChoice{}, false
 	}
-	var out []model.OpKey
+	var c SyncChoice
 	for i, a := range s.in.Diff.Added {
 		if s.selected[i] {
-			out = append(out, a.Key)
+			c.Add = append(c.Add, a.Key)
 		}
 	}
-	return out, true
+	for i, r := range s.in.Diff.Renamed {
+		if s.selected[len(s.in.Diff.Added)+i] {
+			c.Rename = append(c.Rename, r)
+		}
+	}
+	return c, true
 }
 
 // Init implements tea.Model.
@@ -76,7 +103,7 @@ func (s *SyncScreen) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
 // Update implements tea.Model.
 func (s *SyncScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	n := len(s.in.Diff.Added)
+	n := len(s.in.Diff.Added) + len(s.in.Diff.Renamed)
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		s.th = themeFor(msg)
@@ -119,11 +146,23 @@ func opLine(t *model.Tool) string {
 }
 
 // body is the scrollable part; cursorLine is the line of the current
-// added operation (-1 if none).
+// added operation or rename (-1 if none).
 func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 	th, d := s.th, s.in.Diff
 	cursorLine = -1
 	add := func(l string) { lines = append(lines, fit(l, w)) }
+	// row is the cursor bar and tick box of row i.
+	row := func(i int) string {
+		bar := "    "
+		if i == s.cursor {
+			bar = "  " + th.Accent.Render("› ")
+			cursorLine = len(lines)
+		}
+		if s.selected[i] {
+			return bar + th.Accent.Render("● ")
+		}
+		return bar + th.Dim.Render("○ ")
+	}
 
 	if d.ServersChanged {
 		before, after := strings.Join(d.ServersBefore, ", "), strings.Join(d.ServersAfter, ", ")
@@ -148,28 +187,36 @@ func (s *SyncScreen) body(w int) (lines []string, cursorLine int) {
 
 	add("  " + th.Accent.Bold(true).Render(fmt.Sprintf("Added (%d)", len(d.Added))) + th.Dim.Render("  space adds one to toolset "+safe(s.in.Toolset)))
 	for i, a := range d.Added {
-		bar := "    "
-		if i == s.cursor {
-			bar = "  " + th.Accent.Render("› ")
-			cursorLine = len(lines)
-		}
-		box := th.Dim.Render("○ ")
-		if s.selected[i] {
-			box = th.Accent.Render("● ")
-		}
+		box := row(i)
 		desc, name := "", ""
 		badge, target := a.Key.Method(), a.Key.Path()
 		if a.New != nil {
 			desc, name = safe(a.New.Description), safe(a.New.Name)
 			badge, target = describe(s.in.Describe, *a.New)
 		}
-		add(bar + box + th.method(badge).Render(fmt.Sprintf("%-7s", safe(badge))) + " " +
+		add(box + th.method(badge).Render(fmt.Sprintf("%-7s", safe(badge))) + " " +
 			fmt.Sprintf("%-32s", truncate(safe(target), 32)) + " " + th.Bold.Render(name) + th.Dim.Render("  "+desc))
 		if auto := d.AutoSelected[a.Key]; len(auto) > 0 {
 			add("      " + th.Warn.Render("served at once by "+safe(strings.Join(auto, ", "))+" (selected by tags or methods)"))
 		}
 	}
 	add("")
+
+	if len(d.Renamed) > 0 {
+		add("  " + th.Accent.Bold(true).Render(fmt.Sprintf("Renamed (%d)", len(d.Renamed))) + th.Dim.Render("  space moves a renamed tool's toolset entries to its new key"))
+		for i, r := range d.Renamed {
+			box := row(len(d.Added) + i)
+			note := th.Dim.Render("  not in a toolset")
+			if listed := d.Listed[r.From]; len(listed) > 0 {
+				note = th.Dim.Render("  toolsets: " + safe(strings.Join(listed, ", ")))
+				if clash := d.Clashes(r); len(clash) > 0 {
+					note += th.Warn.Render("  " + safe(strings.Join(clash, ", ")) + " already lists the new key; its entry there is kept")
+				}
+			}
+			add(box + safe(string(r.From)) + th.Dim.Render(" → ") + safe(string(r.To)) + note)
+		}
+		add("")
+	}
 
 	add("  " + th.Accent.Bold(true).Render(fmt.Sprintf("Changed (%d)", len(d.Changed))))
 	for _, c := range d.Changed {
@@ -228,16 +275,15 @@ func (s *SyncScreen) View() tea.View {
 	return v
 }
 
-// RunSync shows the screen and returns the chosen new operations, or
-// ErrCancelled.
-func RunSync(ctx context.Context, in SyncInput, r io.Reader, w io.Writer) ([]model.OpKey, error) {
+// RunSync shows the screen and returns the choice, or ErrCancelled.
+func RunSync(ctx context.Context, in SyncInput, r io.Reader, w io.Writer) (SyncChoice, error) {
 	s := NewSyncScreen(in)
 	if _, err := tea.NewProgram(s, programOptions(ctx, r, w)...).Run(); err != nil {
-		return nil, err
+		return SyncChoice{}, err
 	}
-	add, ok := s.Result()
+	c, ok := s.Result()
 	if !ok {
-		return nil, ErrCancelled
+		return SyncChoice{}, ErrCancelled
 	}
-	return add, nil
+	return c, nil
 }

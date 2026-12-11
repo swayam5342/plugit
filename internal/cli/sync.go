@@ -33,7 +33,7 @@ type syncSettings struct {
 	stderr     io.Writer
 	parse      parseFunc
 	info       BuildInfo
-	review     func(ctx context.Context, in tui.SyncInput) ([]model.OpKey, error)
+	review     func(ctx context.Context, in tui.SyncInput) (tui.SyncChoice, error)
 	// resolver and keyring resolve the credential when sync re-introspects
 	// (nil: the real environment and keyring).
 	resolver *secrets.Resolver
@@ -54,11 +54,15 @@ arriving through an update is shown before it's adopted.
 Adopting the new spec never removes or edits a toolset entry: every rename,
 description, policy and rate limit stays, including those for operations
 the spec dropped (they're reported as missing until you remove them with
-plugit edit). The pinned endpoint is never changed, whatever the new spec's
+plugit edit). The one move you confirm: an operation whose path was
+re-templated (GET /users/alice became GET /users/{users_id}) shows as a
+rename, and adopting it moves its toolset entries, overrides and all, to
+the new key. The pinned endpoint is never changed, whatever the new spec's
 servers say (SPEC T3).
 
-On a terminal a review screen lets you pick which new operations to add.
-Otherwise pass --yes (and --add-new to add every new operation).
+On a terminal a review screen lets you pick which new operations to add
+and which renames to follow. Otherwise pass --yes, which follows every
+rename (and --add-new to add every new operation).
 
 A HAR capture is re-read and scrubbed again for the pinned endpoint, with
 the stored har.templating; --retemplate moves it to the latest version.`,
@@ -72,7 +76,7 @@ the stored har.templating; --retemplate moves it to the latest version.`,
 			s.resolver, s.keyring = secrets.NewResolver(), secrets.OSKeyring{}
 			if in, ok := cmd.InOrStdin().(*os.File); ok && !s.yes && term.IsTerminal(int(in.Fd())) { // #nosec G115 -- a file descriptor fits in int
 				if out, ok := s.out.(*os.File); ok && term.IsTerminal(int(out.Fd())) { // #nosec G115 -- a file descriptor fits in int
-					s.review = func(ctx context.Context, si tui.SyncInput) ([]model.OpKey, error) {
+					s.review = func(ctx context.Context, si tui.SyncInput) (tui.SyncChoice, error) {
 						return tui.RunSync(ctx, si, in, out)
 					}
 				}
@@ -173,11 +177,11 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		lintNote = fmt.Sprintf("%s in the new spec for tools you serve (run plugit lint %s after syncing to see them all)", plural(n, "lint error"), name)
 	}
 
-	var add []model.OpKey
+	var choice tui.SyncChoice
 	switch {
 	case diff.Empty():
 	case s.review != nil:
-		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
+		choice, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
 			Describe: core.Describe})
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(s.out, "Cancelled; nothing changed.")
@@ -195,9 +199,10 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		}
 		if s.addNew {
 			for _, a := range diff.Added {
-				add = append(add, a.Key)
+				choice.Add = append(choice.Add, a.Key)
 			}
 		}
+		choice.Rename = diff.Renamed // --yes is the confirmation (SPEC P3)
 	}
 
 	cfg.Source.SHA256 = sum
@@ -219,15 +224,24 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	if s.spec != "" {
 		cfg.Source.URL = sourceLocation(s.spec)
 	}
-	if len(add) > 0 {
-		addToToolset(cfg, tsName, add)
+	clashes := applyRenames(cfg, choice.Rename)
+	if len(choice.Add) > 0 {
+		addToToolset(cfg, tsName, choice.Add)
 	}
 	if err := saveAPIFiles(p, cfg, res.SnapshotFor(data), updated, parserID(s.info)); err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("Synced %s: %d added, %d changed, %d removed; overrides kept.", name, len(diff.Added), len(diff.Changed), len(diff.Removed))
-	if len(add) > 0 {
-		msg += fmt.Sprintf(" Added %s to toolset %s.", plural(len(add), "operation"), tsName)
+	for _, c := range clashes {
+		if _, err := fmt.Fprintf(s.out, "note: %s\n", c); err != nil {
+			return err
+		}
+	}
+	msg := fmt.Sprintf("Synced %s: %d added, %d changed, %d removed, %d renamed; overrides kept.", name, len(diff.Added), len(diff.Changed), len(diff.Removed), len(diff.Renamed))
+	if len(choice.Rename) > 0 {
+		msg += fmt.Sprintf(" Moved the toolset entries of %s to the new keys.", plural(len(choice.Rename), "renamed operation"))
+	}
+	if len(choice.Add) > 0 {
+		msg += fmt.Sprintf(" Added %s to toolset %s.", plural(len(choice.Add), "operation"), tsName)
 	}
 	_, err = fmt.Fprintf(s.out, "%s Restart your MCP clients to pick up the change.\n", msg)
 	return err
@@ -268,6 +282,17 @@ func printSyncDiff(w io.Writer, baseURL string, d tui.SyncDiff, lintNote string,
 			note = "  ! served at once by " + strings.Join(auto, ", ") + " (selected by tags or methods)"
 		}
 		fmt.Fprintf(&b, "+ %s  %s%s\n", tui.Safe(string(a.Key)), tui.Safe(a.New.Name), note)
+	}
+	for _, r := range d.Renamed {
+		from, to, note := tui.Safe(string(r.From)), tui.Safe(string(r.To)), ""
+		if listed := d.Listed[r.From]; len(listed) > 0 {
+			note = " (toolsets: " + strings.Join(listed, ", ")
+			if clash := d.Clashes(r); len(clash) > 0 {
+				note += "; " + strings.Join(clash, ", ") + " already lists " + to + ", so its entry for " + from + " stays"
+			}
+			note += ")"
+		}
+		fmt.Fprintf(&b, "renamed: %s → %s%s\n", from, to, note)
 	}
 	for _, c := range d.Changed {
 		fmt.Fprintf(&b, "~ %s  %s%s\n", tui.Safe(string(c.Key)), strings.Join(c.What, ", "), served(c))

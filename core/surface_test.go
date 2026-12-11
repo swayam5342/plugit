@@ -397,8 +397,11 @@ func surfaceChecks(t *testing.T) {
 }
 
 func diffParts(d core.ManifestDiff) ([]core.OpChange, []core.FieldError) {
-	if d.Empty() != (len(d.Added)+len(d.Removed)+len(d.Changed)+len(d.FieldErrors) == 0 && !d.ServersChanged) {
+	if d.Empty() != (len(d.Added)+len(d.Removed)+len(d.Changed)+len(d.FieldErrors)+len(d.Renamed) == 0 && !d.ServersChanged) {
 		panic("ManifestDiff.Empty")
+	}
+	for _, r := range append([]core.Rename(nil), d.Renamed...) {
+		_, _ = r.From, r.To
 	}
 	return append(append(d.Added, d.Removed...), d.Changed...), d.FieldErrors
 }
