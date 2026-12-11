@@ -2,12 +2,10 @@ package har
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
-	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/restutil"
 	"github.com/swayam5342/plugit/core/internal/schema"
 	"github.com/swayam5342/plugit/core/model"
@@ -16,10 +14,6 @@ import (
 // degradedDetail is every HAR tool's one schema-degraded issue (L012).
 const degradedDetail = "captured traffic: parameters inferred from types only; nothing is known to be required"
 
-// errNotCanonical is a shapes document whose endpoint or a survey origin
-// isn't in canonical form. It never echoes either.
-var errNotCanonical = errors.New("invalid HAR shapes document: an endpoint or origin is not in canonical form")
-
 // Build turns a shapes document (Scrub's output) into a manifest. A survey
 // gives no tools: its origins become the candidate endpoints, untrusted like
 // every source's (T3). Otherwise each operation becomes one tool under the
@@ -27,9 +21,6 @@ var errNotCanonical = errors.New("invalid HAR shapes document: an endpoint or or
 func Build(shapes []byte, opts restutil.Options) (*model.Manifest, error) {
 	d, err := decodeShapes(shapes)
 	if err != nil {
-		return nil, err
-	}
-	if err := checkCanonical(d); err != nil {
 		return nil, err
 	}
 	b := &restutil.Builder{Opts: opts}
@@ -43,7 +34,7 @@ func Build(shapes []byte, opts restutil.Options) (*model.Manifest, error) {
 			}
 		}
 	} else {
-		u, _ := url.Parse(d.Endpoint) // checkCanonical parsed it
+		u, _ := url.Parse(d.Endpoint) // decodeShapes checked it is canonical
 		b.M.Title += " (" + u.Host + ")"
 		b.M.Endpoints = []string{d.Endpoint}
 	}
@@ -54,23 +45,6 @@ func Build(shapes []byte, opts restutil.Options) (*model.Manifest, error) {
 		addOp(b, op)
 	}
 	return b.Finish(), nil
-}
-
-// checkCanonical re-checks what Build takes from the document: the endpoint
-// and every survey origin in canonical form. sanitize enforces both
-// already; this keeps Build safe if that ever changes.
-func checkCanonical(d Shapes) error {
-	if d.Endpoint != "" {
-		if ep, err := parseEndpoint(d.Endpoint); err != nil || ep.display != d.Endpoint {
-			return ingest.MarkInvalid(errNotCanonical)
-		}
-	}
-	for _, r := range d.Survey {
-		if r.Origin != "" && !canonicalOrigin(r.Origin) {
-			return ingest.MarkInvalid(errNotCanonical)
-		}
-	}
-	return nil
 }
 
 // addOp adds one operation's tool: path params required strings, query

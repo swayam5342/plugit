@@ -72,7 +72,7 @@ func (HarFormat) Name() string { return "har" }
 func (HarFormat) Protocol() model.Protocol { return model.REST }
 
 // Detect reports whether data is a raw HAR capture or a shapes document.
-func (HarFormat) Detect(data []byte) bool { return har.Detect(data) || har.IsShapes(data) }
+func (HarFormat) Detect(data []byte) bool { return har.DetectAny(data) }
 
 // Scrub turns a capture into its value-free shapes document, the snapshot
 // (ingest.Scrubber).

@@ -89,13 +89,14 @@ func TestNormalizeSkips(t *testing.T) {
 			t.Errorf("kept an entry on %s", e.origin)
 		}
 	}
-	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add URL --introspect", noiseGraphQL)
-	found := false
+	// Build warns from Skipped.GraphQL: the advice doesn't repeat it.
 	for _, a := range adv {
-		found = found || a == wantGQL
+		if strings.Contains(a, "GraphQL") {
+			t.Errorf("advice repeats the GraphQL warning: %q", a)
+		}
 	}
-	if !found {
-		t.Errorf("advice %q lacks %q", adv, wantGQL)
+	if sk.GraphQL != noiseGraphQL {
+		t.Errorf("GraphQL %d, want %d", sk.GraphQL, noiseGraphQL)
 	}
 }
 
@@ -118,9 +119,8 @@ func TestNormalizeSurvey(t *testing.T) {
 	if sk != want {
 		t.Errorf("Skipped = %+v\nwant      %+v", sk, want)
 	}
-	wantGQL := fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add URL --introspect", noiseGraphQL)
-	if !reflect.DeepEqual(adv, []string{wantGQL}) {
-		t.Errorf("survey advice = %q, want only the GraphQL hint", adv)
+	if adv != nil {
+		t.Errorf("survey advice = %q, want none (Build warns from Skipped.GraphQL)", adv)
 	}
 }
 
@@ -193,8 +193,8 @@ func TestNormalizeGraphQLNotHidden(t *testing.T) {
 	}
 }
 
-// TestNormalizeHosts: a host with a non-ASCII byte or a '%' (an IPv6 zone,
-// an escaped byte) is BadURL, so a survey never shows control or bidi
+// TestNormalizeHosts: a host other than letters, digits, '.' and '-', or a
+// bracketed IPv6 literal without a zone, is BadURL, so a survey never shows control or bidi
 // characters and a fresh capture never trips the shapes sanitizer.
 func TestNormalizeHosts(t *testing.T) {
 	for _, tc := range []struct {
@@ -209,6 +209,10 @@ func TestNormalizeHosts(t *testing.T) {
 		{"https://a%25b.example.test/a", true},
 		{"https://[fe80::1%25en0]:8443/a", true},
 		{"https://[::1]:8443/a", false},
+		{"https://API.Example.test/a", false},
+		{"https://a<b>.example.test/a", true},
+		{"https://my_host.example.test/a", true},
+		{"https://a!b.example.test/a", true},
 	} {
 		for _, keep := range []func(string, []string) bool{keepAll, nil} {
 			es, sk, _, origins, err := normalize(harDoc(get(tc.url)), keep)

@@ -52,10 +52,19 @@ var (
 // their arrays under 64.
 const maxShapesValues = 9*maxKeptNodes + 9*MaxEntries + 3*maxSurveyOrigins + maxParamPatterns + 64
 
-// tooManyValues reports whether data has more than maxShapesValues '{',
-// '[' or ',' bytes outside strings. It reads bytes only, never allocating.
-func tooManyValues(data []byte) bool {
-	n, inStr := 0, false
+// maxShapesObjects caps the '{' bytes outside strings: objects cost the
+// most to decode. In a Scrub output each of at most maxKeptNodes schema
+// maps is one object, plus at most one properties map (its own) and one
+// query wrapper (around a query's root map) per map; each operation adds its
+// own object and its body's; each survey origin one; the root and skipped
+// two.
+const maxShapesObjects = 3*maxKeptNodes + 2*MaxEntries + maxSurveyOrigins + 64
+
+// tooComplex reports whether data has more than maxShapesObjects '{' or
+// more than maxShapesValues '{', '[' or ',' bytes outside strings. It reads
+// bytes only, never allocating.
+func tooComplex(data []byte) bool {
+	n, objs, inStr := 0, 0, false
 	for i := 0; i < len(data); i++ {
 		switch c := data[i]; {
 		case inStr && c == '\\':
@@ -63,7 +72,10 @@ func tooManyValues(data []byte) bool {
 		case c == '"':
 			inStr = !inStr
 		case !inStr && (c == '{' || c == '[' || c == ','):
-			if n++; n > maxShapesValues {
+			if c == '{' {
+				objs++
+			}
+			if n++; n > maxShapesValues || objs > maxShapesObjects {
 				return true
 			}
 		}
@@ -78,7 +90,8 @@ var paramSegment = regexp.MustCompile(`^\{[a-z][a-z0-9_]{0,63}\}$`)
 var bodyTypes = map[string]bool{"application/json": true, restutil.CTForm: true, restutil.CTMultipart: true}
 
 // decodeShapes decodes a shapes document, then sanitizes it. A document
-// over maxShapesBytes or maxShapesValues is refused before any decode. A version other than
+// over maxShapesBytes, maxShapesObjects or maxShapesValues is refused
+// before any decode. A version other than
 // ShapesVersion wraps ErrUnsupportedHAR. An unknown field anywhere outside a
 // schema rejects the whole document (fail closed): the format has no
 // optional extensions, so one means a hand edit or a newer writer. Field
@@ -89,7 +102,7 @@ func decodeShapes(data []byte) (Shapes, error) {
 	if len(data) > maxShapesBytes {
 		return Shapes{}, ingest.MarkInvalid(errShapesTooLarge)
 	}
-	if tooManyValues(data) {
+	if tooComplex(data) {
 		return Shapes{}, ingest.MarkInvalid(errShapesTooComplex)
 	}
 	data = ingest.TrimBOM(data)

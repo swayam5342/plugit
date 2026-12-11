@@ -2,7 +2,6 @@ package har
 
 import (
 	"encoding/json"
-	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -209,8 +208,7 @@ func TestBuildWarnings(t *testing.T) {
 	}
 }
 
-// Build trusts nothing about the endpoint or a survey origin it didn't
-// re-check: a non-canonical one is refused.
+// decodeShapes refuses a non-canonical endpoint, so Build never takes one.
 func TestBuildRefusesNonCanonical(t *testing.T) {
 	for name, doc := range map[string]string{
 		"upper-case host": `{"plugit_har_shapes":1,"templating":1,"endpoint":"https://API.example.test","skipped":{}}`,
@@ -220,16 +218,9 @@ func TestBuildRefusesNonCanonical(t *testing.T) {
 		if _, err := Build([]byte(doc), restutil.Options{}); err == nil {
 			t.Errorf("%s: Build accepted it", name)
 		}
-	}
-	for name, d := range map[string]Shapes{
-		"endpoint": {Endpoint: "https://API.example.test"},
-		"origin":   {Survey: []OriginRef{{"https://a.example.test/x", 1}}},
-	} {
-		if err := checkCanonical(d); !errors.Is(err, errNotCanonical) || !errors.Is(err, ingest.ErrInvalidSpec) {
-			t.Errorf("%s: err = %v, want errNotCanonical marked invalid", name, err)
-		}
-	}
-	if err := checkCanonical(Shapes{Endpoint: apiEndpoint, Survey: []OriginRef{{"", 2}, {"https://a.example.test", 1}}}); err != nil {
-		t.Errorf("canonical: %v", err)
+	} // A non-canonical survey origin is dropped, never a candidate.
+	m := build(t, `{"plugit_har_shapes":1,"templating":1,"survey":[{"origin":"https://API.example.test","count":1},{"origin":"https://a.example.test","count":1}],"skipped":{}}`)
+	if !slices.Equal(m.Endpoints, []string{"https://a.example.test"}) {
+		t.Errorf("endpoints %v", m.Endpoints)
 	}
 }

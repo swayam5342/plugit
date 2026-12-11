@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/origin"
@@ -220,11 +219,9 @@ func (n *normalizer) noise(req []byte, status int, mime, rtype string) (e entry,
 		n.sk.NonHTTP++
 		return e, r, "", false
 	}
-	// A non-ASCII or %-escaped host (IDN, IPv6 zone) would put control or
-	// bidi characters in a survey and a shapes document.
-	if h := u.Hostname(); u.Opaque != "" || h == "" || strings.IndexFunc(h, func(c rune) bool {
-		return c >= utf8.RuneSelf || c == '%'
-	}) >= 0 {
+	// Only a host an endpoint could pin (validHost): anything else would put
+	// control, bidi or markup characters in a survey and a shapes document.
+	if u.Opaque != "" || !validHost(u) {
 		n.sk.BadURL++
 		return e, r, "", false
 	}
@@ -293,9 +290,6 @@ func (n *normalizer) advice() []string {
 		if c := n.rpc[k]; c >= jsonRPCHint {
 			adv = append(adv, fmt.Sprintf("%d requests to one path carry jsonrpc/method bodies (JSON-RPC): they become one tool whose method the model fills in", c))
 		}
-	}
-	if n.sk.GraphQL > 0 {
-		adv = append(adv, fmt.Sprintf("%d GraphQL requests skipped: add the GraphQL API itself with plugit add URL --introspect", n.sk.GraphQL))
 	}
 	return adv
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -248,19 +249,12 @@ type endpoint struct {
 // base path without trailing slashes.
 func parseEndpoint(s string) (endpoint, error) {
 	u, err := url.Parse(s)
-	if err != nil || u.Opaque != "" || u.User != nil || u.Hostname() == "" || strings.ContainsAny(s, "?#") ||
-		strings.Contains(u.Hostname(), "%") {
+	if err != nil || u.Opaque != "" || u.User != nil || !validHost(u) || strings.ContainsAny(s, "?#") {
 		return endpoint{}, errEndpoint
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" || !validPort(u.Port()) {
 		return endpoint{}, errEndpoint
-	}
-	// ASCII only: the survey shows a host in its punycode form to copy.
-	for _, c := range []byte(u.Hostname()) {
-		if c >= 0x80 {
-			return endpoint{}, errEndpoint
-		}
 	}
 	ep := endpoint{origin: origin.Origin(u), display: displayOrigin(origin.Origin(u))}
 	if p := strings.TrimRight(u.EscapedPath(), "/"); p != "" {
@@ -273,6 +267,29 @@ func parseEndpoint(s string) (endpoint, error) {
 		}
 	}
 	return ep, nil
+}
+
+// validHost accepts a host of ASCII letters, digits, '.' and '-' (an IDN
+// in its punycode form, the form a survey shows to copy), or a bracketed
+// IPv6 literal without a zone. Nothing else can reach a survey or a shapes
+// document: no control, bidi or markup character.
+func validHost(u *url.URL) bool {
+	h := u.Hostname()
+	if h == "" {
+		return false
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		a, err := netip.ParseAddr(h)
+		return err == nil && a.Is6() && a.Zone() == ""
+	}
+	for _, c := range []byte(h) {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '.', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // validPort accepts no port, or 1-65535 written without a leading zero.

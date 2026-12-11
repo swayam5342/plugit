@@ -8,6 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
 )
 
 const (
@@ -78,6 +81,11 @@ func TestDetect(t *testing.T) {
 		{"shapes first", []byte(`{"plugit_har_shapes":1,"log":{}}`), false, true},
 		{"log first", []byte(`{"log":{},"plugit_har_shapes":1}`), true, false},
 		{"escaped shapes key", []byte(`{"plugit\u005fhar_shapes":1}`), false, false},
+		// A root log that isn't an object is no capture: the input falls
+		// through to the other formats.
+		{"openapi with a log string", []byte(`{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{},"log":"x"}`), false, false},
+		{"introspection with a log string", []byte(`{"log":"x","data":{"__schema":{"queryType":{"name":"Query"},"types":[]}}}`), false, false},
+		{"log array, then shapes", []byte(`{"log":[],"plugit_har_shapes":1}`), false, true},
 		{"escaped log key", []byte(`{"l\u006fg":{}}`), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,7 +95,20 @@ func TestDetect(t *testing.T) {
 			if got := IsShapes(tc.data); got != tc.shape {
 				t.Errorf("IsShapes = %v, want %v", got, tc.shape)
 			}
+			if got := DetectAny(tc.data); got != (tc.detect || tc.shape) {
+				t.Errorf("DetectAny = %v", got)
+			}
 		})
+	}
+}
+
+// The inputs har no longer claims are the other formats'.
+func TestRootLogStringFallsThrough(t *testing.T) {
+	if !openapi.IsOpenAPI([]byte(`{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{},"log":"x"}`)) {
+		t.Error("openapi doesn't detect it")
+	}
+	if !graphql.DetectIntrospection([]byte(`{"log":"x","data":{"__schema":{"queryType":{"name":"Query"},"types":[]}}}`)) {
+		t.Error("introspection doesn't detect it")
 	}
 }
 

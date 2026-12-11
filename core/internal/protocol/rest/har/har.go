@@ -50,20 +50,27 @@ var (
 )
 
 // Detect reports whether data is a raw HAR capture: a JSON object whose
-// root names the raw key "log" before "plugit_har_shapes".
+// root names the raw key "log", with an object value, before
+// "plugit_har_shapes".
 func Detect(data []byte) bool { return rootMarker(data) == "log" }
 
 // IsShapes reports whether data is a scrubbed shapes document: a JSON object
-// whose root names the raw key "plugit_har_shapes" before "log".
+// whose root names the raw key "plugit_har_shapes" before an object "log".
 func IsShapes(data []byte) bool { return rootMarker(data) == "plugit_har_shapes" }
+
+// DetectAny reports whether data is either: Detect || IsShapes, in one scan.
+func DetectAny(data []byte) bool { return rootMarker(data) != "" }
 
 // errMarker stops the root scan in rootMarker.
 var errMarker = errors.New("marker found")
 
-// rootMarker returns whichever of the raw root keys "log" and
-// "plugit_har_shapes" data's root object names first (as walkEntries reads
-// keys: escapes are not decoded), or "". It scans without copying a value,
-// so a large capture costs no allocation before its size is checked.
+// rootMarker returns whichever of the raw root keys "log" (only with an
+// object value) and "plugit_har_shapes" data's root object names first (as
+// walkEntries reads keys: escapes are not decoded), or "". A root "log" that
+// isn't an object is skipped, so an OpenAPI document or an introspection
+// result that happens to carry one falls through to its own format. It
+// scans without copying a value, so a large capture costs no allocation
+// before its size is checked.
 func rootMarker(data []byte) string {
 	s := &scanner{b: ingest.TrimBOM(data)}
 	i := s.ws(0)
@@ -72,7 +79,7 @@ func rootMarker(data []byte) string {
 	}
 	found := ""
 	_, _ = s.object(i, 0, func(k []byte, v int) (int, error) {
-		if string(k) == "log" || string(k) == "plugit_har_shapes" {
+		if string(k) == "plugit_har_shapes" || string(k) == "log" && s.b[v] == '{' {
 			found = string(k)
 			return v, errMarker
 		}

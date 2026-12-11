@@ -61,22 +61,33 @@ func itemsChains(n int) []byte {
 }
 
 // TestDecodeShapesValueBudget: a document with more structure than any
-// Scrub output can hold is refused before it is decoded.
+// Scrub output can hold is refused before it is decoded: more objects than
+// maxShapesObjects, or more values than maxShapesValues.
 func TestDecodeShapesValueBudget(t *testing.T) {
-	data := itemsChains(maxShapesValues / 10)
-	if len(data) > maxShapesBytes {
-		t.Fatalf("fixture is %d bytes, over the size cap", len(data))
+	for name, data := range map[string][]byte{
+		// About 11 objects and 12 values per property.
+		"objects": itemsChains(maxShapesObjects/10 + 1),
+		"values":  itemsChains(maxShapesValues / 10),
+		// Arrays and commas only: one object.
+		"arrays": []byte(`{"plugit_har_shapes":1,"x":[` + strings.Repeat(`[],`, maxShapesValues) + `[]]}`),
+	} {
+		if len(data) > maxShapesBytes {
+			t.Fatalf("%s: fixture is %d bytes, over the size cap", name, len(data))
+		}
+		var err error
+		grew := allocOf(func() { _, err = decodeShapes(data) })
+		if !errors.Is(err, errShapesTooComplex) || !errors.Is(err, ingest.ErrInvalidSpec) {
+			t.Errorf("%s: err = %v, want errShapesTooComplex marked invalid", name, err)
+		}
+		if !raceEnabled && grew >= 1<<20 {
+			t.Errorf("%s: TotalAlloc grew %d bytes, want < 1 MiB: the document was decoded", name, grew)
+		}
 	}
-	var err error
-	grew := allocOf(func() { _, err = decodeShapes(data) })
-	if !errors.Is(err, errShapesTooComplex) || !errors.Is(err, ingest.ErrInvalidSpec) {
-		t.Fatalf("err = %v, want errShapesTooComplex marked invalid", err)
-	}
-	if !raceEnabled && grew >= 1<<20 {
-		t.Errorf("TotalAlloc grew %d bytes, want < 1 MiB: the document was decoded", grew)
+	if n := itemsChains(maxShapesObjects/10 + 1); bytes.Count(n, []byte(",")) > maxShapesValues {
+		t.Error("the objects fixture is over the value budget too: it tests nothing")
 	}
 	// Strings may hold any number of structural bytes.
-	if tooManyValues([]byte(`{"a":"` + strings.Repeat(`{[,\"`, maxShapesValues) + `"}`)) {
+	if tooComplex([]byte(`{"a":"` + strings.Repeat(`{[,\"`, maxShapesValues) + `"}`)) {
 		t.Error("structural bytes inside a string were counted")
 	}
 }
@@ -120,8 +131,8 @@ func TestScrubMaxedOutputDecodes(t *testing.T) {
 	if len(d.Operations) != MaxEntries || d.Skipped.ShapeBudget != 0 || d.Skipped.OverLimit != 0 {
 		t.Fatalf("%d operations, skipped %+v; want %d, none", len(d.Operations), d.Skipped, MaxEntries)
 	}
-	if tooManyValues(out) {
-		t.Errorf("a maxed-out Scrub output is over the value budget")
+	if tooComplex(out) {
+		t.Errorf("a maxed-out Scrub output is over the object or value budget")
 	}
 	if _, err := decodeShapes(out); err != nil {
 		t.Errorf("decodeShapes refused a Scrub output: %v", err)

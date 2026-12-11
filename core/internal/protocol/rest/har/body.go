@@ -121,7 +121,7 @@ func inspectBody(r *harRequest) bodyInfo {
 	bi.mt = mediaType(bi.ct)
 	switch {
 	case strings.HasPrefix(bi.mt, "multipart/"):
-		bi.gql = hasOperationsField(bi.ct, pd)
+		bi.gql = isGraphQLMultipart(bi.ct, pd)
 	case pd.Text.tooLarge || pd.Text.text == "":
 	case isJSONType(bi.mt):
 		bi.json = []byte(pd.Text.text)
@@ -134,9 +134,9 @@ func inspectBody(r *harRequest) bodyInfo {
 	return bi
 }
 
-// hasOperationsField reports whether a multipart body has both an
+// isGraphQLMultipart reports whether a multipart body has both an
 // operations and a map field, as a GraphQL multipart request does.
-func hasOperationsField(ct string, pd *harPostData) bool {
+func isGraphQLMultipart(ct string, pd *harPostData) bool {
 	var ops, mp bool
 	see := func(name string) bool {
 		ops = ops || strings.EqualFold(name, "operations")
