@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/swayam5342/plugit/core"
 	"github.com/swayam5342/plugit/core/model"
@@ -178,7 +179,7 @@ func (p *Picker) detailView() tea.View {
 	hints := []string{"↑↓", "scroll", "esc", "back"}
 	if p.isHAR() {
 		sub = th.method(badge).Render(safe(badge)) + " " + styled(p.harPathSegs(t, lipgloss.NewStyle()))
-		hints = append(hints, "t:", harHint[3:])
+		hints = append(hints, "t", harHintText)
 	}
 	lines := th.box(w, th.Border, spread(title, th.pill(p.policyMode), w-4), sub)
 
@@ -194,7 +195,8 @@ func (p *Picker) detailView() tea.View {
 	if len(body) > h {
 		pos = th.Dim.Render(fmt.Sprintf("%d-%d of %d ", p.detail.offset+1, p.detail.offset+len(shown), len(body)))
 	}
-	lines = append(lines, spread("  "+th.hints(max(w/2, w-16), hints...), pos, w))
+	// The hints get what the position leaves, so the two never collide.
+	lines = append(lines, spread("  "+th.hints(w-ansi.StringWidth(pos)-3, hints...), pos, w))
 
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = true

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -66,8 +68,12 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	if current.Tools == nil {
 		current.Tools = map[string]config.ToolOverride{}
 	}
-	res, err := d.pick(ctx, pickInput{api: name, tools: m.Tools, hidden: hidden, prefix: cfg.Prefix, mode: cfg.PolicyMode(), selected: current,
-		lint: pickerLint(*cfg, tsName, m.Tools), format: m.Format})
+	var recorded []string
+	if cfg.HAR != nil {
+		recorded = cfg.HAR.Params
+	}
+	res, params, err := pickEdit(ctx, d, pickInput{api: name, tools: m.Tools, hidden: hidden, prefix: cfg.Prefix, mode: cfg.PolicyMode(), selected: current,
+		lint: pickerLint(*cfg, tsName, m.Tools), format: m.Format, harParams: recorded}, name)
 	if errors.Is(err, tui.ErrCancelled) {
 		_, err := fmt.Fprintln(d.out, "Cancelled; nothing saved.")
 		return err
@@ -88,17 +94,25 @@ func editAPI(ctx context.Context, p config.Paths, name, toolset string, d addDep
 	before := *cfg
 	before.Toolsets = maps.Clone(cfg.Toolsets)
 	cfg.Toolsets[tsName] = ts
-	if res.harParam != "" {
-		return saveEditHARParam(p, cfg, res.harParam, len(active.Tools()), d.out)
-	}
-	if err := recompileManifest(ctx, p, &before, cfg, m, tsName, d); err != nil {
+	harNote := ""
+	if !slices.Equal(params, recorded) {
+		// New patterns need the capture (sync re-reads it): the cache is
+		// left stale, and serve refuses the API until then.
+		if cfg.HAR == nil {
+			return fmt.Errorf("%s has no har: section for the patterns; nothing saved", name)
+		}
+		cfg.HAR.Params = params
+		added := slices.DeleteFunc(slices.Clone(params), func(s string) bool { return slices.Contains(recorded, s) })
+		harNote = fmt.Sprintf(" Recorded %s in har.params: it applies at the next plugit sync %s (it re-reads the capture); until then serve refuses this API.",
+			core.CleanText(strings.Join(added, ", "), 300), name)
+	} else if err := recompileManifest(ctx, p, &before, cfg, m, tsName, d); err != nil {
 		return err
 	}
 	if err := config.SaveAPI(p, cfg); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(d.out, "Saved toolset %s of %s: %d tools, %s tokens%s. Restart your MCP client to pick up the change.\n",
-		tsName, name, len(active.Tools()), core.FormatTokens(core.EstimateTokens(active, hidden)), modeNote)
+	_, err = fmt.Fprintf(d.out, "Saved toolset %s of %s: %d tools, %s tokens%s. Restart your MCP client to pick up the change.%s\n",
+		tsName, name, len(active.Tools()), core.FormatTokens(core.EstimateTokens(active, hidden)), modeNote, harNote)
 	return err
 }
 

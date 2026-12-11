@@ -22,6 +22,9 @@ func (p *Picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		p.th = themeFor(msg)
 		return p, nil
+	case tea.ColorProfileMsg:
+		p.colourOff(msg)
+		return p, nil
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
 		p.clampScroll()

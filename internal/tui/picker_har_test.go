@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/swayam5342/plugit/core/model"
 	"github.com/swayam5342/plugit/internal/config"
@@ -35,10 +35,31 @@ func harTools() []model.Tool {
 	}
 }
 
+// chooserLine is the chooser's line in the input box, as plain text.
+func chooserLine(t *testing.T, p *Picker) string {
+	t.Helper()
+	for _, l := range strings.Split(view(p), "\n") {
+		if strings.Contains(l, "turn into a {param}") {
+			return strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "│"))
+		}
+	}
+	t.Fatalf("no chooser line:\n%s", view(p))
+	return ""
+}
+
 func TestPickerShowsLiteralSegments(t *testing.T) {
+	// --no-color at start marks literals.
 	t.Cleanup(func() { SetNoColor(false) })
 	SetNoColor(true)
+	if q := newHARTest(harTools()...); !strings.Contains(view(q), "/·users/·alice/·settings") {
+		t.Errorf("--no-color: literals not marked:\n%s", view(q))
+	}
+	SetNoColor(false)
+
+	// So does the terminal's colour profile, as bubbletea decides it
+	// (NO_COLOR, a dumb terminal).
 	p := newHARTest(harTools()...)
+	p.Update(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
 	moveTo(t, p, "get_settings")
 	if row := p.currentRowText(); !strings.Contains(row, "/·users/·alice/·settings") {
 		t.Errorf("row = %q, want every literal segment marked", row)
@@ -51,13 +72,13 @@ func TestPickerShowsLiteralSegments(t *testing.T) {
 		t.Errorf("no t hint in the footer:\n%s", v)
 	}
 	press(p, "i")
-	if v := view(p); !strings.Contains(v, "/·users/{users_id}") || !strings.Contains(v, "t: turn a literal segment into a {param}") {
+	if v := view(p); !strings.Contains(v, "/·users/{users_id}") || !strings.Contains(v, "t turn a literal segment into a {param}") {
 		t.Errorf("detail doesn't mark literals or hint t:\n%s", v)
 	}
 	press(p, "esc")
 
 	// With colour, the literal is emphasized and carries no marker.
-	SetNoColor(false)
+	p.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	moveTo(t, p, "get_settings")
 	r, _ := p.current()
 	var alice *seg
@@ -94,8 +115,8 @@ func TestPickerTEmitsPattern(t *testing.T) {
 	p := newHARTest(harTools()...)
 	moveTo(t, p, "get_settings")
 	press(p, "t")
-	if v := view(p); !strings.Contains(v, "/users/[alice]/settings") && !strings.Contains(v, "[users]") {
-		t.Errorf("chooser not shown:\n%s", v)
+	if got, want := chooserLine(t, p), "turn into a {param} (←→ move · 1-9 or enter choose · esc cancel): /[1:users]/2:alice/3:settings"; got != want {
+		t.Errorf("chooser = %q, want %q", got, want)
 	}
 	if !isQuit(press(p, "2")) {
 		t.Fatal("choosing a segment should leave the picker")
@@ -120,8 +141,8 @@ func TestPickerTChooserKeys(t *testing.T) {
 	}
 	press(p, "t")
 	arrow(p, tea.KeyRight, 2)
-	if v := view(p); !strings.Contains(v, "/users/{users_id}/keys/[main]") {
-		t.Errorf("cursor not on main:\n%s", v)
+	if got := chooserLine(t, p); !strings.HasSuffix(got, ": /1:users/{users_id}/2:keys/[3:main]") {
+		t.Errorf("cursor not on main: %q", got)
 	}
 	if !isQuit(press(p, "enter")) || p.HARParam() != "/users/{}/keys/{}" {
 		t.Errorf("pattern = %q, want /users/{}/keys/{}", p.HARParam())
@@ -129,25 +150,34 @@ func TestPickerTChooserKeys(t *testing.T) {
 }
 
 // An empty segment (a trailing slash) is structure: never offered, and kept
-// in the pattern. The pattern grammar has no empty segment, so such a path
-// gets a message rather than a pattern plugit.yaml would refuse.
+// in the pattern, which the P1 grammar allows.
 func TestPickerTChooserExcludesEmpty(t *testing.T) {
 	p := newHARTest(harTools()...)
 	moveTo(t, p, "get_team")
 	press(p, "t")
-	if v := ansi.Strip(p.View().Content); strings.Count(v, "[") != 1 || !strings.Contains(v, "[teams]") {
-		t.Errorf("chooser:\n%s", v)
+	if got := chooserLine(t, p); !strings.HasSuffix(got, ": /[1:teams]/2:alpha/") {
+		t.Errorf("chooser = %q", got)
 	}
 	arrow(p, tea.KeyRight, 2) // only two literals: stays on alpha, never on the empty one
-	cmd := press(p, "enter")
-	if isQuit(cmd) || p.HARParam() != "" {
-		t.Errorf("pattern %q emitted for a path with an empty segment", p.HARParam())
+	if !isQuit(press(p, "enter")) || p.HARParam() != "/teams/{}/" {
+		t.Errorf("pattern = %q, want /teams/{}/", p.HARParam())
 	}
-	if v := view(p); !strings.Contains(v, "trailing") {
-		t.Errorf("no message for the empty segment:\n%s", v)
+}
+
+// Patterns already recorded (in plugit.yaml, or pending in this session)
+// apply to the chooser: their {} positions aren't offered, and a new
+// pattern for the same path includes them, so it subsumes the older one.
+func TestPickerTAppliesRecordedPatterns(t *testing.T) {
+	p := NewPicker(PickerInput{API: "users", Tools: []model.Tool{tl("GET", "/users/alice/friends/bob", "get_friend")}, Format: "har", Mode: "read-only",
+		HARParams: []string{"/users/alice/friends/{}", "/teams/{}"}})
+	p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	moveTo(t, p, "get_friend")
+	press(p, "t")
+	if got := chooserLine(t, p); !strings.HasSuffix(got, ": /[1:users]/2:alice/3:friends/{}") {
+		t.Errorf("chooser = %q, want bob not offered", got)
 	}
-	if got := harPattern(pathSegments(tl("GET", "/teams/alpha/", "x")), 1); got != "/teams/{}/" {
-		t.Errorf("harPattern = %q, want the empty segment kept", got)
+	if !isQuit(press(p, "2")) || p.HARParam() != "/users/{}/friends/{}" {
+		t.Errorf("pattern = %q, want /users/{}/friends/{}", p.HARParam())
 	}
 }
 

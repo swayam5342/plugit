@@ -176,6 +176,7 @@ func parsePatterns(params []string) ([][]string, error) {
 			switch {
 			case s == param:
 				hasParam = true
+			case s == "": // structure (a trailing or doubled slash): matches only ""
 			case !isLiteralSegment(s):
 				return nil, fmt.Errorf("pattern %d, segment %d: %w", i+1, j+1, ErrParamPattern)
 			}

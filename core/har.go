@@ -40,8 +40,10 @@ func MaxSpecBytes(source, format string) int64 {
 }
 
 // CheckHARParams checks HAR param patterns (LoadOptions.HARParams) as Load
-// does: each a "/"-rooted path of literal segments and {}, with at least one
-// {}. The error wraps ErrHARParamPattern and names a pattern by position,
+// does: each a "/"-rooted path of literal segments, empty segments and {},
+// with at least one {}. An empty segment is structure (a trailing or doubled
+// slash): it matches only an empty segment, and a {} never matches one. The
+// error wraps ErrHARParamPattern and names a pattern by position,
 // never by value.
 func CheckHARParams(params []string) error { return har.CheckParams(params) }
 

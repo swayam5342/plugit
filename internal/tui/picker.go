@@ -57,6 +57,10 @@ type PickerInput struct {
 	// HARParam.
 	Status string
 	Dirty  bool
+	// HARParams are the HAR param patterns already recorded (plugit.yaml's
+	// and any pending in the session). The t chooser applies them to a
+	// path first, so a new pattern for it includes theirs.
+	HARParams []string
 }
 
 // describe is the per-protocol badge and target for a tool (SPEC §2.3),
@@ -146,6 +150,7 @@ type Picker struct {
 
 	harTool, harCursor int    // the t chooser: the tool, and the literal it is on
 	harParam           string // the pattern chosen with t
+	noColour           bool   // literal segments get a · marker
 }
 
 // NewPicker builds a picker.
@@ -163,6 +168,7 @@ func NewPicker(in PickerInput) *Picker {
 		policyMode: in.Mode,
 		status:     in.Status,
 		dirty:      in.Dirty,
+		noColour:   NoColor(),
 	}
 	present := map[model.OpKey]bool{}
 	for _, t := range p.tools {

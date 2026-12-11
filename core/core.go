@@ -113,8 +113,8 @@ var (
 	// know.
 	ErrHARTemplatingVersion = har.ErrTemplatingVersion
 	// ErrHARParamPattern: a HAR param pattern (LoadOptions.HARParams) is not
-	// a "/"-rooted path of literal segments and {}, with at least one {}.
-	// CheckHARParams and Load return it; it matches no spec error.
+	// a "/"-rooted path of literal segments, empty segments (structure, as
+	// in a trailing slash) and {}, with at least one {}. CheckHARParams and Load return it; it matches no spec error.
 	ErrHARParamPattern = har.ErrParamPattern
 	// ErrHAREndpoint: LoadOptions.Endpoint isn't one a HAR capture can be
 	// scrubbed for: it must be http(s)://host[:port][/base/path] with no

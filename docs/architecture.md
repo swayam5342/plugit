@@ -245,7 +245,7 @@ app can check its own settings first and name the bad field.
 | `CheckRate` | Is the string a rate limit: `N/sec`, `N/min` or `N/hour` |
 | `CheckProtocol` | Does this build serve the protocol (otherwise the error wraps `ErrProtocolUnsupported`) |
 | `CheckResponseFields` | Is the list an `Override`'s response fields |
-| `CheckHARParams` | Are the strings HAR param patterns (`LoadOptions.HARParams`): each a `/`-rooted path of literal segments and `{}`, with at least one `{}`. The same rule `Load` applies; errors wrap `ErrHARParamPattern` and never echo a pattern |
+| `CheckHARParams` | Are the strings HAR param patterns (`LoadOptions.HARParams`): each a `/`-rooted path of literal segments, empty segments and `{}`, with at least one `{}`. An empty segment is structure (a trailing or doubled slash): it matches only an empty segment, and `{}` never matches one. The same rule `Load` applies; errors wrap `ErrHARParamPattern` and never echo a pattern |
 | `ValidToolName` | May the string be a tool name |
 | `MaxNameLen`, `MaxDescription` | The longest tool name, and the longest description in runes |
 | `IsForbiddenHeader` | Is the header one plugit sets itself and never takes as a fixed param or argument (auth, cookies, hop-by-hop, `Host`, `Proxy-*`, `X-Forwarded-*`) |
@@ -300,7 +300,7 @@ broken one is `ErrInvalidSpec`; anything else forced through
 | `ErrHAREndpointMismatch` | A HAR shapes snapshot was scrubbed for another endpoint than `LoadOptions.Endpoint`, or is a survey: re-run `plugit sync`, which re-reads the capture. Matches no other spec error |
 | `ErrHARRetemplateNeedsCapture` | A HAR shapes snapshot was templated with another version or other param patterns: that needs the raw capture. Matches no other spec error |
 | `ErrHARTemplatingVersion` | A HAR templating version this build doesn't know. Matches no other spec error |
-| `ErrHARParamPattern` | A HAR param pattern isn't a `/`-rooted path of literal segments and `{}` with at least one `{}`. A bad request, not a bad input: matches no spec error |
+| `ErrHARParamPattern` | A HAR param pattern isn't a `/`-rooted path of literal segments, empty segments and `{}` with at least one `{}`. A bad request, not a bad input: matches no spec error |
 | `ErrHAREndpoint` | `LoadOptions.Endpoint` isn't one a HAR capture can be scrubbed for: it must be `http(s)://host[:port][/base/path]` with no query, fragment or userinfo. Matches no spec error |
 | `ErrSpecTooLarge` | `FetchSpec` read more than its cap (`NetworkOptions.MaxSpecBytes`) |
 

@@ -137,7 +137,9 @@ func TestCheckHARParams(t *testing.T) {
 		{[]string{"/"}, false},
 		{[]string{"/users/me"}, false},
 		{[]string{"/users/{id}"}, false},
-		{[]string{"/users//{}"}, false},
+		{[]string{"/users//{}"}, true}, // an empty segment is structure
+		{[]string{"/teams/{}/"}, true},
+		{[]string{"//"}, false},
 		{[]string{"/users/alice@x.test/{}"}, false},
 		{[]string{"/users/{}", "/secret-0123456789abcdef0123456789abcdef/{}"}, false},
 		{many, false},

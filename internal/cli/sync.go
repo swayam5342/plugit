@@ -114,8 +114,11 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	stale := harStale(err)
 	if stale {
 		if old, err = staleHARManifest(ctx, p, cfg, s.parse); err != nil {
+			return err
+		}
+		if old == nil {
 			_, _ = fmt.Fprintln(s.stderr, "note: the saved capture doesn't match plugit.yaml; re-reading it (every operation shows as new)")
-			old, err = &model.Manifest{Protocol: model.REST, Format: formatHAR}, nil
+			old = &model.Manifest{Protocol: model.REST, Format: formatHAR}
 		} else {
 			_, _ = fmt.Fprintln(s.stderr, "note: plugit.yaml's har: settings changed since the last sync; re-reading the capture")
 		}

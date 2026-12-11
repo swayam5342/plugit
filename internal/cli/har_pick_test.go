@@ -48,8 +48,10 @@ func captureOf(t *testing.T, paths ...string) string {
 	return path
 }
 
-// privateTemp points os.TempDir() (and the isolate child's) at a fresh
-// directory for the rest of the test, and returns it.
+// privateTemp points this process's os.TempDir() at a fresh directory for
+// the rest of the test, and returns it. (The isolate child runs with a
+// minimal environment, so it never sees these variables; it reads its input
+// from stdin.)
 func privateTemp(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "tmp")
@@ -171,16 +173,33 @@ func addUsersHAR(t *testing.T) (config.Paths, addDeps) {
 	return p, d
 }
 
-// In edit there is no capture to re-read: t records the pattern, and it
-// applies at the next sync. Until then serve refuses the stale snapshot.
-func TestEditHARTKeyNeedsSync(t *testing.T) {
-	p, _ := addUsersHAR(t)
-	d, out := editDeps(p, func(_ context.Context, in pickInput) (pickResult, error) {
+// pickThenSave is a fake picker that presses t once for each pattern, then
+// saves the selection it was given. It checks each reopened picker carries
+// the pending patterns, a status and unsaved work.
+func pickThenSave(t *testing.T, patterns ...string) func(context.Context, pickInput) (pickResult, error) {
+	calls := 0
+	return func(_ context.Context, in pickInput) (pickResult, error) {
+		t.Helper()
 		if in.format != "har" {
 			t.Errorf("picker format = %q", in.format)
 		}
-		return pickResult{toolset: in.selected, harParam: settingsPattern}, nil
-	})
+		if calls > 0 && (!in.dirty || in.status == "" || len(in.harParams) == 0) {
+			t.Errorf("reopened picker: dirty %v, status %q, patterns %q", in.dirty, in.status, in.harParams)
+		}
+		calls++
+		if calls <= len(patterns) {
+			return pickResult{toolset: in.selected, mode: in.mode, harParam: patterns[calls-1]}, nil
+		}
+		return pickResult{toolset: in.selected, mode: in.mode}, nil
+	}
+}
+
+// In edit there is no capture to re-read: t records the pattern, saved
+// with s, and it applies at the next sync. Until then serve refuses the
+// stale snapshot.
+func TestEditHARTKeyNeedsSync(t *testing.T) {
+	p, _ := addUsersHAR(t)
+	d, out := editDeps(p, pickThenSave(t, settingsPattern))
 	if err := editAPI(t.Context(), p, "pets", "", d); err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +224,7 @@ func TestEditHARTKeyNeedsSync(t *testing.T) {
 // rename and --yes moves its override.
 func TestSyncAfterEditHARParamRenames(t *testing.T) {
 	p, _ := addUsersHAR(t)
-	d, _ := editDeps(p, func(_ context.Context, in pickInput) (pickResult, error) {
-		return pickResult{toolset: in.selected, harParam: settingsPattern}, nil
-	})
+	d, _ := editDeps(p, pickThenSave(t, settingsPattern))
 	if err := editAPI(t.Context(), p, "pets", "", d); err != nil {
 		t.Fatal(err)
 	}

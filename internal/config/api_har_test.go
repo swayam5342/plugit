@@ -46,7 +46,7 @@ func TestHARConfigValidate(t *testing.T) {
 		{"no {}", harConfig + "har: {templating: 1, params: [\"/users/me\"]}\n", "har.params"},
 		{"named param", harConfig + "har: {templating: 1, params: [\"/users/{id}\"]}\n", "har.params"},
 		{"value segment", harConfig + "har: {templating: 1, params: [\"/users/alice@x.test/{}\"]}\n", "har.params"},
-		{"empty segment", harConfig + "har: {templating: 1, params: [\"/users//{}\"]}\n", "har.params"},
+		{"empty segment", harConfig + "har: {templating: 1, params: [\"/users//{}\", \"/teams/{}/\"]}\n", ""},
 		{"just a slash", harConfig + "har: {templating: 1, params: [\"/\"]}\n", "har.params"},
 		{"unknown key", harConfig + "har: {templating: 1, param: [\"/users/{}\"]}\n", "param"},
 	}

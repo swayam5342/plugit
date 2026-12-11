@@ -31,23 +31,27 @@ type pickInput struct {
 	format   string // the manifest's source format: "har" offers t
 	status   string // a first status line, for a reopened picker
 	dirty    bool   // the reopened picker holds unsaved work
+	// harParams are the HAR param patterns recorded and pending: the t
+	// chooser applies them to a path first.
+	harParams []string
 }
 
 // runPicker runs the terminal picker (SPEC §2.3). The picker draws on
 // stdout: add and edit are interactive commands, never MCP servers.
 func runPicker(ctx context.Context, in pickInput) (pickResult, error) {
 	res, err := tui.RunPicker(ctx, tui.PickerInput{
-		API:      in.api,
-		Tools:    in.tools,
-		Hidden:   in.hidden,
-		Prefix:   in.prefix,
-		Mode:     in.mode,
-		Selected: in.selected,
-		Lint:     in.lint,
-		Describe: core.Describe,
-		Format:   in.format,
-		Status:   in.status,
-		Dirty:    in.dirty,
+		API:       in.api,
+		Tools:     in.tools,
+		Hidden:    in.hidden,
+		Prefix:    in.prefix,
+		Mode:      in.mode,
+		Selected:  in.selected,
+		Lint:      in.lint,
+		Describe:  core.Describe,
+		Format:    in.format,
+		Status:    in.status,
+		Dirty:     in.dirty,
+		HARParams: in.harParams,
 	}, os.Stdin, os.Stdout)
 	return pickResult{toolset: res.Toolset, mode: res.Mode, harParam: res.HARParam}, err
 }

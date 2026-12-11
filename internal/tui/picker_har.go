@@ -1,13 +1,13 @@
 package tui
 
 import (
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/swayam5342/plugit/core"
@@ -19,8 +19,11 @@ import (
 // path segments came from captured URLs, so the picker shows them for review.
 const formatHAR = "har"
 
+// harHintText is what t does, for the picker's and the detail's hints.
+const harHintText = "turn a literal segment into a {param}"
+
 // harHint is the footer hint for a HAR capture's picker.
-const harHint = "t: turn a literal segment into a {param}"
+const harHint = "t: " + harHintText
 
 // PickerResult is what RunPicker returns.
 type PickerResult struct {
@@ -74,15 +77,55 @@ func harPattern(segs []string, at int) string {
 	return "/" + strings.Join(out, "/")
 }
 
-// markLiterals reports whether literal segments get a · marker: when
-// colour is off (--no-color or NO_COLOR), where emphasis may not show.
-func markLiterals() bool { return NoColor() || os.Getenv("NO_COLOR") != "" }
+// applyPatterns is segs with the {} positions of every pattern that
+// matches them set to {}, as the scrub would apply the patterns: a
+// pattern matches when it has segs' length, each pattern literal (or
+// empty segment) equals the segment there, and no {} is over an empty
+// segment. So a pattern recorded but not yet applied (edit has no capture
+// to re-read) still counts when the user picks the next one.
+func applyPatterns(segs, patterns []string) []string {
+	out := slices.Clone(segs)
+	for _, pat := range patterns {
+		ps := strings.Split(strings.TrimPrefix(pat, "/"), "/")
+		if len(ps) != len(segs) {
+			continue
+		}
+		match := true
+		for i, s := range ps {
+			if (s == "{}" && segs[i] == "") || (s != "{}" && s != segs[i]) {
+				match = false
+				break
+			}
+		}
+		for i, s := range ps {
+			if match && s == "{}" {
+				out[i] = "{}"
+			}
+		}
+	}
+	return out
+}
+
+// chooserSegs is the chosen tool's path with the recorded patterns applied.
+func (p *Picker) chooserSegs() []string {
+	return applyPatterns(pathSegments(p.tools[p.harTool]), p.in.HARParams)
+}
+
+// colourOff records whether colour is off: --no-color when the picker is
+// built, then the colour profile bubbletea settles on (NO_COLOR, a dumb
+// terminal). Literal segments then carry a · marker, since emphasis may not
+// show.
+func (p *Picker) colourOff(msg tea.ColorProfileMsg) {
+	if msg.Profile != colorprofile.Unknown {
+		p.noColour = msg.Profile <= colorprofile.ASCII
+	}
+}
 
 // harPathSegs is a HAR tool's path as styled pieces, its literal segments
 // emphasized (and marked in no-colour mode). Captured text is sanitized.
 func (p *Picker) harPathSegs(t model.Tool, base lipgloss.Style) []seg {
 	lit, mark := base.Bold(true).Underline(true), ""
-	if markLiterals() {
+	if p.noColour {
 		mark = "·"
 	}
 	var out []seg
@@ -130,7 +173,7 @@ func (p *Picker) startHARParam(ti int) {
 		p.status = "t applies to an API added from a HAR capture"
 		return
 	}
-	if len(literalPositions(pathSegments(p.tools[ti]))) == 0 {
+	if len(literalPositions(applyPatterns(pathSegments(p.tools[ti]), p.in.HARParams))) == 0 {
 		p.status = "this path has no literal segments to turn into a param"
 		return
 	}
@@ -140,7 +183,7 @@ func (p *Picker) startHARParam(ti int) {
 // updateHARParam handles the chooser: ←→ (or tab) move, enter or a digit
 // chooses, esc cancels.
 func (p *Picker) updateHARParam(msg tea.KeyPressMsg) tea.Cmd {
-	segs := pathSegments(p.tools[p.harTool])
+	segs := p.chooserSegs()
 	pos := literalPositions(segs)
 	k := msg.String()
 	switch k {
@@ -167,35 +210,33 @@ func (p *Picker) chooseHARParam(segs []string, at int) tea.Cmd {
 	pattern := harPattern(segs, at)
 	if err := core.CheckHARParams([]string{pattern}); err != nil {
 		p.status = "can't make a har.params pattern from this path: " + err.Error()
-		if slices.Contains(segs, "") {
-			p.status = "can't make a har.params pattern from this path: patterns have no empty segment (a trailing or doubled slash)"
-		}
 		return nil
 	}
 	p.harParam = pattern
 	return tea.Quit
 }
 
-// harChooserLine is the chooser in the input box: the path with each
-// literal numbered and the current one in brackets.
+// harChooserLine is the chooser in the input box: the keys first (so a
+// long path is what gets cut), then the path with each literal numbered
+// and the current one in brackets.
 func (p *Picker) harChooserLine() string {
 	th := p.th
-	segs := pathSegments(p.tools[p.harTool])
+	segs := p.chooserSegs()
 	pos := literalPositions(segs)
 	var b strings.Builder
-	b.WriteString(th.Accent.Render("turn into a {param}: "))
+	b.WriteString(th.Accent.Render("turn into a {param}") + th.Dim.Render(" (←→ move · 1-9 or enter choose · esc cancel): "))
 	for i, s := range segs {
 		b.WriteString(th.Dim.Render("/"))
 		switch j := slices.Index(pos, i); {
 		case j == p.harCursor:
-			b.WriteString(th.Accent.Bold(true).Render("[" + safe(s) + "]"))
+			b.WriteString(th.Accent.Bold(true).Render("[" + strconv.Itoa(j+1) + ":" + safe(s) + "]"))
 		case j >= 0:
-			b.WriteString(th.Bold.Render(safe(s)))
+			b.WriteString(th.Dim.Render(strconv.Itoa(j+1)+":") + th.Bold.Render(safe(s)))
 		default:
 			b.WriteString(th.Dim.Render(safe(s)))
 		}
 	}
-	return b.String() + th.Dim.Render("   ←→ move · enter or 1-9 choose · esc cancel")
+	return b.String()
 }
 
 // HARParam is the pattern the user chose with t, or "".
