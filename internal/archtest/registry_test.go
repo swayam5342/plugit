@@ -151,8 +151,8 @@ func TestAppRegistryHoldsOnlyAppKeys(t *testing.T) {
 		"internal/cli/c.go:C":        true,
 		"internal/store/s.go:S":      true,
 		"internal/oauthstore/o.go:O": true,
-		"core/internal/lint/l.go:L":  false,
-		"core/f.go:F":                false,
+		"lib/l.go:L":                 false,
+		"f.go:F":                     false,
 		"internal/archtest/a.go:A":   false,
 	} {
 		if got := ownsKey(appRegistry, key); got != ok {

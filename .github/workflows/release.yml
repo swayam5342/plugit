@@ -16,7 +16,7 @@ env:
 
 jobs:
   checks:
-    # Lint, test matrix, fuzz and govulncheck from ci.yml must pass first.
+    # Lint, test matrix and govulncheck from ci.yml must pass first.
     uses: ./.github/workflows/ci.yml
 
   release:
