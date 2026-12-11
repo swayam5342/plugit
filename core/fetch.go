@@ -15,15 +15,16 @@ import (
 // through the hardened client (the private-address guard, same-origin
 // redirects only, a size cap and a timeout), or a local file path; other URL
 // schemes are refused. o.AllowPrivate allows private addresses; Timeout and
-// MaxResponseBytes, when set, replace the spec defaults (15 s, 20 MiB);
-// AllowInsecure doesn't apply (no credential is sent). sum is the hex
+// MaxSpecBytes, when set, replace the spec defaults (15 s, 20 MiB); a source
+// over the cap is ErrSpecTooLarge. MaxResponseBytes and AllowInsecure don't
+// apply (no credential is sent). sum is the hex
 // SHA-256 of the bytes as read (before a UTF-8 BOM is dropped), to tell
 // whether the source changed. The data is untrusted: hand it to Load.
 func FetchSpec(ctx context.Context, src string, o NetworkOptions) (data []byte, sum string, err error) {
 	if err := checkNetwork(o); err != nil {
 		return nil, "", err
 	}
-	sp, err := spec.New(spec.Options{AllowPrivate: o.AllowPrivate, MaxBytes: o.MaxResponseBytes, Timeout: o.Timeout}).Load(ctx, src)
+	sp, err := spec.New(spec.Options{AllowPrivate: o.AllowPrivate, MaxBytes: o.MaxSpecBytes, Timeout: o.Timeout}).Load(ctx, src)
 	if err != nil {
 		return nil, "", err
 	}

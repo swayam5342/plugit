@@ -78,6 +78,7 @@ type API struct {
 	Log      Log                `yaml:"log"`
 	Lint     Lint               `yaml:"lint,omitempty"`
 	GraphQL  *GraphQLConfig     `yaml:"graphql,omitempty"`
+	HAR      *HARConfig         `yaml:"har,omitempty"`
 	Toolsets map[string]Toolset `yaml:"toolsets"`
 }
 
@@ -87,6 +88,16 @@ type GraphQLConfig struct {
 	SelectionDepth int `yaml:"selection_depth,omitempty"`
 	MaxFields      int `yaml:"max_fields,omitempty"`
 }
+
+// HARConfig is the har: section (SPEC P1), allowed only with source.format:
+// har.
+type HARConfig struct {
+	Templating int      `yaml:"templating,omitempty"` // the path-templating version the snapshot was made with; add writes it
+	Params     []string `yaml:"params,omitempty"`     // patterns ("/users/{}") that turn literal segments into params
+}
+
+// MaxHARParams caps har.params.
+const MaxHARParams = 100
 
 // GraphQL selection limits (SPEC §3.5 P7, §3.6).
 const (

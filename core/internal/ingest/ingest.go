@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/swayam5342/plugit/core/model"
 )
@@ -43,12 +44,35 @@ type Format interface {
 	Parse(data []byte, opts Options) (*model.Manifest, error) // runs in the isolate child
 }
 
+// Scrubber is an optional Format capability: Scrub turns the raw input into
+// a value-free document. That document is the snapshot, and Parse receives
+// it instead of the raw input.
+type Scrubber interface {
+	Scrub(data []byte, opts Options) (scrubbed []byte, advice []string, err error)
+}
+
+// Result is a parse's outcome.
+type Result struct {
+	Manifest *model.Manifest
+	Snapshot []byte   // what to save as source.snapshot; nil = the input as is
+	Advice   []string // human hints for stderr; never persisted, never sent to the model
+}
+
+// SnapshotFor is what to save as the snapshot of input: Snapshot, or input
+// when the format kept no scrubbed copy.
+func (r Result) SnapshotFor(input []byte) []byte {
+	if r.Snapshot != nil {
+		return r.Snapshot
+	}
+	return input
+}
+
 // Dispatch parses data as req says: with the format named by req.Format,
 // or, when it is empty, the first Format in formats whose Detect matches. Order matters: a
 // more specific format comes before a fallback. The manifest's Format is
 // set to the name of the format that parsed it (SPEC 3.4: which ingester
 // produced it), so it is always a name --format and source.format accept.
-func Dispatch(formats []Format, data []byte, req Request) (*model.Manifest, error) {
+func Dispatch(formats []Format, data []byte, req Request) (Result, error) {
 	forceName, opts := req.Format, req.Options
 	if forceName != "" {
 		for _, f := range formats {
@@ -56,7 +80,7 @@ func Dispatch(formats []Format, data []byte, req Request) (*model.Manifest, erro
 				return parseWith(f, data, opts)
 			}
 		}
-		return nil, fmt.Errorf("%w: unknown format %q", ErrUnsupportedFormat, forceName)
+		return Result{}, fmt.Errorf("%w: unknown format %q", ErrUnsupportedFormat, forceName)
 	}
 	for _, f := range formats {
 		if f.Detect(data) {
@@ -64,9 +88,9 @@ func Dispatch(formats []Format, data []byte, req Request) (*model.Manifest, erro
 		}
 	}
 	if reason := jsonSyntaxError(data); reason != nil {
-		return nil, fmt.Errorf("%w: no format recognized the source (it starts like JSON but is not valid JSON: %w; set source.format in plugit.yaml, or pass --format NAME to plugit add or run)", ErrUnsupportedFormat, reason)
+		return Result{}, fmt.Errorf("%w: no format recognized the source (it starts like JSON but is not valid JSON: %w; set source.format in plugit.yaml, or pass --format NAME to plugit add or run)", ErrUnsupportedFormat, reason)
 	}
-	return nil, fmt.Errorf("%w: no format recognized the source", ErrUnsupportedFormat)
+	return Result{}, fmt.Errorf("%w: no format recognized the source", ErrUnsupportedFormat)
 }
 
 // jsonSyntaxError returns the JSON syntax error of data when it looks like a
@@ -88,15 +112,28 @@ func jsonSyntaxError(data []byte) error {
 	return nil
 }
 
-func parseWith(f Format, data []byte, opts Options) (*model.Manifest, error) {
+func parseWith(f Format, data []byte, opts Options) (Result, error) {
+	var res Result
+	if s, ok := f.(Scrubber); ok {
+		scrubbed, advice, err := s.Scrub(data, opts)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(scrubbed) == 0 {
+			// A nil snapshot means "save the input": fail closed instead.
+			return Result{}, fmt.Errorf("%s: scrubbing produced nothing", f.Name())
+		}
+		data, res.Snapshot, res.Advice = scrubbed, scrubbed, advice
+	}
 	m, err := f.Parse(data, opts)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	if m != nil {
 		m.Format = f.Name()
 	}
-	return m, nil
+	res.Manifest = m
+	return res, nil
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
@@ -104,4 +141,33 @@ var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 // TrimBOM drops one leading UTF-8 byte order mark from data, if present.
 func TrimBOM(data []byte) []byte {
 	return bytes.TrimPrefix(data, utf8BOM)
+}
+
+// JSONHasRootKey reports whether data (after a UTF-8 BOM and whitespace) is
+// a JSON object with one of keys at its top level. It streams the root keys,
+// skipping each value unread, and stops at the first match or the first
+// syntax error. A key nested deeper never counts.
+func JSONHasRootKey(data []byte, keys ...string) bool {
+	dec := json.NewDecoder(bytes.NewReader(TrimBOM(data)))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return false
+		}
+		if slices.Contains(keys, key) {
+			return true
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false
+		}
+	}
+	return false
 }

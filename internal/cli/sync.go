@@ -26,11 +26,14 @@ type syncSettings struct {
 	toolset string
 	yes     bool
 	addNew  bool
-	out     io.Writer
-	stderr  io.Writer
-	parse   parseFunc
-	info    BuildInfo
-	review  func(ctx context.Context, in tui.SyncInput) ([]model.OpKey, error)
+	// retemplate moves a HAR capture to the latest path templating
+	// (otherwise sync keeps the stored har.templating).
+	retemplate bool
+	out        io.Writer
+	stderr     io.Writer
+	parse      parseFunc
+	info       BuildInfo
+	review     func(ctx context.Context, in tui.SyncInput) (tui.SyncChoice, error)
 	// resolver and keyring resolve the credential when sync re-introspects
 	// (nil: the real environment and keyring).
 	resolver *secrets.Resolver
@@ -51,11 +54,18 @@ arriving through an update is shown before it's adopted.
 Adopting the new spec never removes or edits a toolset entry: every rename,
 description, policy and rate limit stays, including those for operations
 the spec dropped (they're reported as missing until you remove them with
-plugit edit). The pinned endpoint is never changed, whatever the new spec's
+plugit edit). The one move you confirm: an operation whose path was
+re-templated (GET /users/alice became GET /users/{users_id}) shows as a
+rename, and adopting it moves its toolset entries, overrides and all, to
+the new key. The pinned endpoint is never changed, whatever the new spec's
 servers say (SPEC T3).
 
-On a terminal a review screen lets you pick which new operations to add.
-Otherwise pass --yes (and --add-new to add every new operation).`,
+On a terminal a review screen lets you pick which new operations to add
+and which renames to follow. Otherwise pass --yes, which follows every
+rename (and --add-new to add every new operation).
+
+A HAR capture is re-read and scrubbed again for the pinned endpoint, with
+the stored har.templating; --retemplate moves it to the latest version.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := g.paths()
@@ -66,7 +76,7 @@ Otherwise pass --yes (and --add-new to add every new operation).`,
 			s.resolver, s.keyring = secrets.NewResolver(), secrets.OSKeyring{}
 			if in, ok := cmd.InOrStdin().(*os.File); ok && !s.yes && term.IsTerminal(int(in.Fd())) { // #nosec G115 -- a file descriptor fits in int
 				if out, ok := s.out.(*os.File); ok && term.IsTerminal(int(out.Fd())) { // #nosec G115 -- a file descriptor fits in int
-					s.review = func(ctx context.Context, si tui.SyncInput) ([]model.OpKey, error) {
+					s.review = func(ctx context.Context, si tui.SyncInput) (tui.SyncChoice, error) {
 						return tui.RunSync(ctx, si, in, out)
 					}
 				}
@@ -79,6 +89,7 @@ Otherwise pass --yes (and --add-new to add every new operation).`,
 	f.StringVar(&s.toolset, "toolset", defaultToolset, "toolset that new operations are added to")
 	f.BoolVar(&s.yes, "yes", false, "apply without the review screen")
 	f.BoolVar(&s.addNew, "add-new", false, "with --yes, add every new operation to the toolset")
+	f.BoolVar(&s.retemplate, "retemplate", false, "HAR: re-template the capture's paths with the latest templating version")
 	return cmd
 }
 
@@ -92,9 +103,32 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		return fmt.Errorf("toolset name: %w", err)
 	}
 	logger := slog.New(slog.NewTextHandler(s.stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if s.retemplate && cfg.Source.Format != formatHAR {
+		return fmt.Errorf("--retemplate applies only to an API added from a HAR capture; %s's source.format is %q", name, cfg.Source.Format)
+	}
 	old, err := loadManifest(ctx, p, cfg, runDeps{parse: s.parse, info: s.info}, logger)
+	// A HAR snapshot that no longer matches plugit.yaml (endpoint or
+	// templating changed) is what sync is for: re-read the capture, and
+	// compare against the snapshot as it was made (so re-templated tools
+	// show as renames), or, when the endpoint changed, against nothing.
+	stale := harStale(err)
+	if stale {
+		if old, err = staleHARManifest(ctx, p, cfg, s.parse); err != nil {
+			return err
+		}
+		if old == nil {
+			_, _ = fmt.Fprintln(s.stderr, "note: the saved capture doesn't match plugit.yaml; re-reading it (every operation shows as new)")
+			old = &model.Manifest{Protocol: model.REST, Format: formatHAR}
+		} else {
+			_, _ = fmt.Fprintln(s.stderr, "note: plugit.yaml's har: settings changed since the last sync; re-reading the capture")
+		}
+	}
 	if err != nil {
 		return err
+	}
+	retemplate := s.retemplate && cfg.HAR != nil && cfg.HAR.Templating != core.LatestHARTemplating
+	if s.retemplate {
+		cfg.HAR.Templating = core.LatestHARTemplating // validation guarantees the section for a HAR source
 	}
 
 	var data []byte
@@ -104,20 +138,26 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		// it again instead of downloading it as a spec file.
 		data, sum, err = introspectAPI(ctx, p, cfg, runDeps{resolver: s.resolver, keyring: s.keyring, info: s.info}, logger)
 	} else {
-		data, sum, err = core.FetchSpec(ctx, cmp.Or(s.spec, cfg.Source.URL), core.NetworkOptions{AllowPrivate: cfg.Network.AllowPrivate})
+		data, sum, err = fetchSource(ctx, cmp.Or(s.spec, cfg.Source.URL), cfg.Source.Format, cfg.Network.AllowPrivate)
 	}
 	if err != nil {
 		return err
 	}
-	if sum == cfg.Source.SHA256 {
+	if sum == cfg.Source.SHA256 && !stale && !retemplate {
 		_, err := fmt.Fprintf(s.out, "%s is up to date: the spec hasn't changed.\n", name)
 		return err
 	}
 	// The child re-parses with the saved toolsets' response_fields, so every
 	// GraphQL document (default and override) is re-validated against the new
 	// schema; overrides that no longer compile come back as diff entries.
-	updated, err := s.parse(ctx, data, cfg.ParseRequest())
+	req := cfg.ParseRequest()
+	var forced bool
+	req.Format, forced = forceHAR(req.Format, data)
+	res, err := s.parse(ctx, data, req)
 	if err != nil {
+		if forced {
+			return forcedHARError(err)
+		}
 		if cfg.Source.Format != "" {
 			// The saved format is forced (SPEC P4), --spec included.
 			return fmt.Errorf("%s's new source didn't parse as %s, its saved source.format: %w (if the API moved to another format, remove it and add it again with plugit add)",
@@ -125,6 +165,11 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		}
 		return err
 	}
+	updated := res.Manifest
+	if updated.Format == formatHAR && len(updated.Tools) == 0 {
+		return fmt.Errorf("no requests in %s's new capture matched its endpoint %s; nothing changed", name, cfg.Endpoint)
+	}
+	printAdvice(s.stderr, res.Advice)
 	if cfg.Source.Format == "" {
 		// A config from before M8 (no source.format): the format was
 		// detected. Detection may land on another protocol; the config can't
@@ -144,11 +189,11 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		lintNote = fmt.Sprintf("%s in the new spec for tools you serve (run plugit lint %s after syncing to see them all)", plural(n, "lint error"), name)
 	}
 
-	var add []model.OpKey
+	var choice tui.SyncChoice
 	switch {
 	case diff.Empty():
 	case s.review != nil:
-		add, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
+		choice, err = s.review(ctx, tui.SyncInput{API: name, Diff: diff, BaseURL: cfg.Endpoint, Toolset: tsName, LintNote: lintNote,
 			Describe: core.Describe})
 		if errors.Is(err, tui.ErrCancelled) {
 			_, err := fmt.Fprintln(s.out, "Cancelled; nothing changed.")
@@ -162,13 +207,18 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 			return err
 		}
 		if !s.yes {
-			return errors.New("review the changes above, then run again with --yes to adopt them (add --add-new to add the new operations); nothing changed")
+			msg := "review the changes above, then run again with --yes to adopt them (add --add-new to add the new operations)"
+			if len(diff.Renamed) > 0 {
+				msg += "; --yes also moves the toolset entries of every rename listed to its new key"
+			}
+			return errors.New(msg + "; nothing changed")
 		}
 		if s.addNew {
 			for _, a := range diff.Added {
-				add = append(add, a.Key)
+				choice.Add = append(choice.Add, a.Key)
 			}
 		}
+		choice.Rename = diff.Renamed // --yes is the confirmation (SPEC P3)
 	}
 
 	cfg.Source.SHA256 = sum
@@ -180,6 +230,9 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 		// format parser detection ran, so the manifest is the one that
 		// request gives.
 		cfg.Source.Format = updated.Format
+		if updated.Format == formatHAR && cfg.HAR == nil {
+			cfg.HAR = &config.HARConfig{Templating: core.LatestHARTemplating}
+		}
 		if cfg.Protocol == "" {
 			cfg.Protocol = string(cmp.Or(updated.Protocol, model.REST))
 		}
@@ -187,15 +240,24 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 	if s.spec != "" {
 		cfg.Source.URL = sourceLocation(s.spec)
 	}
-	if len(add) > 0 {
-		addToToolset(cfg, tsName, add)
+	clashes := applyRenames(cfg, choice.Rename)
+	if len(choice.Add) > 0 {
+		addToToolset(cfg, tsName, choice.Add)
 	}
-	if err := saveAPIFiles(p, cfg, data, updated, parserID(s.info)); err != nil {
+	if err := saveAPIFiles(p, cfg, res.SnapshotFor(data), updated, parserID(s.info)); err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("Synced %s: %d added, %d changed, %d removed; overrides kept.", name, len(diff.Added), len(diff.Changed), len(diff.Removed))
-	if len(add) > 0 {
-		msg += fmt.Sprintf(" Added %s to toolset %s.", plural(len(add), "operation"), tsName)
+	for _, c := range clashes {
+		if _, err := fmt.Fprintf(s.out, "note: %s\n", c); err != nil {
+			return err
+		}
+	}
+	msg := fmt.Sprintf("Synced %s: %d added, %d changed, %d removed, %d renamed; overrides kept.", name, len(diff.Added), len(diff.Changed), len(diff.Removed), len(diff.Renamed))
+	if len(choice.Rename) > 0 {
+		msg += fmt.Sprintf(" Moved the toolset entries of %s to the new keys.", plural(len(choice.Rename), "renamed operation"))
+	}
+	if len(choice.Add) > 0 {
+		msg += fmt.Sprintf(" Added %s to toolset %s.", plural(len(choice.Add), "operation"), tsName)
 	}
 	_, err = fmt.Fprintf(s.out, "%s Restart your MCP clients to pick up the change.\n", msg)
 	return err
@@ -236,6 +298,20 @@ func printSyncDiff(w io.Writer, baseURL string, d tui.SyncDiff, lintNote string,
 			note = "  ! served at once by " + strings.Join(auto, ", ") + " (selected by tags or methods)"
 		}
 		fmt.Fprintf(&b, "+ %s  %s%s\n", tui.Safe(string(a.Key)), tui.Safe(a.New.Name), note)
+	}
+	for _, r := range d.Renamed {
+		from, to, note := tui.Safe(string(r.From)), tui.Safe(string(r.To)), ""
+		if listed := d.Listed[r.From]; len(listed) > 0 {
+			note = " (toolsets: " + strings.Join(listed, ", ")
+			if clash := d.Clashes(r); len(clash) > 0 {
+				note += "; " + strings.Join(clash, ", ") + " already lists " + to + ", so its entry for " + from + " stays"
+			}
+			note += ")"
+		}
+		if auto := d.AutoSelected[r.To]; len(auto) > 0 {
+			note += "  ! served at once by " + strings.Join(auto, ", ") + " (selected by tags or methods)"
+		}
+		fmt.Fprintf(&b, "renamed: %s → %s%s\n", from, to, note)
 	}
 	for _, c := range d.Changed {
 		fmt.Fprintf(&b, "~ %s  %s%s\n", tui.Safe(string(c.Key)), strings.Join(c.What, ", "), served(c))

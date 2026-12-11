@@ -119,19 +119,31 @@ type FieldError struct {
 // ManifestDiff is what changed between two manifests: operations matched by
 // key, the declared servers, and the response fields that no longer compile.
 type ManifestDiff struct {
-	Added, Removed, Changed     []OpChange
+	Added, Removed, Changed []OpChange
+	// Renamed pairs a removed operation with the added one it became when
+	// a HAR capture's paths were re-templated (/users/alice →
+	// /users/{users_id}), sorted by From; those keys are in neither Added
+	// nor Removed. Only two HAR manifests have renames.
+	Renamed                     []Rename
 	ServersBefore, ServersAfter []string
 	ServersChanged              bool
 	FieldErrors                 []FieldError
 }
 
-// Empty reports whether nothing changed: no operation added, removed or
-// changed, the same servers, and no response-field errors.
+// Rename is an operation whose key changed from From to To: in two HAR
+// manifests, a removed key and an added one with the same method and
+// segments, where every segment that differs went from a non-empty one to
+// a {param}, and neither key could pair with another.
+type Rename struct{ From, To model.OpKey }
+
+// Empty reports whether nothing changed: no operation added, removed,
+// changed or renamed, the same servers, and no response-field errors.
 func (d ManifestDiff) Empty() bool {
-	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0 && !d.ServersChanged && len(d.FieldErrors) == 0
+	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0 && len(d.Renamed) == 0 && !d.ServersChanged && len(d.FieldErrors) == 0
 }
 
-// Diff compares the manifest in use with a newly loaded one.
+// Diff compares the manifest in use with a newly loaded one. It is pure, so
+// it also follows renames between two manifests in memory.
 func Diff(old, updated *model.Manifest) ManifestDiff {
 	d := curate.Diff(old, updated)
 	ops := func(in []curate.OpChange) []OpChange {
@@ -143,6 +155,9 @@ func Diff(old, updated *model.Manifest) ManifestDiff {
 	}
 	out := ManifestDiff{Added: ops(d.Added), Removed: ops(d.Removed), Changed: ops(d.Changed),
 		ServersBefore: d.ServersBefore, ServersAfter: d.ServersAfter, ServersChanged: d.ServersChanged}
+	for _, r := range d.Renamed {
+		out.Renamed = append(out.Renamed, Rename(r))
+	}
 	for _, f := range d.FieldErrors {
 		out.FieldErrors = append(out.FieldErrors, FieldError(f))
 	}

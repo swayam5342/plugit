@@ -22,6 +22,9 @@ func (p *Picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		p.th = themeFor(msg)
 		return p, nil
+	case tea.ColorProfileMsg:
+		p.colourOff(msg)
+		return p, nil
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
 		p.clampScroll()
@@ -36,6 +39,8 @@ func (p *Picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch p.mode {
 		case modeFilter, modeRename, modeDescribe, modeFields:
 			return p, p.updateInput(msg)
+		case modeHARParam:
+			return p, p.updateHARParam(msg)
 		case modeConfirmQuit:
 			switch msg.String() {
 			case "y", "Y":
@@ -146,6 +151,12 @@ func (p *Picker) updateList(msg tea.KeyPressMsg) tea.Cmd {
 			break
 		}
 		p.openDetail(r.tool)
+	case "t":
+		if !ok || r.kind != rowTool {
+			p.status = "move to a tool first"
+			break
+		}
+		p.startHARParam(r.tool)
 	case "q":
 		if !p.dirty {
 			return tea.Quit

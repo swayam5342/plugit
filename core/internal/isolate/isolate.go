@@ -18,6 +18,7 @@
 package isolate
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -36,6 +37,7 @@ import (
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/naming"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
 	"github.com/swayam5342/plugit/core/model"
 )
@@ -56,7 +58,9 @@ const childMark = `{"`
 const (
 	DefaultTimeout   = 30 * time.Second
 	DefaultMaxOutput = 256 << 20
-	maxRequest       = 64 << 20
+	maxRequest       = 256<<20 + 1<<20 // a 256 MiB source plus its head line
+	maxHead          = 1 << 20         // the request's JSON head line
+	maxAdvice        = 20              // hint lines kept from a parse
 )
 
 // Sentinel errors callers can match with errors.Is.
@@ -73,17 +77,53 @@ func IsParseChild() bool { return len(os.Args) > 1 && os.Args[1] == ChildArg }
 // returns its exit code.
 func RunParseChild() int { return ChildMain(os.Stdin, os.Stdout) }
 
-// request is what the parent sends the child on stdin: the source bytes and
-// the parse Request, the only parse configuration that crosses the boundary.
-type request struct {
-	Spec    []byte         `json:"spec"`
+// head is the first line the parent sends the child on stdin: the parse
+// Request (the only parse configuration that crosses the boundary) and the
+// size of the source, whose raw bytes follow the line. No base64: a 256 MiB
+// source must not inflate to 341 MiB.
+type head struct {
 	Request ingest.Request `json:"request"`
+	Size    int64          `json:"size"`
 }
 
 type response struct {
 	Manifest *model.Manifest `json:"manifest,omitempty"`
+	Snapshot []byte          `json:"snapshot,omitempty"`
+	Advice   []string        `json:"advice,omitempty"`
 	Err      string          `json:"err,omitempty"`
 	Kinds    []string        `json:"kinds,omitempty"`
+}
+
+// requestHead is the head line for a source of size bytes.
+func requestHead(req ingest.Request, size int) ([]byte, error) {
+	b, err := json.Marshal(head{Request: req, Size: int64(size)})
+	if err != nil {
+		return nil, fmt.Errorf("encoding parse request: %w", err)
+	}
+	return append(b, '\n'), nil
+}
+
+// readRequest reads one request: the head line, then exactly Size raw
+// bytes. A size over the cap is refused from the head, before any of the
+// body is read.
+func readRequest(r io.Reader) ([]byte, ingest.Request, error) {
+	br := bufio.NewReaderSize(r, maxHead)
+	line, err := br.ReadSlice('\n')
+	if err != nil {
+		return nil, ingest.Request{}, fmt.Errorf("reading the head line: %w", err)
+	}
+	var h head
+	if err := json.Unmarshal(line, &h); err != nil {
+		return nil, ingest.Request{}, err
+	}
+	if h.Size < 0 || h.Size > maxRequest-int64(len(line)) {
+		return nil, ingest.Request{}, fmt.Errorf("request too large: %d bytes", h.Size)
+	}
+	data := make([]byte, h.Size)
+	if _, err := io.ReadFull(br, data); err != nil {
+		return nil, ingest.Request{}, fmt.Errorf("reading the source: %w", err)
+	}
+	return data, h.Request, nil
 }
 
 var errorKinds = []struct {
@@ -98,26 +138,52 @@ var errorKinds = []struct {
 	{"crashed", ErrParserCrashed},
 	{"invalid", openapi.ErrInvalidSpec},
 	{"graphql-unsupported", graphql.ErrUnsupportedSpec},
+	{"har-unsupported", har.ErrUnsupportedHAR},
+	{"har-endpoint", har.ErrEndpointMismatch},
+	{"har-retemplate", har.ErrRetemplateNeedsCapture},
+	{"har-templating-version", har.ErrTemplatingVersion},
+	{"har-param-pattern", har.ErrParamPattern},
+	{"har-endpoint-invalid", har.ErrEndpoint},
+}
+
+// notInvalid are the refusals that aren't malformed input: an unsupported
+// format or version, a HAR snapshot that needs re-reading the capture, or a
+// bad HAR endpoint or param pattern (the request's fault, not the input's).
+var notInvalid = []error{
+	ingest.ErrUnsupportedFormat, openapi.ErrUnsupportedSpec, graphql.ErrUnsupportedSpec,
+	har.ErrUnsupportedHAR, har.ErrEndpointMismatch, har.ErrRetemplateNeedsCapture, har.ErrTemplatingVersion,
+	har.ErrParamPattern, har.ErrEndpoint,
 }
 
 // Dispatch parses data with the module's formats in this process: the
 // child's parse, and core's trusted one. A recovered libopenapi panic
 // (openapi.ErrParserPanic) also matches ErrParserCrashed; a recovered
 // gqlparser panic stays graphql.ErrUnsupportedSpec. Any other parser
-// failure that isn't a refusal of the format or an unsupported spec also
-// matches ingest.ErrInvalidSpec: the parser recognized the input and
-// rejected it as malformed.
-func Dispatch(data []byte, req ingest.Request) (*model.Manifest, error) {
-	m, err := ingest.Dispatch(formats.Ordered(), data, req)
+// failure that isn't one of notInvalid also matches ingest.ErrInvalidSpec:
+// the parser recognized the input and rejected it as malformed.
+func Dispatch(data []byte, req ingest.Request) (ingest.Result, error) {
+	res, err := ingest.Dispatch(formats.Ordered(), data, req)
 	switch {
 	case err == nil:
 	case errors.Is(err, openapi.ErrParserPanic):
 		err = crashedError{err}
-	case !errors.Is(err, ingest.ErrUnsupportedFormat) && !errors.Is(err, openapi.ErrUnsupportedSpec) &&
-		!errors.Is(err, graphql.ErrUnsupportedSpec):
+	case !slices.ContainsFunc(notInvalid, func(e error) bool { return errors.Is(err, e) }):
 		err = ingest.MarkInvalid(err)
 	}
-	return m, err
+	res.Advice = cleanAdvice(res.Advice)
+	return res, err
+}
+
+// cleanAdvice keeps at most maxAdvice hints, each cleaned like spec text:
+// they are printed, and a format builds them from untrusted input.
+func cleanAdvice(advice []string) []string {
+	var out []string
+	for _, a := range advice[:min(len(advice), maxAdvice)] {
+		if a = naming.CleanText(a, 200); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // crashedError makes a recovered parser panic match ErrParserCrashed too,
@@ -151,18 +217,18 @@ func NewRunner() (*Runner, error) {
 
 // Parse is a format parse (openapi, postman, graphql-sdl, …) in a child
 // process. req.Format names the format to use, skipping detection; "" detects.
-func Parse(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+func Parse(ctx context.Context, data []byte, req ingest.Request) (ingest.Result, error) {
 	r, err := NewRunner()
 	if err != nil {
-		return nil, err
+		return ingest.Result{}, err
 	}
 	return r.Parse(ctx, data, req)
 }
 
 // Parse runs one parse child; req is as for the package-level Parse.
-func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*model.Manifest, error) {
+func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (ingest.Result, error) {
 	if os.Getenv(childEnv) != "" {
-		return nil, ErrNoChildHook
+		return ingest.Result{}, ErrNoChildHook
 	}
 	timeout, maxOut := r.Timeout, r.MaxOutput
 	if timeout <= 0 {
@@ -171,9 +237,9 @@ func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*m
 	if maxOut <= 0 {
 		maxOut = DefaultMaxOutput
 	}
-	in, err := json.Marshal(request{Spec: data, Request: req})
+	line, err := requestHead(req, len(data))
 	if err != nil {
-		return nil, fmt.Errorf("encoding parse request: %w", err)
+		return ingest.Result{}, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -181,7 +247,7 @@ func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*m
 	cmd := exec.CommandContext(ctx, r.Exe, r.Args...) // #nosec G204 -- our own binary, fixed arguments
 	// The marker goes last: exec keeps the last value of a key, so r.Env cannot clear it.
 	cmd.Env = append(append(minimalEnv(), r.Env...), childEnv+"=1")
-	cmd.Stdin = bytes.NewReader(in)
+	cmd.Stdin = io.MultiReader(bytes.NewReader(line), bytes.NewReader(data))
 	stdout := &cappedBuffer{max: maxOut, onOverflow: cancel}
 	stderr := &cappedBuffer{max: 4 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -190,50 +256,47 @@ func (r *Runner) Parse(ctx context.Context, data []byte, req ingest.Request) (*m
 	runErr := cmd.Run()
 	switch {
 	case stdout.overflowed():
-		return nil, fmt.Errorf("%w: output exceeded %d bytes", ErrParserCrashed, maxOut)
+		return ingest.Result{}, fmt.Errorf("%w: output exceeded %d bytes", ErrParserCrashed, maxOut)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return nil, fmt.Errorf("%w after %v", ErrParseTimeout, timeout)
+		return ingest.Result{}, fmt.Errorf("%w after %v", ErrParseTimeout, timeout)
 	case ctx.Err() != nil: // the caller cancelled (the overflow's cancel is above)
-		return nil, ctx.Err()
+		return ingest.Result{}, ctx.Err()
 	case runErr != nil && cmd.ProcessState == nil:
-		return nil, fmt.Errorf("%w: starting the child: %w", ErrParserCrashed, runErr)
+		return ingest.Result{}, fmt.Errorf("%w: starting the child: %w", ErrParserCrashed, runErr)
 	case !bytes.HasPrefix(stdout.Bytes(), []byte(childMark)):
-		return nil, ErrNoChildHook
+		return ingest.Result{}, ErrNoChildHook
 	case runErr != nil:
-		return nil, fmt.Errorf("%w: %w%s", ErrParserCrashed, runErr, firstLine(stderr.String()))
+		return ingest.Result{}, fmt.Errorf("%w: %w%s", ErrParserCrashed, runErr, firstLine(stderr.String()))
 	}
 
 	var resp response
 	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
-		return nil, fmt.Errorf("%w: malformed output: %w", ErrParserCrashed, err)
+		return ingest.Result{}, fmt.Errorf("%w: malformed output: %w", ErrParserCrashed, err)
 	}
 	if resp.Err != "" {
-		return nil, childError{msg: resp.Err, kinds: resp.Kinds}
+		return ingest.Result{}, childError{msg: resp.Err, kinds: resp.Kinds}
 	}
 	if resp.Manifest == nil {
-		return nil, fmt.Errorf("%w: empty result", ErrParserCrashed)
+		return ingest.Result{}, fmt.Errorf("%w: empty result", ErrParserCrashed)
 	}
-	return resp.Manifest, nil
+	return ingest.Result{Manifest: resp.Manifest, Snapshot: resp.Snapshot, Advice: cleanAdvice(resp.Advice)}, nil
 }
 
 // ChildMain is the child side: it reads one request from stdin, parses it
 // and writes one response to stdout. It returns the process exit code.
 func ChildMain(stdin io.Reader, stdout io.Writer) int {
+	return childMain(stdin, stdout, Dispatch)
+}
+
+func childMain(stdin io.Reader, stdout io.Writer, dispatch func([]byte, ingest.Request) (ingest.Result, error)) int {
 	_, _ = io.WriteString(stdout, childMark)
-	var req request
-	data, err := io.ReadAll(io.LimitReader(stdin, maxRequest+1))
-	if err == nil && len(data) > maxRequest {
-		err = errors.New("request too large")
-	}
-	if err == nil {
-		err = json.Unmarshal(data, &req)
-	}
+	data, req, err := readRequest(stdin)
 	if err != nil {
 		writeResponse(stdout, response{Err: "reading parse request: " + err.Error()})
 		return 2
 	}
 
-	m, err := Dispatch(req.Spec, req.Request)
+	res, err := dispatch(data, req)
 	if err != nil {
 		resp := response{Err: err.Error()}
 		for _, k := range errorKinds {
@@ -244,7 +307,7 @@ func ChildMain(stdin io.Reader, stdout io.Writer) int {
 		writeResponse(stdout, resp)
 		return 0
 	}
-	writeResponse(stdout, response{Manifest: m})
+	writeResponse(stdout, response{Manifest: res.Manifest, Snapshot: res.Snapshot, Advice: res.Advice})
 	return 0
 }
 

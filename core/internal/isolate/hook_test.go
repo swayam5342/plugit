@@ -19,7 +19,8 @@ func TestHookTestBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{Exe: os.Args[0], Args: []string{ChildArg}}
-	m, err := r.Parse(t.Context(), data, ingest.Request{Options: ingest.Options{Prefix: "pets"}})
+	mRes, err := r.Parse(t.Context(), data, ingest.Request{Options: ingest.Options{Prefix: "pets"}})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}

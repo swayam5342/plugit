@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -33,7 +34,7 @@ type runFlags struct {
 // parseFunc parses untrusted source bytes in the isolate child (core.Load;
 // tests substitute counting or failing fakes). o.Format names the format to
 // use, skipping detection; "" detects.
-type parseFunc func(ctx context.Context, data []byte, o core.LoadOptions) (*model.Manifest, error)
+type parseFunc func(ctx context.Context, data []byte, o core.LoadOptions) (core.LoadResult, error)
 
 type runDeps struct {
 	stdin    io.Reader // the MCP client's JSON-RPC, for serve and run
@@ -57,6 +58,9 @@ PLUGIT_ENDPOINT, PLUGIT_PREFIX, PLUGIT_MODE, PLUGIT_TAGS, PLUGIT_METHODS,
 PLUGIT_PATHS, PLUGIT_MAX_TOOLS, PLUGIT_TIMEOUT, PLUGIT_ALLOW_PRIVATE,
 PLUGIT_ALLOW_INSECURE, PLUGIT_FORMAT, PLUGIT_INTROSPECT,
 PLUGIT_HEADER, PLUGIT_FIXED), then defaults.
+
+A HAR capture with requests to one API origin starts as is; with several,
+--endpoint picks the API (its origin plus any base path).
 
 --introspect treats the URL as a GraphQL endpoint: the standard
 introspection query is POSTed there instead of reading a schema file. For
@@ -102,7 +106,7 @@ real value in the MCP client's env block. When any credential is configured,
 	fl.IntVar(&f.maxTools, "max-tools", defaultMaxTools, "refuse to start if more tools than this are selected")
 	fl.DurationVar(&f.timeout, "timeout", config.DefaultTimeout, "per-request timeout")
 	fl.BoolVar(&f.allowPrivate, "allow-private", false, "allow loopback and private-network addresses (spec fetch and API calls)")
-	fl.StringVar(&f.format, "format", "", "source format, skipping detection: openapi, postman, graphql-sdl or graphql-introspection")
+	fl.StringVar(&f.format, "format", "", "source format, skipping detection: openapi, postman, har, graphql-sdl or graphql-introspection")
 	fl.BoolVar(&f.introspect, "introspect", false, "GraphQL: the URL is the endpoint; fetch the schema there by introspection")
 	fl.BoolVar(&f.allowInsecure, "allow-insecure", false, "accept what plugit otherwise refuses: credentials over plain http to a remote host, and spec paths with spaces, '..' or backslashes")
 	return cmd
@@ -174,17 +178,31 @@ func runServe(ctx context.Context, s runSettings, d runDeps) error {
 			return err
 		}
 		req.Format, req.Endpoint = formatIntrospection, baseURL.String()
-		if m, err = d.parse(ctx, raw, req); err != nil {
+		res, err := d.parse(ctx, raw, req)
+		if err != nil {
 			return fmt.Errorf("introspection result from %s: %w", baseURL, err)
 		}
+		m = res.Manifest
 	} else {
-		data, _, err := core.FetchSpec(ctx, s.spec, core.NetworkOptions{AllowPrivate: s.allowPrivate})
+		if s.baseURL != "" {
+			if _, err := validateBaseURL(s.baseURL, "--endpoint"); err != nil {
+				return err
+			}
+		} else if credentials && harSource(s.spec, s.format) {
+			// A capture's origins are never trusted with a credential.
+			return errors.New("credentials are configured, so pass --endpoint explicitly: a capture's origins are not trusted to receive them")
+		}
+		data, _, err := fetchSource(ctx, s.spec, s.format, s.allowPrivate)
 		if err != nil {
 			return err
 		}
-		if m, err = d.parse(ctx, data, req); err != nil {
+		// A HAR capture's advice is for add; here stdout is JSON-RPC and
+		// stderr is the log, so it is dropped.
+		res, _, err := parseSource(ctx, d.parse, data, req, chooseRunEndpoint)
+		if err != nil {
 			return err
 		}
+		m = res.Manifest
 		if baseURL, err = chooseBaseURL(s.baseURL, m.Endpoints, credentials); err != nil {
 			return err
 		}

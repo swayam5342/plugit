@@ -53,10 +53,11 @@ func newTenant(ctx context.Context, name string, tc TenantConfig) (*core.Server,
 	if !tenantName.MatchString(name) {
 		return nil, errors.New("a tenant name is 1-63 of a-z, 0-9, _ and -, starting with a letter or digit")
 	}
-	m, err := core.Load(ctx, tc.Spec, tc.Load)
+	res, err := core.Load(ctx, tc.Spec, tc.Load)
 	if err != nil {
 		return nil, fmt.Errorf("loading the spec: %w", err)
 	}
+	m := res.Manifest
 	sel, err := core.Select(m, tc.Select, tc.Load.Prefix)
 	if err != nil {
 		return nil, fmt.Errorf("selecting tools: %w", err)

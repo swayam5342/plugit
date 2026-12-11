@@ -17,6 +17,7 @@ import (
 func Ordered() []ingest.Format {
 	return []ingest.Format{
 		rest.PostmanFormat{},
+		rest.HarFormat{},
 		rest.OpenapiFormat{},
 		graphql.IntrospectionFormat{},
 		graphql.SDLFormat{},

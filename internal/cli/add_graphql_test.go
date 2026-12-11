@@ -101,9 +101,9 @@ func TestResponseFieldsCompiledInChild(t *testing.T) {
 		t.Errorf("OverrideDocs[default][query user] = %q\nwant %q", got, onlyID)
 	}
 
-	noParse := gqlDeps(func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
+	noParse := gqlDeps(func(context.Context, []byte, core.LoadOptions) (core.LoadResult, error) {
 		t.Error("serve re-parsed right after add")
-		return nil, errors.New("unexpected parse")
+		return core.LoadResult{}, errors.New("unexpected parse")
 	})
 	a, err := loadActive(t.Context(), serveSettings{paths: p, name: "gh"}, noParse, slog.New(slog.DiscardHandler))
 	if err != nil {

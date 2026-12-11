@@ -1,0 +1,12 @@
+title: Captured API (api.example.test)
+version: 
+spec: har-shapes-1/templating-1
+servers: [https://api.example.test/v1]
+tools: 5
+warning: 6 requests outside the endpoint skipped
+
+DELETE /users/{users_id}	delete_users_users_id	destructive	[users_id@path*]	issues=schema-degraded
+GET /users	get_users	read-only	[limit@query page@query sort@query]	issues=schema-degraded
+GET /users/{users_id}	get_users_users_id	read-only	[users_id@path*]	issues=schema-degraded
+GET /users/{users_id}/orders	get_users_users_id_orders	read-only	[users_id@path* status@query]	issues=schema-degraded
+POST /users	post_users	write	[age@body email@body name@body tags@body]	issues=schema-degraded

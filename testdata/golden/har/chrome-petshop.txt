@@ -1,0 +1,12 @@
+title: Captured API (petstore.example.test)
+version: 
+spec: har-shapes-1/templating-1
+servers: [https://petstore.example.test/api/v3]
+tools: 4
+warning: 1 static, page, preflight, incomplete or non-HTTP requests skipped (not API calls)
+warning: 4 requests outside the endpoint skipped
+
+GET /pet/findByStatus	get_pet_findByStatus	read-only	[status@query]	issues=schema-degraded
+GET /pet/{pet_id}	get_pet_pet_id	read-only	[pet_id@path*]	issues=schema-degraded
+GET /store/inventory	get_store_inventory	read-only	[]	issues=schema-degraded
+POST /pet	post_pet	write	[id@body name@body photoUrls@body status@body]	issues=schema-degraded

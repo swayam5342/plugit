@@ -127,9 +127,9 @@ func TestAddWithPicker(t *testing.T) {
 		}
 	}
 
-	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
+	cs, _ := startServe(t, serveSettings{paths: p, name: "pets"}, serveDeps(func(context.Context, []byte, core.LoadOptions) (core.LoadResult, error) {
 		t.Error("serve re-parsed right after add")
-		return nil, fmt.Errorf("unexpected")
+		return core.LoadResult{}, fmt.Errorf("unexpected")
 	}))
 	if got := toolNames(t, cs); !slices.Equal(got, []string{"pp_getPet", "pp_listPets"}) {
 		t.Errorf("served tools = %v", got)
@@ -371,7 +371,7 @@ func TestCacheHitAfterAdd(t *testing.T) {
 			s := addSettingsFor(tc.spec, nil)
 			tc.mut(&s, &d)
 			var last core.LoadOptions
-			d.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (*model.Manifest, error) {
+			d.parse = func(ctx context.Context, data []byte, req core.LoadOptions) (core.LoadResult, error) {
 				last = req
 				return core.Load(ctx, data, req)
 			}

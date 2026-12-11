@@ -134,6 +134,6 @@ func (o LoadOptions) request() ingest.Request {
 	return ingest.Request{Format: o.Format, Options: ingest.Options{
 		Prefix: o.Prefix, AllowUnsafePaths: o.AllowUnsafePaths,
 		SelectionDepth: o.SelectionDepth, MaxFields: o.MaxFields, ResponseFields: o.ResponseFields,
-		Endpoint: o.Endpoint,
+		Endpoint: o.Endpoint, HARTemplating: o.HARTemplating, HARParams: o.HARParams,
 	}}
 }

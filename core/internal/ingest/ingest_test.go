@@ -28,7 +28,8 @@ func TestDispatchDetectsOpenAPIAndPostman(t *testing.T) {
 		{"openapi", openapiDoc, "openapi"},
 		{"postman", postmanDoc, "postman"},
 	} {
-		m, err := ingest.Dispatch(formats.Ordered(), []byte(tc.data), ingest.Request{})
+		res, err := ingest.Dispatch(formats.Ordered(), []byte(tc.data), ingest.Request{})
+		m := res.Manifest
 		if err != nil {
 			t.Fatalf("%s: Dispatch: %v", tc.name, err)
 		}
@@ -42,7 +43,8 @@ func TestDispatchDetectsOpenAPIAndPostman(t *testing.T) {
 }
 
 func TestDispatchTakesFormatsAndNeutralOptions(t *testing.T) {
-	m, err := ingest.Dispatch(formats.Ordered(), []byte(openapiDoc), ingest.Request{Options: ingest.Options{Prefix: "pets"}})
+	res, err := ingest.Dispatch(formats.Ordered(), []byte(openapiDoc), ingest.Request{Options: ingest.Options{Prefix: "pets"}})
+	m := res.Manifest
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -76,7 +78,8 @@ func (echoFormat) Parse(_ []byte, _ ingest.Options) (*model.Manifest, error) {
 
 func TestSecondFormat(t *testing.T) {
 	fs := append([]ingest.Format{echoFormat{}}, formats.Ordered()...)
-	m, err := ingest.Dispatch(fs, []byte("!x"), ingest.Request{})
+	res, err := ingest.Dispatch(fs, []byte("!x"), ingest.Request{})
+	m := res.Manifest
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -105,7 +108,8 @@ const swaggerDoc = `{"swagger":"2.0","info":{"title":"t","version":"1"},"host":"
 func TestDispatchStampsFormatName(t *testing.T) {
 	fs := append([]ingest.Format{misnamed{}}, formats.Ordered()...)
 	for _, force := range []string{"", "misnamed"} {
-		m, err := ingest.Dispatch(fs, []byte("?x"), ingest.Request{Format: force})
+		res, err := ingest.Dispatch(fs, []byte("?x"), ingest.Request{Format: force})
+		m := res.Manifest
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +118,8 @@ func TestDispatchStampsFormatName(t *testing.T) {
 		}
 	}
 	for _, force := range []string{"", "openapi"} {
-		m, err := ingest.Dispatch(formats.Ordered(), []byte(swaggerDoc), ingest.Request{Format: force})
+		res, err := ingest.Dispatch(formats.Ordered(), []byte(swaggerDoc), ingest.Request{Format: force})
+		m := res.Manifest
 		if err != nil {
 			t.Fatalf("force %q: %v", force, err)
 		}
@@ -190,5 +195,91 @@ func TestTrimBOM(t *testing.T) {
 func TestNoUtilsPackage(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("..", "utils")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("core/internal/utils exists (stat err %v): fold new helpers into the package that owns them", err)
+	}
+}
+
+// scrubber is a fake format with the Scrubber capability: Scrub keeps only
+// the "shape" and gives one hint; Parse records what it was handed.
+type scrubber struct {
+	seen  *[]byte
+	empty bool
+}
+
+func (scrubber) Name() string             { return "scrubber" }
+func (scrubber) Protocol() model.Protocol { return model.REST }
+func (scrubber) Detect(d []byte) bool     { return strings.HasPrefix(string(d), "RAW ") }
+func (s scrubber) Scrub(_ []byte, _ ingest.Options) ([]byte, []string, error) {
+	if s.empty {
+		return nil, nil, nil
+	}
+	return []byte("SHAPES"), []string{"add a fixed header"}, nil
+}
+func (s scrubber) Parse(data []byte, _ ingest.Options) (*model.Manifest, error) {
+	*s.seen = append([]byte(nil), data...)
+	return &model.Manifest{Protocol: model.REST}, nil
+}
+
+// A Scrubber's output is what Parse sees and what is saved as the snapshot;
+// the raw input (with its values) is neither.
+func TestDispatchScrubberSnapshot(t *testing.T) {
+	var seen []byte
+	fs := append([]ingest.Format{scrubber{seen: &seen}}, formats.Ordered()...)
+	raw := []byte("RAW token=test-token-123")
+	res, err := ingest.Dispatch(fs, raw, ingest.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(seen) != "SHAPES" || string(res.Snapshot) != "SHAPES" || string(res.SnapshotFor(raw)) != "SHAPES" {
+		t.Errorf("Parse saw %q, Snapshot = %q, SnapshotFor = %q; want the scrubbed bytes", seen, res.Snapshot, res.SnapshotFor(raw))
+	}
+	if len(res.Advice) != 1 || res.Advice[0] != "add a fixed header" {
+		t.Errorf("Advice = %q", res.Advice)
+	}
+	if res.Manifest == nil || res.Manifest.Format != "scrubber" {
+		t.Errorf("Manifest = %+v", res.Manifest)
+	}
+
+	// A scrub to nothing fails closed: a nil snapshot would save the raw input.
+	empty := []ingest.Format{scrubber{seen: &seen, empty: true}}
+	if _, err := ingest.Dispatch(empty, raw, ingest.Request{}); err == nil {
+		t.Error("an empty scrub must fail, not fall back to the raw input")
+	}
+}
+
+func TestDispatchNoScrubberNilSnapshot(t *testing.T) {
+	in := []byte(postmanDoc)
+	res, err := ingest.Dispatch(formats.Ordered(), in, ingest.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Snapshot != nil || res.Advice != nil {
+		t.Errorf("postman: Snapshot = %q, Advice = %q, want nil", res.Snapshot, res.Advice)
+	}
+	if got := res.SnapshotFor(in); string(got) != string(in) {
+		t.Errorf("SnapshotFor = %q, want the input", got)
+	}
+}
+
+func TestJSONHasRootKey(t *testing.T) {
+	for _, tc := range []struct {
+		name, data string
+		keys       []string
+		want       bool
+	}{
+		{"root key", `{"a":1,"log":{}}`, []string{"log"}, true},
+		{"one of several", `{"swagger":"2.0"}`, []string{"openapi", "swagger"}, true},
+		{"BOM and blanks", "\xef\xbb\xbf \n{\"log\":{}}", []string{"log"}, true},
+		{"array root", `[1]`, []string{"log"}, false},
+		{"truncated", `{"x":`, []string{"log"}, false},
+		{"key before a truncated value", `{"log":`, []string{"log"}, true},
+		{"nested one level", `{"a":{"log":{}}}`, []string{"log"}, false},
+		{"syntax error first", `{"a":tru,"log":{}}`, []string{"log"}, false},
+		{"empty", ``, []string{"log"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ingest.JSONHasRootKey([]byte(tc.data), tc.keys...); got != tc.want {
+				t.Errorf("JSONHasRootKey(%q, %q) = %v, want %v", tc.data, tc.keys, got, tc.want)
+			}
+		})
 	}
 }

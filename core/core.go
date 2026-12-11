@@ -32,7 +32,9 @@ import (
 	"github.com/swayam5342/plugit/core/internal/isolate"
 	"github.com/swayam5342/plugit/core/internal/oauth"
 	"github.com/swayam5342/plugit/core/internal/policy"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
+	"github.com/swayam5342/plugit/core/internal/spec"
 	"github.com/swayam5342/plugit/core/model"
 )
 
@@ -46,7 +48,8 @@ func RunParseChild() int { return isolate.RunParseChild() }
 
 // Errors callers branch on with errors.Is. Each but ErrResponseFields is an
 // internal sentinel's value, so errors.Is matches across the boundary; Load
-// also marks GraphQL's refusals with ErrUnsupportedSpec.
+// also marks GraphQL's refusals and ErrUnsupportedHAR with
+// ErrUnsupportedSpec.
 var (
 	// ErrUnsupportedFormat: no format matched the input, or LoadOptions.Format
 	// names none.
@@ -96,4 +99,29 @@ var (
 	// schema (model.GraphQLSchema.OverrideErrors). The error names the
 	// toolset and each tool with why.
 	ErrResponseFields = errors.New("response_fields that don't compile against the schema")
+	// ErrUnsupportedHAR: the input is not a HAR 1.1 or 1.2 capture, or is a
+	// shapes document of a version this build doesn't know. It also matches
+	// ErrUnsupportedSpec.
+	ErrUnsupportedHAR = har.ErrUnsupportedHAR
+	// ErrHAREndpointMismatch: a HAR shapes snapshot was scrubbed for another
+	// endpoint than LoadOptions.Endpoint, or is a survey: re-run plugit sync.
+	ErrHAREndpointMismatch = har.ErrEndpointMismatch
+	// ErrHARRetemplateNeedsCapture: a HAR shapes snapshot was templated with
+	// another version or other param patterns: re-read the raw capture.
+	ErrHARRetemplateNeedsCapture = har.ErrRetemplateNeedsCapture
+	// ErrHARTemplatingVersion: a HAR templating version this build doesn't
+	// know.
+	ErrHARTemplatingVersion = har.ErrTemplatingVersion
+	// ErrHARParamPattern: a HAR param pattern (LoadOptions.HARParams) is not
+	// a "/"-rooted path of literal segments, empty segments (structure, as
+	// in a trailing slash) and {}, with at least one {}. CheckHARParams and
+	// Load return it; it matches no spec error.
+	ErrHARParamPattern = har.ErrParamPattern
+	// ErrHAREndpoint: LoadOptions.Endpoint isn't one a HAR capture can be
+	// scrubbed for: it must be http(s)://host[:port][/base/path] with no
+	// query, fragment or userinfo. It matches no spec error.
+	ErrHAREndpoint = har.ErrEndpoint
+	// ErrSpecTooLarge: FetchSpec read more than its cap
+	// (NetworkOptions.MaxSpecBytes).
+	ErrSpecTooLarge = spec.ErrTooLarge
 )

@@ -10,13 +10,14 @@ import (
 	"github.com/swayam5342/plugit/core/internal/ingest"
 	"github.com/swayam5342/plugit/core/internal/isolate"
 	"github.com/swayam5342/plugit/core/internal/protocol/graphql"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/model"
 )
 
 // LoadOptions configure Load. The zero value detects the format and parses
 // in the isolated child.
 type LoadOptions struct {
-	Format           string // "openapi", "postman", "graphql-sdl", "graphql-introspection"; "" detects
+	Format           string // "openapi", "postman", "har", "graphql-sdl", "graphql-introspection"; "" detects
 	Prefix           string // tool-name prefix
 	AllowUnsafePaths bool   // accept REST paths with spaces, ".." or backslashes
 	// GraphQL: selection depth and field budget of the generated documents
@@ -24,7 +25,11 @@ type LoadOptions struct {
 	// them: toolset name → tool key → fields (see Override.ResponseFields).
 	SelectionDepth, MaxFields int
 	ResponseFields            map[string]map[string][]string
-	Endpoint                  string // the API's endpoint, recorded in the manifest
+	Endpoint                  string // the API's endpoint, recorded in the manifest; a HAR capture is scrubbed for it ("" surveys its origins)
+	// HAR: the path-templating version (0 is LatestHARTemplating) and the
+	// param patterns ("/users/{}") that turn literal segments into params.
+	HARTemplating int
+	HARParams     []string
 	// Trusted parses in this process, ONLY for input you trust: a parser
 	// panic on a parser goroutine would crash the program. The default
 	// (false) parses in the child.
@@ -46,28 +51,42 @@ type ParseRunner struct {
 	MaxOutput int64
 }
 
+// LoadResult is what Load returns.
+type LoadResult struct {
+	Manifest *model.Manifest
+	Snapshot []byte   // what the app saves as source.snapshot; nil = the input as is
+	Advice   []string // hints for stderr; never persisted, never sent to the model
+}
+
+// SnapshotFor is what to save as the snapshot of input: Snapshot, or input
+// itself when the format keeps no scrubbed copy.
+func (r LoadResult) SnapshotFor(input []byte) []byte {
+	return ingest.Result{Snapshot: r.Snapshot}.SnapshotFor(input)
+}
+
 // Load parses an API description (OpenAPI 3.x, Swagger 2.0, a Postman
-// collection, a GraphQL SDL schema or introspection result) into a manifest.
+// collection, a HAR capture, a GraphQL SDL schema or introspection result)
+// into a manifest.
 // The input is untrusted: it is parsed in a child process (see the package
 // doc) unless o.Trusted. Errors wrap ErrUnsupportedFormat, ErrInvalidSpec,
 // ErrUnsupportedSpec, ErrParseTimeout, ErrParserCrashed or ErrNoChildHook
 // where they apply.
-func Load(ctx context.Context, data []byte, o LoadOptions) (*model.Manifest, error) {
+func Load(ctx context.Context, data []byte, o LoadOptions) (LoadResult, error) {
 	req := o.request()
-	var m *model.Manifest
+	var res ingest.Result
 	var err error
 	if o.Trusted {
-		m, err = parseInProcess(data, req)
+		res, err = parseInProcess(data, req)
 	} else {
 		var r *isolate.Runner
 		if r, err = runner(o.Runner); err == nil {
-			m, err = r.Parse(ctx, data, req)
+			res, err = r.Parse(ctx, data, req)
 		}
 	}
 	if err != nil {
-		return nil, markUnsupported(err)
+		return LoadResult{}, markUnsupported(err)
 	}
-	return m, nil
+	return LoadResult{Manifest: res.Manifest, Snapshot: res.Snapshot, Advice: res.Advice}, nil
 }
 
 func runner(p *ParseRunner) (*isolate.Runner, error) {
@@ -90,20 +109,22 @@ func runner(p *ParseRunner) (*isolate.Runner, error) {
 
 // parseInProcess is the child's parse, here. A panic on this goroutine
 // becomes ErrParserCrashed; one on a parser's own goroutine can't be caught.
-func parseInProcess(data []byte, req ingest.Request) (m *model.Manifest, err error) {
+func parseInProcess(data []byte, req ingest.Request) (res ingest.Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			m, err = nil, fmt.Errorf("%w: %v", ErrParserCrashed, r)
+			res, err = ingest.Result{}, fmt.Errorf("%w: %v", ErrParserCrashed, r)
 		}
 	}()
 	return isolate.Dispatch(data, req)
 }
 
-// markUnsupported makes a GraphQL refusal match ErrUnsupportedSpec too, so
-// callers branch on one sentinel for both protocols. A schema gqlparser
-// rejected, or a broken introspection result, is ErrInvalidSpec instead.
+// markUnsupported makes a GraphQL refusal or an unsupported HAR match
+// ErrUnsupportedSpec too, so callers branch on one sentinel for every
+// format. A schema gqlparser rejected, or a broken introspection result, is
+// ErrInvalidSpec instead.
 func markUnsupported(err error) error {
-	if errors.Is(err, graphql.ErrUnsupportedSpec) && !errors.Is(err, ErrUnsupportedSpec) && !errors.Is(err, ErrInvalidSpec) {
+	if (errors.Is(err, graphql.ErrUnsupportedSpec) || errors.Is(err, har.ErrUnsupportedHAR)) &&
+		!errors.Is(err, ErrUnsupportedSpec) && !errors.Is(err, ErrInvalidSpec) {
 		return marked{err: err, also: ErrUnsupportedSpec}
 	}
 	return err

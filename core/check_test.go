@@ -96,9 +96,11 @@ func TestSettingChecksMatchLibrary(t *testing.T) {
 // Runner, which change where the parse runs, not its result.
 func TestLoadOptionsCacheKey(t *testing.T) {
 	o := LoadOptions{Format: "graphql-sdl", Prefix: "gh", AllowUnsafePaths: true, SelectionDepth: 3, MaxFields: 50,
-		ResponseFields: map[string]map[string][]string{"default": {"query user": {"id"}}}, Endpoint: "https://api.example.test/graphql"}
+		ResponseFields: map[string]map[string][]string{"default": {"query user": {"id"}}}, Endpoint: "https://api.example.test/graphql",
+		HARTemplating: 1, HARParams: []string{"/users/{}"}}
 	want, err := ingest.Request{Format: o.Format, Options: ingest.Options{Prefix: o.Prefix, AllowUnsafePaths: true,
-		SelectionDepth: 3, MaxFields: 50, ResponseFields: o.ResponseFields, Endpoint: o.Endpoint}}.SHA256()
+		SelectionDepth: 3, MaxFields: 50, ResponseFields: o.ResponseFields, Endpoint: o.Endpoint,
+		HARTemplating: 1, HARParams: o.HARParams}}.SHA256()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +118,42 @@ func TestLoadOptionsCacheKey(t *testing.T) {
 	}
 }
 
+// CheckHARParams is the check the HAR scrub applies to param patterns: an
+// app validates its config with it before any parse, so the two never
+// disagree. Errors wrap ErrHARParamPattern and never echo a pattern.
+func TestCheckHARParams(t *testing.T) {
+	many := make([]string, 257)
+	for i := range many {
+		many[i] = "/a/{}"
+	}
+	for _, tc := range []struct {
+		params []string
+		ok     bool
+	}{
+		{nil, true},
+		{[]string{"/users/{}"}, true},
+		{[]string{"/users/{}/settings", "/{}"}, true},
+		{[]string{"users/{}"}, false},
+		{[]string{"/"}, false},
+		{[]string{"/users/me"}, false},
+		{[]string{"/users/{id}"}, false},
+		{[]string{"/users//{}"}, true}, // an empty segment is structure
+		{[]string{"/teams/{}/"}, true},
+		{[]string{"//"}, false},
+		{[]string{"/users/alice@x.test/{}"}, false},
+		{[]string{"/users/{}", "/secret-0123456789abcdef0123456789abcdef/{}"}, false},
+		{many, false},
+	} {
+		err := CheckHARParams(tc.params)
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrHARParamPattern)) {
+			t.Errorf("CheckHARParams(%q) = %v, want ok=%v", tc.params, err, tc.ok)
+		}
+		if err != nil && (strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "0123456789abcdef")) {
+			t.Errorf("CheckHARParams echoes a pattern: %v", err)
+		}
+	}
+}
+
 // The TUI's per-tool numbers are the library's: a tool's prepared form, its
 // token estimate (EstimateTokens is their sum) and the display format; and
 // a mode lists what the server lists ("" is read-only).
@@ -124,7 +162,8 @@ func TestToolDisplayMatchesLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := Load(t.Context(), data, LoadOptions{Trusted: true})
+	mRes, err := Load(t.Context(), data, LoadOptions{Trusted: true})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +219,17 @@ func TestManifestDiffEmpty(t *testing.T) {
 	}
 	if !Diff(a, a).Empty() || Diff(a, b).Empty() || (ManifestDiff{ServersChanged: true}).Empty() || (ManifestDiff{FieldErrors: []FieldError{{}}}).Empty() {
 		t.Error("Empty")
+	}
+}
+
+// SnapshotFor saves the scrubbed copy when the format made one, else the
+// input as is.
+func TestLoadResultSnapshotFor(t *testing.T) {
+	in := []byte("raw input")
+	if got := (LoadResult{}).SnapshotFor(in); string(got) != "raw input" {
+		t.Errorf("no snapshot: SnapshotFor = %q, want the input", got)
+	}
+	if got := (LoadResult{Snapshot: []byte("shapes")}).SnapshotFor(in); string(got) != "shapes" {
+		t.Errorf("a snapshot: SnapshotFor = %q, want it", got)
 	}
 }

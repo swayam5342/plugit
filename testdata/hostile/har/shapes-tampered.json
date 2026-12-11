@@ -1,0 +1,19 @@
+{"plugit_har_shapes":1,"templating":1,"endpoint":"https://api.example.test/v1",
+"survey":[{"origin":"https://SeCrEtSURVEY.example.test","count":1}],
+"operations":[
+{"method":"GET","path":"/users","count":1,"query":[
+  {"name":"page","schema":{"type":"integer","example":7,"default":1,"value":"SeCrEtVALUE","x-note":"SeCrEtUNKNOWNKEY"}},
+  {"name":"page","schema":{"type":"string"}},
+  {"name":"a b","schema":{"type":"string"}},
+  {"name":"q","schema":{"type":"SeCrEtTYPE","enum":["SeCrEtENUM"]}}]},
+{"method":"POST","path":"/users","count":2,"body":{"content_type":"application/json","schema":{"type":"object","properties":{"role":{"type":"string","enum":["SeCrEtROLE"],"default":"SeCrEtDEFAULT","const":"SeCrEtCONST"},"SeCrEt user":{"type":"string"}}}}},
+{"method":"PUT","path":"/users/{users_id}","count":1,"body":{"content_type":"text/SeCrEtPLAIN","schema":{"type":"string"}}},
+{"method":"GET","path":"/users/alice@x.com","count":1},
+{"method":"GET","path":"/users/{a b}","count":1},
+{"method":"GET","path":"/users/{id}/{id}","count":1},
+{"method":"GET","path":"users","count":1},
+{"method":"DELETE","path":"/users/{users_id}","count":-1},
+{"method":"TRACE","path":"/debug","count":1},
+{"method":"GET","path":"/users","count":3}
+],
+"skipped":{"static":-5,"tampered":-1}}

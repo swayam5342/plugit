@@ -1,0 +1,13 @@
+title: Captured API (petstore.example.test)
+version: 
+spec: har-shapes-1/templating-1
+servers: [https://petstore.example.test/api/v3]
+tools: 5
+warning: 1 static, page, preflight, incomplete or non-HTTP requests skipped (not API calls)
+warning: 3 requests outside the endpoint skipped
+
+DELETE /pet/{pet_id}	delete_pet_pet_id	destructive	[pet_id@path*]	issues=schema-degraded
+GET /store/inventory	get_store_inventory	read-only	[]	issues=schema-degraded
+POST /pet/{pet_id}	post_pet_pet_id	write	[pet_id@path* name@body status@body]	issues=schema-degraded
+POST /pet/{pet_id}/uploadImage	post_pet_pet_id_uploadImage	write	[pet_id@path* additionalMetadata@body]	issues=unsupported,schema-degraded
+PUT /pet	put_pet	write	[id@body name@body photoUrls@body status@body]	issues=schema-degraded

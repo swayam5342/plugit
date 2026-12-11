@@ -137,6 +137,9 @@ func reintrospects(cfg *config.API) bool {
 // result (one of core.FormatNames(model.GraphQL)).
 const formatIntrospection = "graphql-introspection"
 
+// maxIntrospectBytes caps an introspection result: the spec fetch limit.
+const maxIntrospectBytes = 20 << 20
+
 // introspectAPI introspects cfg's pinned endpoint with cfg's credential and
 // fixed headers (the only fixed params an introspection request carries),
 // refusing credentials over plain http as serve would (T8), and returns the
@@ -220,7 +223,7 @@ func introspect(ctx context.Context, endpoint *url.URL, r resolved, userAgent st
 		req.Header.Set("User-Agent", userAgent)
 	}
 
-	net.Timeout, net.MaxResponseBytes = introspectTimeout, config.MaxSnapshotBytes
+	net.Timeout, net.MaxResponseBytes = introspectTimeout, maxIntrospectBytes
 	res, err := core.Fetch(ctx, req, core.FetchOptions{Endpoint: endpoint.String(), Credentials: r.creds,
 		Secrets: fixedSecrets, Network: net})
 	data, truncated, status := res.Body, res.Truncated, res.Status
@@ -238,7 +241,7 @@ func introspect(ctx context.Context, endpoint *url.URL, r resolved, userAgent st
 		}
 		return nil, fmt.Errorf("introspecting %s: HTTP %d %s (%s)", where, status, http.StatusText(status), hint)
 	case truncated:
-		return nil, fmt.Errorf("introspecting %s: the result is over %d bytes", where, config.MaxSnapshotBytes)
+		return nil, fmt.Errorf("introspecting %s: the result is over %d bytes", where, maxIntrospectBytes)
 	case len(bytes.TrimSpace(data)) == 0:
 		return nil, fmt.Errorf("introspecting %s: empty response", where)
 	}
@@ -279,7 +282,7 @@ const (
 //
 // This is the only parsing of the untrusted result outside the child, and it
 // is deliberately minimal: the body is already size-capped (the client's
-// MaxSnapshotBytes), json.Unmarshal goes into a two-field struct of
+// maxIntrospectBytes), json.Unmarshal goes into a two-field struct of
 // json.RawMessage (no schema text is built, and data.__schema is only
 // checked for presence), and only the "message" strings of at most a few
 // errors are decoded.

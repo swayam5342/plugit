@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"github.com/swayam5342/plugit/core/internal/ingest"
+	"github.com/swayam5342/plugit/core/internal/protocol/rest/har"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/openapi"
 	"github.com/swayam5342/plugit/core/internal/protocol/rest/postman"
 	"github.com/swayam5342/plugit/core/model"
@@ -58,4 +59,29 @@ func (PostmanFormat) Detect(data []byte) bool { return postman.Detect(data) }
 // Parse loads data as a Postman collection and builds its manifest.
 func (PostmanFormat) Parse(data []byte, opts ingest.Options) (*model.Manifest, error) {
 	return postman.Parse(data, restOptions(opts))
+}
+
+// HarFormat is the har ingest.Format: a browser or proxy capture, or the
+// shapes document it is scrubbed into (SPEC §3.5 P9).
+type HarFormat struct{}
+
+// Name returns "har".
+func (HarFormat) Name() string { return "har" }
+
+// Protocol returns model.REST.
+func (HarFormat) Protocol() model.Protocol { return model.REST }
+
+// Detect reports whether data is a raw HAR capture or a shapes document.
+func (HarFormat) Detect(data []byte) bool { return har.DetectAny(data) }
+
+// Scrub turns a capture into its value-free shapes document, the snapshot
+// (ingest.Scrubber).
+func (HarFormat) Scrub(data []byte, opts ingest.Options) ([]byte, []string, error) {
+	return har.Scrub(data, opts)
+}
+
+// Parse builds the manifest from a shapes document: ingest calls it only on
+// Scrub's output.
+func (HarFormat) Parse(data []byte, opts ingest.Options) (*model.Manifest, error) {
+	return har.Build(data, restOptions(opts))
 }

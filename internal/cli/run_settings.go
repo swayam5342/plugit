@@ -383,3 +383,62 @@ func checkToolCount(tools []model.Tool, maxTools int) error {
 	return fmt.Errorf("%w: %d tools match, more than --max-tools %d. Narrow the selection with --tags, --methods or --paths, raise --max-tools, or curate a toolset with `plugit add`.%s",
 		errTooManyTools, len(tools), maxTools, tagHint)
 }
+
+// pinBaseURL picks the base URL to pin: --endpoint, or the spec's single
+// server after the user confirms it (SPEC T3).
+func pinBaseURL(s addSettings, servers []string, confirm func(string) (bool, error)) (string, error) {
+	if s.baseURL != "" {
+		u, err := validateBaseURL(s.baseURL, "--endpoint")
+		if err != nil {
+			return "", err
+		}
+		return u.String(), nil
+	}
+	u, err := chooseBaseURL("", servers, false)
+	if err != nil {
+		return "", err
+	}
+	if s.yes {
+		return u.String(), nil
+	}
+	if confirm == nil {
+		return "", fmt.Errorf("the spec's server is %s: confirm it with --yes, or pass --endpoint", u)
+	}
+	ok, err := confirm(fmt.Sprintf("Pin endpoint %s? Credentials will only ever be sent there.", u))
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", errors.New("endpoint not confirmed: pass --endpoint to pin a different one")
+	}
+	return u.String(), nil
+}
+
+// credentialConfig turns --header and --fixed flags into config: the
+// credential header (credentialHeader: Authorization if given, else the
+// first) becomes the auth credential (SPEC §9 item 4), any others fixed
+// headers.
+func credentialConfig(headerFlags, fixedFlags []string) (config.Auth, []config.Fixed, error) {
+	auth := config.Auth{Type: config.AuthNone}
+	headers, err := parseHeaderFlags(headerFlags)
+	if err != nil {
+		return auth, nil, err
+	}
+	fixedRefs, err := parseFixedFlags(fixedFlags)
+	if err != nil {
+		return auth, nil, err
+	}
+	var fixed []config.Fixed
+	ci := credentialHeader(headers)
+	for i, h := range headers {
+		if i == ci {
+			auth = config.Auth{Type: config.AuthHeader, Header: h.name, Secret: h.ref.String()}
+			continue
+		}
+		fixed = append(fixed, config.Fixed{Name: h.name, In: "header", Value: h.ref.String()})
+	}
+	for _, f := range fixedRefs {
+		fixed = append(fixed, config.Fixed{Name: f.name, Value: f.ref.String()})
+	}
+	return auth, fixed, nil
+}

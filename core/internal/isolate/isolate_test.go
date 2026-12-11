@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -29,6 +30,16 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "parse":
 		os.Exit(ChildMain(os.Stdin, os.Stdout))
+	case "echo":
+		// The real child framing, with a dispatch that returns the source
+		// as the snapshot and too many, unclean hints.
+		os.Exit(childMain(os.Stdin, os.Stdout, func(data []byte, _ ingest.Request) (ingest.Result, error) {
+			advice := make([]string, 25)
+			for i := range advice {
+				advice[i] = "hint " + string(rune(27)) + "[31m<b>" + itoa(i) + "</b>"
+			}
+			return ingest.Result{Manifest: &model.Manifest{Protocol: model.REST}, Snapshot: data, Advice: advice}, nil
+		}))
 	case "hang":
 		time.Sleep(time.Hour)
 	case "garbage":
@@ -104,7 +115,8 @@ func TestParseMatchesInProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := runner("parse").Parse(t.Context(), []byte(spec), ingest.Request{Options: opts})
+	gotRes, err := runner("parse").Parse(t.Context(), []byte(spec), ingest.Request{Options: opts})
+	got := gotRes.Manifest
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -294,7 +306,8 @@ paths:
   /v1/%2e%2e/secret: {get: {responses: {'200': {description: ok}}}}
 `
 	for on, want := range map[bool]int{false: 1, true: 2} {
-		m, err := runner("parse").Parse(t.Context(), []byte(src), ingest.Request{Options: ingest.Options{AllowUnsafePaths: on}})
+		mRes, err := runner("parse").Parse(t.Context(), []byte(src), ingest.Request{Options: ingest.Options{AllowUnsafePaths: on}})
+		m := mRes.Manifest
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
@@ -308,17 +321,55 @@ func TestRequestCarriesGraphQLCaps(t *testing.T) {
 	in := ingest.Request{Format: graphql.FormatSDL, Options: ingest.Options{Prefix: "p", MaxDescription: 7, AllowUnsafePaths: true,
 		SelectionDepth: 4, MaxFields: 99, Endpoint: "https://api.example.test/graphql",
 		ResponseFields: map[string]map[string][]string{"default": {"query user": {"id", "org.name"}}}}}
-	b, err := json.Marshal(request{Spec: []byte("x"), Request: in})
+	head, err := requestHead(in, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var req request
-	if err := json.Unmarshal(b, &req); err != nil {
+	data, req, err := readRequest(io.MultiReader(bytes.NewReader(head), strings.NewReader("x")))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if string(req.Spec) != "x" || !reflect.DeepEqual(req.Request, in) {
-		t.Errorf("request after round trip = %+v, want %+v", req.Request, in)
+	if string(data) != "x" || !reflect.DeepEqual(req, in) {
+		t.Errorf("request after round trip = %+v, want %+v", req, in)
 	}
+}
+
+// The source crosses to the child as raw bytes after a JSON head line (no
+// base64), and the snapshot and advice come back.
+func TestChildFramingRaw(t *testing.T) {
+	data := make([]byte, 3<<20)
+	for i := range data {
+		data[i] = byte(i * 7) // every byte value, newlines and NULs included
+	}
+	res, err := runner("echo").Parse(t.Context(), data, ingest.Request{Options: ingest.Options{HARParams: []string{"/users/{}"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(res.Snapshot, data) {
+		t.Errorf("snapshot differs from the source: %d bytes, want %d", len(res.Snapshot), len(data))
+	}
+	if len(res.Advice) != maxAdvice || res.Advice[0] != "hint [31m0" {
+		t.Errorf("advice = %d lines, first %q: want %d cleaned lines", len(res.Advice), res.Advice[0], maxAdvice)
+	}
+}
+
+// A size over the cap is refused from the head alone: the body is never read.
+func TestChildRejectsOverCap(t *testing.T) {
+	for _, size := range []int64{maxRequest + 1, -1} {
+		head := fmt.Sprintf("{\"request\":{},\"size\":%d}\n", size)
+		var out bytes.Buffer
+		code := ChildMain(io.MultiReader(strings.NewReader(head), poison{t}), &out)
+		if code == 0 || !strings.Contains(out.String(), "request too large") {
+			t.Errorf("size %d: code %d, output %q; want a refusal", size, code, out.String())
+		}
+	}
+}
+
+type poison struct{ t *testing.T }
+
+func (p poison) Read([]byte) (int, error) {
+	p.t.Error("the child read the body of an over-cap request")
+	return 0, io.EOF
 }
 
 // An SDL source parsed through the real child comes back as a GraphQL
@@ -329,7 +380,8 @@ func TestParseGraphQLSDLThroughChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := ingest.Options{Prefix: "gh", SelectionDepth: 1, MaxFields: 2}
-	got, err := runner("parse").Parse(t.Context(), data, ingest.Request{Options: opts})
+	gotRes, err := runner("parse").Parse(t.Context(), data, ingest.Request{Options: opts})
+	got := gotRes.Manifest
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -369,7 +421,8 @@ func TestParseGraphQLSDLThroughChild(t *testing.T) {
 	if !truncated(got) {
 		t.Error("MaxFields 2 truncated no selection: the caps did not reach Build")
 	}
-	def, err := runner("parse").Parse(t.Context(), data, ingest.Request{})
+	defRes, err := runner("parse").Parse(t.Context(), data, ingest.Request{})
+	def := defRes.Manifest
 	if err != nil {
 		t.Fatalf("Parse with default caps: %v", err)
 	}
@@ -381,7 +434,8 @@ func TestParseGraphQLSDLThroughChild(t *testing.T) {
 	// with only the depth cap matches the in-process build with it and
 	// differs from the default-caps result.
 	depthOnly := ingest.Options{SelectionDepth: 1}
-	dgot, err := runner("parse").Parse(t.Context(), data, ingest.Request{Options: depthOnly})
+	dgotRes, err := runner("parse").Parse(t.Context(), data, ingest.Request{Options: depthOnly})
+	dgot := dgotRes.Manifest
 	if err != nil {
 		t.Fatalf("Parse with SelectionDepth 1: %v", err)
 	}
@@ -416,7 +470,8 @@ type Query { user(id: ID!): User }
 // the child, never in the parent).
 func TestParseCarriesFormatAndResponseFields(t *testing.T) {
 	opts := ingest.Options{ResponseFields: map[string]map[string][]string{"default": {"query user": {"id"}}}}
-	m, err := runner("parse").Parse(t.Context(), []byte(userSDL), ingest.Request{Format: graphql.FormatSDL, Options: opts})
+	mRes, err := runner("parse").Parse(t.Context(), []byte(userSDL), ingest.Request{Format: graphql.FormatSDL, Options: opts})
+	m := mRes.Manifest
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}

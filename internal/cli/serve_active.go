@@ -118,10 +118,14 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 	if !errors.Is(err, os.ErrNotExist) {
 		logger.Info("re-parsing the spec snapshot", "reason", err.Error())
 	}
-	m, err = d.parse(ctx, data, cfg.ParseRequest())
+	res, err := d.parse(ctx, data, cfg.ParseRequest())
+	if harStale(err) {
+		return nil, harStaleError{name: cfg.Name, err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", snapPath, err)
 	}
+	m = res.Manifest
 	if err := config.WriteManifest(cachePath, key, m); err != nil {
 		logger.Warn("could not write the manifest cache; the next start will parse again", "error", err.Error())
 	}

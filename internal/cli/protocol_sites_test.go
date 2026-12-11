@@ -47,6 +47,7 @@ var protocolSites = map[string]struct {
 	"internal/tui/picker.go:Picker.buildGroups":             {Neutral: "display order only: sorts a tag group by REST path then method; non-REST keys tie on both and the stable sort keeps their manifest order"},
 	"internal/tui/sync.go:SyncScreen.body":                  {Neutral: "display only: Added rows show the badge and target from the injected Describe (the cli wires core.Describe, checked per protocol in core's registry); the OpKey method/path is only the fallback for an entry with no New tool, which curate.Diff never produces"},
 	"internal/tui/detail.go:Picker.detailBody":              {Neutral: "shows a REST tool's request body content type; other protocols have no body line"},
+	"internal/tui/picker_har.go:pathSegments":               {Neutral: "splits a HAR tool's OpKey path for its literal-segment review; HAR is a REST format, and a non-REST key's path is \"\", which has no segments"},
 }
 
 // protoFixtures is one tool per protocol in the P3 table, and whether this
@@ -120,9 +121,9 @@ func checkRefused(t *testing.T, site string, p model.Protocol, err error) {
 // fixtureParse returns a manifest of protocol p holding p's fixture tool, as
 // if the isolate child had parsed it.
 func fixtureParse(p model.Protocol) parseFunc {
-	return func(context.Context, []byte, core.LoadOptions) (*model.Manifest, error) {
-		return &model.Manifest{Protocol: p, Title: "pets", Endpoints: []string{"https://api.example.test"},
-			Tools: []model.Tool{protoFixtures[p].tool}}, nil
+	return func(context.Context, []byte, core.LoadOptions) (core.LoadResult, error) {
+		return core.LoadResult{Manifest: &model.Manifest{Protocol: p, Title: "pets", Endpoints: []string{"https://api.example.test"},
+			Tools: []model.Tool{protoFixtures[p].tool}}}, nil
 	}
 }
 
