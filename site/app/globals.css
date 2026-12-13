@@ -207,7 +207,7 @@ textarea.field { resize: vertical; line-height: 1.45; }
 .film-head p { grid-column: 8 / 13; }
 .film-frame { margin-top: clamp(2rem, 4vw, 3.5rem); overflow: clip; background: #1e1e2e; }
 .film-video { width: 100%; aspect-ratio: 1280 / 760; object-fit: cover; }
-.chapters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.chapters { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .chapters button { display: block; width: 100%; text-align: left; }
 .chapters img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: left top; background: #1e1e2e; transition: opacity var(--t-hover) ease, transform 400ms var(--ease-out); }
 .chapters span { display: block; margin-top: 0.6rem; font-size: var(--step-body); font-weight: 500; }
@@ -284,6 +284,7 @@ textarea.field { resize: vertical; line-height: 1.45; }
 /* ---------- tablet ---------- */
 @media (max-width: 64em) {
   .nav nav { display: none; }
+  .chapters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .nav .button { margin-left: auto; }
   .hero-copy { grid-column: 1 / 13; }
   .hero-lead { max-width: 40ch; }

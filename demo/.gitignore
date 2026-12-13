@@ -6,4 +6,6 @@ appdata/
 home/
 shot-*.png
 petstore.json
+users.graphql
+capture.har
 demo.mp4
