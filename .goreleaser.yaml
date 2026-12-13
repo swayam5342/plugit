@@ -63,6 +63,37 @@ signs:
       - ${artifact}
       - --yes
 
+homebrew_casks:
+  - name: plugit
+    repository:
+      owner: swayam5342
+      name: homebrew-tap
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    homepage: https://plugit.swayam.li/
+    description: Turn any API description into a curated, safe MCP server
+    license: Apache-2.0
+    skip_upload: auto # no upload for prereleases
+    # The binary isn't signed with an Apple Developer ID, so Gatekeeper
+    # would block its first run: drop the quarantine flag Homebrew's
+    # download sets. (Signing and notarizing would replace this.)
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/plugit"]
+          end
+
+scoops:
+  - name: plugit
+    repository:
+      owner: swayam5342
+      name: scoop-bucket
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    homepage: https://plugit.swayam.li/
+    description: Turn any API description into a curated, safe MCP server
+    license: Apache-2.0
+    skip_upload: auto
+
 release:
   github:
     owner: swayam5342

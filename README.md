@@ -59,6 +59,8 @@
 
 | Method | How |
 | :--- | :--- |
+| **Homebrew** (macOS, Linux) | `brew install --cask swayam5342/tap/plugit` |
+| **Scoop** (Windows) | `scoop bucket add swayam5342 https://github.com/swayam5342/scoop-bucket` then `scoop install swayam5342/plugit` |
 | **Go** | `go install github.com/swayam5342/plugit/cmd/plugit@latest` |
 | **Prebuilt binary** | Download the archive for your platform from the [latest release](https://github.com/swayam5342/plugit/releases/latest) and put `plugit` on your `PATH`. Builds exist for Windows, macOS and Linux on amd64 and arm64. |
 
