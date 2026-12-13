@@ -24,12 +24,12 @@ const favicon =
 export const metadata = {
   // Where the site is hosted, for absolute share-image URLs.
   metadataBase: new URL(SITE_URL),
-  title: 'PlugIt: plug any REST API into your AI',
+  title: 'PlugIt: plug any API into your AI',
   description:
-    'PlugIt turns an OpenAPI, Swagger or Postman spec into curated, safe MCP tools for Claude, Codex, Cursor and VS Code. One local binary, no accounts, no telemetry.',
+    'PlugIt turns an OpenAPI, Swagger or Postman spec, a GraphQL schema or a HAR capture into curated, safe MCP tools for Claude, Codex, Cursor and VS Code. One local binary, no accounts, no telemetry.',
   openGraph: {
-    title: 'PlugIt: plug any REST API into your AI',
-    description: 'Turn any REST API into a curated, safe MCP server from your terminal.',
+    title: 'PlugIt: plug any API into your AI',
+    description: 'Turn any REST or GraphQL API into a curated, safe MCP server from your terminal.',
     images: [`${base}/media/still-picker.jpg`],
   },
   icons: {
