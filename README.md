@@ -4,9 +4,9 @@
 
 # PlugIt
 
-**Plug any REST API into your AI.**
+**Plug any API into your AI.**
 
-`plugit` turns an OpenAPI 3.0/3.1, Swagger 2.0 or Postman v2 spec into a curated, safe [MCP](https://modelcontextprotocol.io) server. You pick and polish the tools in a terminal UI, and PlugIt serves them over stdio to Claude Desktop, Claude Code, OpenAI Codex, Cursor, VS Code (GitHub Copilot), Windsurf, Gemini CLI, LM Studio and any other MCP client.
+`plugit` turns an OpenAPI 3.0/3.1, Swagger 2.0 or Postman v2 spec, a GraphQL schema (SDL, an introspection result or a live endpoint) or a HAR browser capture into a curated, safe [MCP](https://modelcontextprotocol.io) server. You pick and polish the tools in a terminal UI, and PlugIt serves them over stdio to Claude Desktop, Claude Code, OpenAI Codex, Cursor, VS Code (GitHub Copilot), Windsurf, Gemini CLI, LM Studio and any other MCP client.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/swayam5342/plugit/ci.yml?style=flat-square&logo=github&logoColor=white&label=CI&labelColor=0d3a55&color=4cb3f0)](https://github.com/swayam5342/plugit/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/swayam5342/plugit?style=flat-square&logo=github&logoColor=white&labelColor=0d3a55&color=4cb3f0)](https://github.com/swayam5342/plugit/releases/latest)
@@ -99,7 +99,7 @@ Restart the client, and ask Claude to "find available pets using petstore".
 | :--- | :--- |
 | `--tags`, `--methods`, `--paths` | Narrow big APIs (`--paths` takes a prefix or glob). |
 | `--header "X-Api-Key=env:PETS_KEY"` | Pass a credential as a reference, never a value: set `"env": {"PETS_KEY": "…"}` in the client config, or use `keyring:service/key`. |
-| `--base-url` | Required whenever a credential is set, so a spec can't point your key at another host. |
+| `--endpoint` | Required whenever a credential is set, so a spec can't point your key at another host. |
 
 <br>
 
@@ -118,7 +118,7 @@ plugit install github --client codex,vscode # or name them
 Already have a working `plugit run` command line? Turn it into a saved config:
 
 ```sh
-plugit add pets https://petstore.swagger.io/v2/swagger.json --from-run --tags pet --base-url https://petstore.swagger.io/v2
+plugit add pets https://petstore.swagger.io/v2/swagger.json --from-run --tags pet --endpoint https://petstore.swagger.io/v2
 ```
 
 ### Supported clients
