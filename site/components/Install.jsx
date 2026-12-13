@@ -6,7 +6,10 @@ const DEFAULT_SPEC = 'https://petstore3.swagger.io/api/v3/openapi.json';
 const MAX_LEN = 2048;
 const SKIP = new Set(['www', 'api', 'docs', 'developer', 'developers', 'raw', 'com', 'io', 'org', 'net', 'dev', 'app', 'co']);
 // A local spec path: plain characters only, ending in a spec extension.
-const PATH_OK = /^[A-Za-z0-9 _.~()+\-/\\:]+\.(json|ya?ml)$/i;
+const EXT = /\.(json|ya?ml|graphqls?|gql|har)$/i;
+const PATH_OK = /^[A-Za-z0-9 _.~()+\-/\\:]+$/;
+// A URL ending in /graphql is a live endpoint: plugit fetches its schema by introspection.
+const GQL_ENDPOINT = /\/graphql\/?$/i;
 
 // Checks what was typed. Returns { spec } with a safe, normalised value, or { error }.
 export function check(raw) {
@@ -26,6 +29,9 @@ export function check(raw) {
     if (!u.hostname || !(u.hostname.includes('.') || u.hostname === 'localhost' || u.hostname.startsWith('['))) {
       return { error: 'That URL has no proper host name.' };
     }
+    if (GQL_ENDPOINT.test(u.pathname) && (u.search || u.hash)) {
+      return { error: 'A GraphQL endpoint URL can’t have a ?query or #fragment: plugit refuses one.' };
+    }
     if (u.username || u.password) {
       return { error: 'Leave the credentials out of the URL: plugit asks for the key separately and keeps it in your keyring.' };
     }
@@ -36,7 +42,7 @@ export function check(raw) {
   if (/^[a-z][a-z0-9+.-]*:(?![\\/])/i.test(s) && !/^[a-z]:[\\/]/i.test(s)) {
     return { error: 'Use an http or https URL, or a path to a spec file.' };
   }
-  if (!/\.(json|ya?ml)$/i.test(s)) return { error: 'A spec file ends in .json, .yaml or .yml (Postman collections are .json).' };
+  if (!EXT.test(s)) return { error: 'A spec file ends in .json, .yaml, .yml, .graphql or .har.' };
   if (!PATH_OK.test(s)) return { error: 'Use a plain file path: letters, digits, spaces and . _ - / \\ : ~ ( ) +' };
   return { spec: s };
 }
@@ -49,7 +55,7 @@ function nameFor(spec) {
     words = u.hostname.split('.').filter((w) => !SKIP.has(w));
   } catch {
     const base = spec.split(/[\\/]/).pop() || '';
-    words = [base.replace(/\.(json|ya?ml)$/i, '')];
+    words = [base.replace(EXT, '')];
   }
   const name = (words[0] || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
   return name || 'my-api';
@@ -62,7 +68,13 @@ function quote(s) {
 }
 
 function commands(spec, name) {
-  return `go install github.com/swayam5342/plugit/cmd/plugit@latest\nplugit add ${name} ${quote(spec)}\nplugit install ${name}`;
+  let extra = '';
+  try {
+    if (GQL_ENDPOINT.test(new URL(spec).pathname)) extra = ' --introspect';
+  } catch { /* a file path */ }
+  // A schema file names no server, so plugit needs the endpoint to pin.
+  if (/\.(graphqls?|gql)$/i.test(spec)) extra = ' --endpoint https://api.example.com/graphql  # your API’s GraphQL URL';
+  return `go install github.com/swayam5342/plugit/cmd/plugit@latest\nplugit add ${name} ${quote(spec)}${extra}\nplugit install ${name}`;
 }
 
 // A sentence with a blank: type the spec, read the commands. Nothing leaves the page.
@@ -124,7 +136,7 @@ export default function Install() {
             rows={1}
             maxLength={MAX_LEN}
             placeholder="your spec URL"
-            aria-label="Your API's spec: an https URL or a path to a .json or .yaml file"
+            aria-label="Your API's spec: an https URL, a GraphQL endpoint, or a path to a .json, .yaml, .graphql or .har file"
             aria-invalid={error ? 'true' : undefined}
             aria-describedby="spec-help"
             spellCheck={false}
@@ -135,7 +147,7 @@ export default function Install() {
           <span aria-hidden="true">in</span>
         </div>
         <p id="spec-help" className={error ? 'blank-error' : 'blank-hint'} aria-live="polite">
-          {error || 'An https URL, or a path to a .json or .yaml file.'}
+          {error || 'An https URL or GraphQL endpoint, or a path to a .json, .yaml, .graphql or .har file.'}
         </p>
         <div className="blank-row">
           <button className="button" type="submit">Write my commands</button>

@@ -10,6 +10,7 @@ const LINKS = [
   ['README', `${REPO}#readme`],
   ['GitHub', REPO],
   ['Releases', `${REPO}/releases`],
+  ['Go library: plugit-core', 'https://core.plugit.swayam.li/'],
   ['Security policy', `${REPO}/blob/main/SECURITY.md`],
   ['Report an issue', `${REPO}/issues`],
   ['Apache-2.0 licence', `${REPO}/blob/main/LICENSE`],

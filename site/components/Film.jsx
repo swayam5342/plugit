@@ -5,11 +5,13 @@ import { asset } from '@/lib';
 
 // The real vhs recording, with its moments as chapters that seek the video.
 const CHAPTERS = [
-  { at: 2.6, still: 'still-picker.jpg', label: 'Pick the tools', alt: "The picker with Petstore's tools grouped by tag" },
-  { at: 4.5, still: 'still-detail.jpg', label: 'Inspect one', alt: 'The tool detail for findPetsByStatus' },
-  { at: 10.5, still: 'still-try.jpg', label: 'Call it', alt: 'A real call with the response filtered to three fields' },
-  { at: 14.5, still: 'still-chooser.jpg', label: 'Choose a client', alt: 'The client chooser listing eight MCP clients' },
-  { at: 18.6, still: 'still-install.jpg', label: 'Installed', alt: 'The install diff, with a backup made first' },
+  { at: 3.9, still: 'still-picker.jpg', label: 'Pick the tools', alt: "The picker with Petstore's tools grouped by tag" },
+  { at: 9.0, still: 'still-detail.jpg', label: 'Inspect one', alt: 'The tool detail for findPetsByStatus' },
+  { at: 22.2, still: 'still-try.jpg', label: 'Call it', alt: 'A real call with the response filtered to three fields' },
+  { at: 26.9, still: 'still-chooser.jpg', label: 'Choose a client', alt: 'The client chooser listing eight MCP clients' },
+  { at: 30.6, still: 'still-install.jpg', label: 'Installed', alt: 'The install diff, with a backup made first' },
+  { at: 37.2, still: 'still-graphql.jpg', label: 'A GraphQL schema', alt: "The picker with a GraphQL schema's queries selected and its mutations held back in read-only" },
+  { at: 41.8, still: 'still-har.jpg', label: 'A HAR capture', alt: 'The picker with REST tools templated from a browser capture, such as GET /users/{users_id}' },
 ];
 
 export default function Film() {
@@ -40,10 +42,11 @@ export default function Film() {
   return (
     <section className="film wrap" id="film" aria-labelledby="film-title">
       <div className="film-head">
-        <h2 id="film-title" className="head" data-reveal>Twenty seconds, start to finish</h2>
+        <h2 id="film-title" className="head" data-reveal>Under a minute, start to finish</h2>
         <p data-reveal>
           Adding the Petstore API, inspecting a tool, keeping three response fields, linting, one real call, then
-          installing into Claude Desktop. Recorded in a terminal, not mocked up.
+          installing into Claude Desktop. Then a GraphQL schema and a browser capture in the same picker. Recorded in
+          a terminal, not mocked up.
         </p>
       </div>
       <figure className="film-frame">

@@ -38,8 +38,9 @@ export default function Home() {
               <span className="line"><span data-line style={{ '--i': 1 }}>into your AI</span></span>
             </h1>
             <p className="hero-lead" data-rise style={{ '--i': 3 }}>
-              PlugIt turns an OpenAPI, Swagger or Postman spec into tools for Claude, Codex, Cursor and
-              VS Code. You pick the tools; it keeps your keys and your API safe.
+              PlugIt turns an OpenAPI, Swagger or Postman spec, a GraphQL schema or a browser capture
+              into tools for Claude, Codex, Cursor and VS Code. You pick the tools; it keeps your keys
+              and your API safe.
             </p>
             <div className="hero-actions" data-rise style={{ '--i': 4 }}>
               <a className="button" href="#install">Install plugit</a>
