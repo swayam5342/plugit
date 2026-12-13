@@ -29,6 +29,9 @@ export function check(raw) {
     if (!u.hostname || !(u.hostname.includes('.') || u.hostname === 'localhost' || u.hostname.startsWith('['))) {
       return { error: 'That URL has no proper host name.' };
     }
+    if (GQL_ENDPOINT.test(u.pathname) && (u.search || u.hash)) {
+      return { error: 'A GraphQL endpoint URL can’t have a ?query or #fragment: plugit refuses one.' };
+    }
     if (u.username || u.password) {
       return { error: 'Leave the credentials out of the URL: plugit asks for the key separately and keeps it in your keyring.' };
     }
@@ -65,9 +68,13 @@ function quote(s) {
 }
 
 function commands(spec, name) {
-  let gql = false;
-  try { gql = GQL_ENDPOINT.test(new URL(spec).pathname); } catch { /* a file path */ }
-  return `go install github.com/swayam5342/plugit/cmd/plugit@latest\nplugit add ${name} ${quote(spec)}${gql ? ' --introspect' : ''}\nplugit install ${name}`;
+  let extra = '';
+  try {
+    if (GQL_ENDPOINT.test(new URL(spec).pathname)) extra = ' --introspect';
+  } catch { /* a file path */ }
+  // A schema file names no server, so plugit needs the endpoint to pin.
+  if (/\.(graphqls?|gql)$/i.test(spec)) extra = ' --endpoint https://api.example.com/graphql  # your API’s GraphQL URL';
+  return `go install github.com/swayam5342/plugit/cmd/plugit@latest\nplugit add ${name} ${quote(spec)}${extra}\nplugit install ${name}`;
 }
 
 // A sentence with a blank: type the spec, read the commands. Nothing leaves the page.
