@@ -111,7 +111,8 @@ Restart the client, and ask Claude to "find available pets using petstore".
 plugit add github --prefix gh https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
 #   confirm the base URL to pin, then pick tools in the terminal UI:
 #   space toggle · / filter · r rename · e describe · p tool policy · m API mode · s save
-plugit auth github                          # store the token in the OS keyring (hidden input)
+plugit auth github                          # store the token in the OS keyring (hidden input), sent as Authorization: Bearer
+                                            #   (an API-key header instead: plugit auth <name> --header X-Api-Key)
 plugit try github "GET /repos/{owner}/{repo}/issues" --arg owner=me --arg repo=x   # one test call, secrets redacted
 plugit install github                       # pick clients from a list (detected ones are marked)
 plugit install github --client codex,vscode # or name them
