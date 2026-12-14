@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	core "github.com/swayam5342/plugit-core"
 	"github.com/swayam5342/plugit-core/model"
 	"github.com/swayam5342/plugit/internal/config"
 )
@@ -157,6 +158,27 @@ func TestPickerGroupToggle(t *testing.T) {
 	press(p, "enter")
 	if strings.Contains(view(p), "pp_listPets") {
 		t.Errorf("collapsed group still shows its tools:\n%s", view(p))
+	}
+}
+
+// Selecting many tools at once (a group, a or n) recomputes once, not once
+// per tool: per-tool recomputes froze the picker for seconds on GitHub's spec.
+func TestPickerBulkSelectRecomputesOnce(t *testing.T) {
+	lints := 0
+	p := NewPicker(PickerInput{API: "pets", Tools: testTools(), Prefix: "pp", Mode: "read-only",
+		Selected: config.Toolset{Tools: map[string]config.ToolOverride{}},
+		Lint:     func(config.Toolset) []core.Finding { lints++; return nil }})
+	p.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	moveTo(t, p, "▾ pets")
+	for _, k := range []string{"space", "space", "a", "n"} {
+		before := lints
+		press(p, k)
+		if got := lints - before; got != 1 {
+			t.Errorf("%s: %d recomputes, want 1", k, got)
+		}
+	}
+	if ts, _ := p.Result(); len(ts.Tools) != 0 {
+		t.Errorf("n left %v selected", selectedKeys(ts))
 	}
 }
 
