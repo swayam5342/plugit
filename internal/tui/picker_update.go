@@ -90,7 +90,7 @@ func (p *Picker) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		if r.kind == rowGroup {
 			p.toggleGroup(r.group)
 		} else {
-			p.setSelected(p.tools[r.tool].Key, !p.selected[p.tools[r.tool].Key])
+			p.setSelected(!p.selected[p.tools[r.tool].Key], p.tools[r.tool].Key)
 		}
 	case "enter":
 		if !ok {
@@ -100,14 +100,16 @@ func (p *Picker) updateList(msg tea.KeyPressMsg) tea.Cmd {
 			p.collapsed[r.group] = !p.collapsed[r.group]
 			p.rebuild()
 		} else {
-			p.setSelected(p.tools[r.tool].Key, !p.selected[p.tools[r.tool].Key])
+			p.setSelected(!p.selected[p.tools[r.tool].Key], p.tools[r.tool].Key)
 		}
 	case "a", "n":
+		var keys []model.OpKey
 		for _, rr := range p.rows {
 			if rr.kind == rowTool {
-				p.setSelected(p.tools[rr.tool].Key, msg.String() == "a")
+				keys = append(keys, p.tools[rr.tool].Key)
 			}
 		}
+		p.setSelected(msg.String() == "a", keys...)
 	case "/":
 		p.startInput(modeFilter, "/ ", p.filter)
 	case "esc":
@@ -191,22 +193,28 @@ func (p *Picker) toggleGroup(gi int) {
 			all = all && p.selected[k]
 		}
 	}
-	for _, k := range visible {
-		p.setSelected(k, !all)
-	}
+	p.setSelected(!all, visible...)
 }
 
-func (p *Picker) setSelected(k model.OpKey, on bool) {
-	if p.selected[k] == on {
-		return
+// setSelected selects or clears keys, then recomputes once for the batch:
+// recompute selects, lints and estimates the whole selection.
+func (p *Picker) setSelected(on bool, keys ...model.OpKey) {
+	changed := false
+	for _, k := range keys {
+		if p.selected[k] == on {
+			continue
+		}
+		if on {
+			p.selected[k] = true
+		} else {
+			delete(p.selected, k)
+		}
+		changed = true
 	}
-	if on {
-		p.selected[k] = true
-	} else {
-		delete(p.selected, k)
+	if changed {
+		p.dirty = true
+		p.recompute()
 	}
-	p.dirty = true
-	p.recompute()
 }
 
 // setOverride stores an override; editing a tool selects it.
