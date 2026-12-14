@@ -44,7 +44,7 @@ stdin when it is not a terminal. For env: secrets, set the variable in the MCP
 client's env block instead.
 
 If the API has no credential yet (auth.type none), plugit auth sets one up in
-its plugit.yaml, stored in keyring:plugit/<name>: sent as
+its plugit.yaml, stored in keyring:plugit/api-<name>: sent as
 "Authorization: Bearer <token>", or in the header --header names
 (e.g. --header X-Api-Key).
 
@@ -100,7 +100,7 @@ func authAPI(ctx context.Context, p config.Paths, name, header string, d authDep
 		return fmt.Errorf("auth.secret: %w", err)
 	}
 	if ref.Scheme != secrets.Keyring {
-		return fmt.Errorf("auth.secret is %s, so there is nothing to store: set %s in the MCP client's env block, or change auth.secret to keyring:plugit/%s", ref, ref.Var, name)
+		return fmt.Errorf("auth.secret is %s, so there is nothing to store: set %s in the MCP client's env block, or change auth.secret to %s", ref, ref.Var, apiSecretRef(name))
 	}
 	hint := ""
 	if cfg.Auth.Type == config.AuthBasic {
@@ -116,9 +116,14 @@ func authAPI(ctx context.Context, p config.Paths, name, header string, d authDep
 	return err
 }
 
+// apiSecretRef is where plugit auth keeps an API's credential. The "api-"
+// prefix keeps it apart from OAuth refresh tokens (plugit/oauth-refresh-<api>):
+// an API named oauth-refresh-pets must not overwrite the token of API pets.
+func apiSecretRef(name string) string { return "keyring:plugit/api-" + name }
+
 // newKeyringAuth is the auth block plugit auth sets up for an API with none.
 func newKeyringAuth(name, header string) (config.Auth, error) {
-	ref := "keyring:plugit/" + name
+	ref := apiSecretRef(name)
 	if _, err := secrets.ParseSecretRef(ref); err != nil {
 		return config.Auth{}, fmt.Errorf("auth.secret: %w", err)
 	}

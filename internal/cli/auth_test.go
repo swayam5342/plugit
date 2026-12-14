@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/swayam5342/plugit/internal/config"
+	"github.com/swayam5342/plugit/internal/oauthstore"
 )
 
 type fakeKeyring struct {
@@ -108,14 +109,14 @@ func TestAuthInputCap(t *testing.T) {
 }
 
 // An API added without a credential gets one from plugit auth: bearer by
-// default, or the header --header names, always in keyring:plugit/<name>.
+// default, or the header --header names, always in keyring:plugit/api-<name>.
 func TestAuthSetsUpMissingAuth(t *testing.T) {
 	cases := map[string]struct {
 		header string
 		want   config.Auth
 	}{
-		"bearer by default": {"", config.Auth{Type: config.AuthBearer, Secret: "keyring:plugit/pets"}},
-		"named header":      {"X-Api-Key", config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: "keyring:plugit/pets"}},
+		"bearer by default": {"", config.Auth{Type: config.AuthBearer, Secret: "keyring:plugit/api-pets"}},
+		"named header":      {"X-Api-Key", config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: "keyring:plugit/api-pets"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -126,7 +127,7 @@ func TestAuthSetsUpMissingAuth(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if kr.items["plugit/pets"] != runSecret {
+			if kr.items["plugit/api-pets"] != runSecret {
 				t.Errorf("keyring = %v", kr.items)
 			}
 			cfg, err := config.LoadAPI(p, "pets")
@@ -174,5 +175,23 @@ func TestAuthSetupRejects(t *testing.T) {
 				t.Errorf("plugit.yaml changed despite the error: %+v", after.Auth)
 			}
 		})
+	}
+}
+
+// A credential plugit auth sets up never lands in another API's OAuth
+// refresh-token item, whatever the API is called.
+func TestAuthSetupKeyAvoidsOAuthRefreshTokens(t *testing.T) {
+	for _, name := range []string{"pets", "oauth-refresh-pets", "oauth-refresh-", "api-pets"} {
+		for _, header := range []string{"", "X-Api-Key"} {
+			a, err := newKeyringAuth(name, header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, other := range []string{"pets", name, strings.TrimPrefix(name, "oauth-refresh-")} {
+				if a.Secret == oauthstore.RefreshTokenRef(other) {
+					t.Errorf("API %q (header %q) set up in %s, the refresh token of API %q", name, header, a.Secret, other)
+				}
+			}
+		}
 	}
 }
