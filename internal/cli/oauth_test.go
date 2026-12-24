@@ -140,7 +140,7 @@ func TestOAuthDeviceFlow(t *testing.T) {
 	p := w.setup(t, fmt.Sprintf(`{type: oauth2, flow: device_code, token_url: %q, device_url: %q, client_id: pets-cli, scopes: [read]}`, w.auth.URL+"/token", w.auth.URL+"/device"))
 	kr := &fakeKeyring{}
 	var out bytes.Buffer
-	err := authAPI(t.Context(), p, "pets", "", authDeps{in: strings.NewReader(""), out: &out, errOut: &bytes.Buffer{}, keyring: kr,
+	err := authAPI(t.Context(), p, "pets", authFlags{}, authDeps{in: strings.NewReader(""), out: &out, errOut: &bytes.Buffer{}, keyring: kr,
 		resolver: &secrets.Resolver{Keyring: kr}, sleep: func(context.Context, time.Duration) error { return nil }})
 	if err != nil {
 		t.Fatalf("auth: %v\n%s", err, out.String())
@@ -186,14 +186,14 @@ func TestAuthClientCredentialsVerifies(t *testing.T) {
 	p := w.setup(t, fmt.Sprintf(`{type: oauth2, flow: client_credentials, token_url: %q, client_id: pets-client, secret: "keyring:plugit/pets-client"}`, w.auth.URL+"/token"))
 	kr := &fakeKeyring{}
 	var out bytes.Buffer
-	err := authAPI(t.Context(), p, "pets", "", authDeps{in: strings.NewReader(oauthClientSecret + "\n"), out: &out, errOut: &bytes.Buffer{}, keyring: kr,
+	err := authAPI(t.Context(), p, "pets", authFlags{}, authDeps{in: strings.NewReader(oauthClientSecret + "\n"), out: &out, errOut: &bytes.Buffer{}, keyring: kr,
 		resolver: &secrets.Resolver{Keyring: kr}})
 	if err != nil || kr.items["plugit/pets-client"] != oauthClientSecret || !strings.Contains(out.String(), "access token") {
 		t.Errorf("err=%v items=%v out=%s", err, kr.items, out.String())
 	}
 
 	kr = &fakeKeyring{}
-	err = authAPI(t.Context(), p, "pets", "", authDeps{in: strings.NewReader("wrong-secret\n"), out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, keyring: kr,
+	err = authAPI(t.Context(), p, "pets", authFlags{}, authDeps{in: strings.NewReader("wrong-secret\n"), out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, keyring: kr,
 		resolver: &secrets.Resolver{Keyring: kr}})
 	if err == nil || !strings.Contains(err.Error(), "invalid_client") || strings.Contains(err.Error(), "wrong-secret") {
 		t.Errorf("err = %v", err)

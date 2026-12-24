@@ -44,7 +44,7 @@ func TestAuthStoresKeyringSecret(t *testing.T) {
 	p := setupAuthAPI(t, "auth: {type: bearer, secret: 'keyring:plugit/pets'}")
 	kr := &fakeKeyring{}
 	var out, errOut bytes.Buffer
-	err := authAPI(t.Context(), p, "pets", "", authDeps{in: strings.NewReader(runSecret + "\r\n"), out: &out, errOut: &errOut, keyring: kr})
+	err := authAPI(t.Context(), p, "pets", authFlags{}, authDeps{in: strings.NewReader(runSecret + "\r\n"), out: &out, errOut: &errOut, keyring: kr})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestAuthRejects(t *testing.T) {
 				kr = &fakeKeyring{}
 			}
 			var out, errOut bytes.Buffer
-			err := authAPI(t.Context(), p, "pets", "", authDeps{in: strings.NewReader(tc.input), out: &out, errOut: &errOut, keyring: kr})
+			err := authAPI(t.Context(), p, "pets", authFlags{}, authDeps{in: strings.NewReader(tc.input), out: &out, errOut: &errOut, keyring: kr})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want mention of %q", err, tc.want)
 			}
@@ -102,39 +102,45 @@ func TestAuthRejects(t *testing.T) {
 func TestAuthInputCap(t *testing.T) {
 	p := setupAuthAPI(t, "auth: {type: bearer, secret: 'keyring:plugit/pets'}")
 	kr := &fakeKeyring{}
-	err := authAPI(t.Context(), p, "pets", "", authDeps{in: strings.NewReader(strings.Repeat("a", maxSecretBytes+10)), out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, keyring: kr})
+	err := authAPI(t.Context(), p, "pets", authFlags{}, authDeps{in: strings.NewReader(strings.Repeat("a", maxSecretBytes+10)), out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, keyring: kr})
 	if err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 // An API added without a credential gets one from plugit auth: bearer by
-// default, or the header --header names, always in keyring:plugit/api-<name>.
+// default, or the type --type names, always in keyring:plugit/api-<name>.
 func TestAuthSetsUpMissingAuth(t *testing.T) {
+	const ref = "keyring:plugit/api-pets"
 	cases := map[string]struct {
-		header string
-		want   config.Auth
+		flags authFlags
+		input string
+		want  config.Auth
 	}{
-		"bearer by default": {"", config.Auth{Type: config.AuthBearer, Secret: "keyring:plugit/api-pets"}},
-		"named header":      {"X-Api-Key", config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: "keyring:plugit/api-pets"}},
+		"bearer by default":  {authFlags{}, runSecret, config.Auth{Type: config.AuthBearer, Secret: ref}},
+		"named header":       {authFlags{header: "X-Api-Key"}, runSecret, config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: ref}},
+		"type header":        {authFlags{typ: "header", header: "X-Api-Key"}, runSecret, config.Auth{Type: config.AuthHeader, Header: "X-Api-Key", Secret: ref}},
+		"type query":         {authFlags{typ: "query", param: "api_key"}, runSecret, config.Auth{Type: config.AuthQuery, Param: "api_key", Secret: ref}},
+		"type basic":         {authFlags{typ: "basic"}, "user:" + runSecret, config.Auth{Type: config.AuthBasic, Secret: ref}},
+		"type bearer stated": {authFlags{typ: "bearer"}, runSecret, config.Auth{Type: config.AuthBearer, Secret: ref}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			p := setupAuthAPI(t, "auth: {type: none}")
 			kr := &fakeKeyring{}
 			var out, errOut bytes.Buffer
-			err := authAPI(t.Context(), p, "pets", tc.header, authDeps{in: strings.NewReader(runSecret + "\n"), out: &out, errOut: &errOut, keyring: kr})
+			err := authAPI(t.Context(), p, "pets", tc.flags, authDeps{in: strings.NewReader(tc.input + "\n"), out: &out, errOut: &errOut, keyring: kr})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if kr.items["plugit/api-pets"] != runSecret {
+			if kr.items["plugit/api-pets"] != tc.input {
 				t.Errorf("keyring = %v", kr.items)
 			}
 			cfg, err := config.LoadAPI(p, "pets")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Auth.Type != tc.want.Type || cfg.Auth.Header != tc.want.Header || cfg.Auth.Secret != tc.want.Secret {
+			if cfg.Auth.Type != tc.want.Type || cfg.Auth.Header != tc.want.Header || cfg.Auth.Param != tc.want.Param || cfg.Auth.Secret != tc.want.Secret {
 				t.Errorf("auth = %+v, want %+v", cfg.Auth, tc.want)
 			}
 			if strings.Contains(out.String()+errOut.String(), runSecret) {
@@ -146,13 +152,24 @@ func TestAuthSetsUpMissingAuth(t *testing.T) {
 
 // Setting up auth fails closed: nothing is stored and plugit.yaml keeps no auth.
 func TestAuthSetupRejects(t *testing.T) {
+	const https, none = "https://pets.example.test", "auth: {type: none}"
 	cases := map[string]struct {
-		endpoint, auth, header, input, want string
+		endpoint, auth string
+		flags          authFlags
+		input, want    string
 	}{
-		"header when auth exists": {"https://pets.example.test", "auth: {type: bearer, secret: 'keyring:plugit/pets'}", "X-Api-Key", runSecret + "\n", "already"},
-		"forbidden header":        {"https://pets.example.test", "auth: {type: none}", "Cookie", runSecret + "\n", "auth.header"},
-		"plain http endpoint":     {"http://pets.example.test", "auth: {type: none}", "", runSecret + "\n", "http"},
-		"empty input":             {"https://pets.example.test", "auth: {type: none}", "", "\n", "empty"},
+		"header when auth exists":  {https, "auth: {type: bearer, secret: 'keyring:plugit/pets'}", authFlags{header: "X-Api-Key"}, runSecret + "\n", "already"},
+		"type when auth exists":    {https, "auth: {type: bearer, secret: 'keyring:plugit/pets'}", authFlags{typ: "basic"}, runSecret + "\n", "already"},
+		"forbidden header":         {https, none, authFlags{header: "Cookie"}, runSecret + "\n", "auth.header"},
+		"invalid header name":      {https, none, authFlags{header: "X Api\r\nKey"}, runSecret + "\n", "auth.header"},
+		"plain http endpoint":      {"http://pets.example.test", none, authFlags{}, runSecret + "\n", "http"},
+		"empty input":              {https, none, authFlags{}, "\n", "empty"},
+		"query without param":      {https, none, authFlags{typ: "query"}, runSecret + "\n", "--param"},
+		"header type without name": {https, none, authFlags{typ: "header"}, runSecret + "\n", "--header"},
+		"param with bearer":        {https, none, authFlags{typ: "bearer", param: "api_key"}, runSecret + "\n", "--param"},
+		"header with query":        {https, none, authFlags{typ: "query", param: "k", header: "X-Api-Key"}, runSecret + "\n", "--header"},
+		"oauth2 is not a flag":     {https, none, authFlags{typ: "oauth2"}, runSecret + "\n", "bearer, basic, header or query"},
+		"basic without colon":      {https, none, authFlags{typ: "basic"}, runSecret + "\n", "user:password"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -164,14 +181,14 @@ func TestAuthSetupRejects(t *testing.T) {
 				t.Fatal(err)
 			}
 			kr := &fakeKeyring{}
-			err := authAPI(t.Context(), p, "pets", tc.header, authDeps{in: strings.NewReader(tc.input), out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, keyring: kr})
+			err := authAPI(t.Context(), p, "pets", tc.flags, authDeps{in: strings.NewReader(tc.input), out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, keyring: kr})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want mention of %q", err, tc.want)
 			}
 			if len(kr.items) != 0 {
 				t.Errorf("stored despite the error: %v", kr.items)
 			}
-			if after, _ := config.LoadAPI(p, "pets"); after != nil && tc.auth == "auth: {type: none}" && after.Auth.Type != config.AuthNone {
+			if after, _ := config.LoadAPI(p, "pets"); after != nil && tc.auth == none && after.Auth.Type != config.AuthNone {
 				t.Errorf("plugit.yaml changed despite the error: %+v", after.Auth)
 			}
 		})
@@ -183,7 +200,7 @@ func TestAuthSetupRejects(t *testing.T) {
 func TestAuthSetupKeyAvoidsOAuthRefreshTokens(t *testing.T) {
 	for _, name := range []string{"pets", "oauth-refresh-pets", "oauth-refresh-", "api-pets"} {
 		for _, header := range []string{"", "X-Api-Key"} {
-			a, err := newKeyringAuth(name, header)
+			a, err := newKeyringAuth(name, authFlags{header: header})
 			if err != nil {
 				t.Fatal(err)
 			}

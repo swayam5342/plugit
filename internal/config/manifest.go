@@ -156,6 +156,26 @@ func ReadManifest(path string, key CacheKey) (*model.Manifest, error) {
 	return f.Manifest, nil
 }
 
+// ReadManifestAuth returns the spec's auth suggestions from an API's
+// manifest cache, whatever build or snapshot it was made for, or nil when it
+// can't be read or has none (a cache from before plugit-core v0.2.0). They
+// only suggest how a credential is sent, and each needs the user's yes.
+func ReadManifestAuth(path string) []model.AuthScheme {
+	data, err := readCapped(path, MaxManifestBytes)
+	if err != nil {
+		return nil
+	}
+	var f struct {
+		Manifest struct {
+			Auth []model.AuthScheme `json:"auth"`
+		} `json:"manifest"`
+	}
+	if json.Unmarshal(data, &f) != nil {
+		return nil
+	}
+	return f.Manifest.Auth
+}
+
 // ReadSnapshot reads spec.snapshot.json and returns it with its sha256.
 func ReadSnapshot(path string) (data []byte, sha256Hex string, err error) {
 	data, err = readCapped(path, MaxSnapshotBytes)
