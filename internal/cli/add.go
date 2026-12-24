@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	core "github.com/swayam5342/plugit-core"
 	"github.com/swayam5342/plugit-core/model"
@@ -49,9 +50,13 @@ type addDeps struct {
 	stderr  io.Writer
 	confirm func(string) (bool, error)
 	ask     func(string) (string, error) // a line of text on the terminal; nil without one
-	parse   parseFunc
-	pick    func(context.Context, pickInput) (pickResult, error)
-	info    BuildInfo
+	// readHidden and keyring store a credential set up from the spec's auth
+	// (nil: left to plugit auth).
+	readHidden func() ([]byte, error)
+	keyring    keyringSetter
+	parse      parseFunc
+	pick       func(context.Context, pickInput) (pickResult, error)
+	info       BuildInfo
 	// resolver resolves the credential for --introspect (nil: the real
 	// environment and keyring).
 	resolver *secrets.Resolver
@@ -113,6 +118,10 @@ the credential) instead of reading a schema file.`,
 			}
 			if d.confirm != nil {
 				d.pick = runPicker
+			}
+			if f, ok := cmd.InOrStdin().(*os.File); ok && d.ask != nil {
+				d.readHidden = func() ([]byte, error) { return term.ReadPassword(int(f.Fd())) } // #nosec G115 -- a file descriptor fits in int
+				d.keyring = secrets.OSKeyring{}
 			}
 			return addAPI(cmd.Context(), s, d)
 		},
@@ -243,6 +252,14 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	}
 	cfg.Network.MaxResponseBytes = config.DefaultMaxResponseBytes
 	cfg.Log.Args = config.LogArgsRedacted
+	fromSpec := false
+	if cfg.Auth.Type == config.AuthNone && len(m.Auth) > 0 {
+		if cfg.Auth, fromSpec, err = addSpecAuth(d, cfg, m.Auth); err != nil {
+			return err
+		}
+		hidden = hiddenParams(cfg.Auth, fixed)
+		prepared = prepareAll(m.Tools, hidden)
+	}
 	active, err := core.Select(&model.Manifest{Tools: prepared}, ts.Selection(), s.prefix)
 	if err != nil {
 		return err
@@ -260,7 +277,8 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	if err := saveAPIFiles(d.paths, cfg, src.snapshot, m, parserID(d.info)); err != nil {
 		return err
 	}
-	return printAddSummary(d.out, cfg, active, hidden)
+	stored := fromSpec && storeAddCredential(d, cfg)
+	return printAddSummary(d.out, cfg, active, hidden, stored)
 }
 
 // printManifestWarnings writes each manifest warning (an operation skipped,
@@ -456,27 +474,6 @@ func saveAPIFiles(p config.Paths, cfg *config.API, snapshot []byte, m *model.Man
 		return err
 	}
 	return config.SaveAPI(p, cfg)
-}
-
-func printAddSummary(w io.Writer, cfg *config.API, active core.Selected, hidden []string) error {
-	tools := active.Tools()
-	writes := 0
-	for _, t := range tools {
-		if t.Safety != model.ReadOnly {
-			writes++
-		}
-	}
-	note := ""
-	if writes > 0 && cfg.PolicyMode() == defaultMode {
-		note = fmt.Sprintf(" (%d write tools are saved but not offered in read-only mode)", writes)
-	}
-	next := "  plugit install " + cfg.Name + "                         add it to Claude, Codex, Cursor, VS Code...\n"
-	if cfg.Auth.Type != config.AuthNone && strings.HasPrefix(cfg.Auth.Secret, "keyring:") {
-		next = "  plugit auth " + cfg.Name + "                          store the credential\n" + next
-	}
-	_, err := fmt.Fprintf(w, "Saved %s: %d tools, %s tokens, base URL %s%s.\n\nNext:\n%s  plugit try %s <tool>                       one test call\n",
-		cfg.Name, len(tools), core.FormatTokens(core.EstimateTokens(active, hidden)), cfg.Endpoint, note, next, cfg.Name)
-	return err
 }
 
 // initialSelection preselects everything the mode lists when that fits the

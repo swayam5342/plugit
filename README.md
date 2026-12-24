@@ -114,6 +114,7 @@ plugit add github --prefix gh https://raw.githubusercontent.com/github/rest-api-
 plugit auth github                          # store the token in the OS keyring (hidden input), sent as Authorization: Bearer
                                             #   other APIs: --type basic, --type header --header X-Api-Key, --type query --param api_key
                                             #   (or at add time: plugit add <name> <spec> --auth query:api_key)
+                                            #   if the spec declares its auth, add and auth offer it: Enter accepts
 plugit try github "GET /repos/{owner}/{repo}/issues" --arg owner=me --arg repo=x   # one test call, secrets redacted
 plugit install github                       # pick clients from a list (detected ones are marked)
 plugit install github --client codex,vscode # or name them

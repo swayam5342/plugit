@@ -30,6 +30,7 @@ type authDeps struct {
 	out        io.Writer
 	errOut     io.Writer
 	readHidden func() ([]byte, error)
+	ask        func(string) (string, error) // a line of text on the terminal; nil without one
 	keyring    keyringSetter
 	resolver   *secrets.Resolver
 	sleep      func(context.Context, time.Duration) error
@@ -53,9 +54,10 @@ client's env block instead.
 
 If the API has no credential yet (auth.type none), plugit auth sets one up in
 its plugit.yaml, stored in keyring:plugit/api-<name>. --type picks how it is
-sent: bearer (the default, "Authorization: Bearer <token>"), basic
-(user:password), header with --header NAME, or query with --param NAME.
---header NAME alone means --type header.
+sent: bearer, basic (user:password), header with --header NAME, or query
+with --param NAME. --header NAME alone means --type header. Without --type,
+plugit offers the ways the API's spec declares (and asks which); with none
+declared, it uses bearer ("Authorization: Bearer <token>").
 
 For auth.type oauth2: with flow client_credentials, store the client secret
 (if it lives in the keyring) and check it by fetching a token; with flow
@@ -71,6 +73,7 @@ keyring (plugit/oauth-refresh-<name>).`,
 			if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) { // #nosec G115 -- a file descriptor fits in int
 				d.readHidden = func() ([]byte, error) { return term.ReadPassword(int(f.Fd())) } // #nosec G115 -- as above
 			}
+			d.ask = terminalAsk(cmd)
 			return authAPI(cmd.Context(), p, args[0], f, d)
 		},
 	}
@@ -95,6 +98,16 @@ func authAPI(ctx context.Context, p config.Paths, name string, f authFlags, d au
 	case f.set() && !setup:
 		return fmt.Errorf("API %s already has auth.type %s; --type, --header and --param only set up an API with none (edit its plugit.yaml to change it)", name, cfg.Auth.Type)
 	case setup:
+		if !f.set() {
+			ok := false
+			if f, ok, err = specAuthFlags(p, cfg, d); err != nil {
+				return err
+			}
+			if !ok {
+				_, err := fmt.Fprintf(d.out, "Nothing set up. Choose how %s's credential is sent with --type bearer, basic, header or query.\n", name)
+				return err
+			}
+		}
 		if cfg.Auth, err = newKeyringAuth(name, f); err != nil {
 			return err
 		}
@@ -114,11 +127,7 @@ func authAPI(ctx context.Context, p config.Paths, name string, f authFlags, d au
 	if ref.Scheme != secrets.Keyring {
 		return fmt.Errorf("auth.secret is %s, so there is nothing to store: set %s in the MCP client's env block, or change auth.secret to %s", ref, ref.Var, apiSecretRef(name))
 	}
-	hint := ""
-	if cfg.Auth.Type == config.AuthBasic {
-		hint = " as user:password"
-	}
-	if err := storeSecret(d, cfg, ref, fmt.Sprintf("Credential for %s%s (input hidden): ", name, hint)); err != nil || !setup {
+	if err := storeSecret(d, cfg, ref, credentialPrompt(cfg)); err != nil || !setup {
 		return err
 	}
 	if err := config.SaveAPI(p, cfg); err != nil {
@@ -126,6 +135,15 @@ func authAPI(ctx context.Context, p config.Paths, name string, f authFlags, d au
 	}
 	_, err = fmt.Fprintf(d.out, "Saved auth to %s's plugit.yaml. Reconnect your MCP client to use it.\n", name)
 	return err
+}
+
+// credentialPrompt is the hidden prompt for cfg's credential.
+func credentialPrompt(cfg *config.API) string {
+	hint := ""
+	if cfg.Auth.Type == config.AuthBasic {
+		hint = " as user:password"
+	}
+	return fmt.Sprintf("Credential for %s%s (input hidden): ", cfg.Name, hint)
 }
 
 // apiSecretRef is where plugit auth keeps an API's credential. The "api-"
