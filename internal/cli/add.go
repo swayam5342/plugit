@@ -34,6 +34,7 @@ type addSettings struct {
 	timeout              time.Duration
 	headers              []string
 	fixed                []string
+	auth, secret         string // --auth TYPE[:NAME], --secret REF
 	fromRun              bool
 	tags, methods, paths []string
 	maxTools             int
@@ -74,6 +75,11 @@ Credentials are references only (--header Name=env:VAR, keyring:svc/key);
 store a keyring value with plugit auth. The Authorization --header, if one
 is given, is the credential, sent only to the pinned origin; otherwise the
 first --header is. Any other --header is a fixed header.
+
+--auth names the credential instead: bearer, basic, header:NAME or
+query:NAME. It is kept in keyring:plugit/api-<name> (store it with plugit
+auth), or where --secret env:VAR|keyring:svc/key says. With --auth, every
+--header is a fixed header.
 
 A HAR capture (a browser or proxy recording) keeps shapes only, never a
 captured value. Without --endpoint, plugit lists the origins it reached and
@@ -120,6 +126,8 @@ the credential) instead of reading a schema file.`,
 	fl.DurationVar(&s.timeout, "timeout", config.DefaultTimeout, "per-request timeout")
 	fl.StringArrayVar(&s.headers, "header", nil, "credential header Name=env:VAR or Name=keyring:service/key")
 	fl.StringArrayVar(&s.fixed, "fixed", nil, "fixed hidden parameter name=literal:V, name=env:VAR or name=keyring:service/key")
+	fl.StringVar(&s.auth, "auth", "", "credential type: bearer, basic, header:NAME or query:NAME")
+	fl.StringVar(&s.secret, "secret", "", "with --auth: where the credential lives, env:VAR or keyring:service/key (default keyring:plugit/api-<name>)")
 	fl.BoolVar(&s.fromRun, "from-run", false, "select tools like plugit run (no picker)")
 	fl.StringSliceVar(&s.tags, "tags", nil, "with --from-run: only operations with one of these tags")
 	fl.StringSliceVar(&s.methods, "methods", nil, "with --from-run: only these HTTP methods")
@@ -147,7 +155,7 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	if !s.fromRun && d.pick == nil {
 		return errors.New("the tool picker needs a terminal: use --from-run with --tags, --methods or --paths to select tools without it")
 	}
-	auth, fixed, err := credentialConfig(s.headers, s.fixed)
+	auth, fixed, err := addCredential(s)
 	if err != nil {
 		return err
 	}

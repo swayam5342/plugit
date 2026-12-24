@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	core "github.com/swayam5342/plugit-core"
 	"github.com/swayam5342/plugit/internal/config"
 	"github.com/swayam5342/plugit/internal/secrets"
 )
@@ -33,8 +35,14 @@ type authDeps struct {
 	sleep      func(context.Context, time.Duration) error
 }
 
+// authFlags are plugit auth's --type, --header and --param: how to send the
+// credential of an API that has none yet.
+type authFlags struct{ typ, header, param string }
+
+func (f authFlags) set() bool { return f.typ != "" || f.header != "" || f.param != "" }
+
 func newAuthCmd(g *globalFlags) *cobra.Command {
-	var header string
+	var f authFlags
 	cmd := &cobra.Command{
 		Use:   "auth <name>",
 		Short: "Set or rotate an API's credential in the OS keyring (prompted, never echoed)",
@@ -44,9 +52,10 @@ stdin when it is not a terminal. For env: secrets, set the variable in the MCP
 client's env block instead.
 
 If the API has no credential yet (auth.type none), plugit auth sets one up in
-its plugit.yaml, stored in keyring:plugit/api-<name>: sent as
-"Authorization: Bearer <token>", or in the header --header names
-(e.g. --header X-Api-Key).
+its plugit.yaml, stored in keyring:plugit/api-<name>. --type picks how it is
+sent: bearer (the default, "Authorization: Bearer <token>"), basic
+(user:password), header with --header NAME, or query with --param NAME.
+--header NAME alone means --type header.
 
 For auth.type oauth2: with flow client_credentials, store the client secret
 (if it lives in the keyring) and check it by fetching a token; with flow
@@ -62,28 +71,31 @@ keyring (plugit/oauth-refresh-<name>).`,
 			if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) { // #nosec G115 -- a file descriptor fits in int
 				d.readHidden = func() ([]byte, error) { return term.ReadPassword(int(f.Fd())) } // #nosec G115 -- as above
 			}
-			return authAPI(cmd.Context(), p, args[0], header, d)
+			return authAPI(cmd.Context(), p, args[0], f, d)
 		},
 	}
-	cmd.Flags().StringVar(&header, "header", "", "for an API with no credential yet: send it in this header instead of Authorization: Bearer")
+	fl := cmd.Flags()
+	fl.StringVar(&f.typ, "type", "", "for an API with no credential yet: bearer (default), basic, header or query")
+	fl.StringVar(&f.header, "header", "", "with --type header: the header to send the credential in")
+	fl.StringVar(&f.param, "param", "", "with --type query: the query parameter to send the credential in")
 	return cmd
 }
 
 // authAPI prompts for an API's credential and stores it in the keyring item
-// its config names. An API with no credential gets one set up first (bearer,
-// or the named header), saved to plugit.yaml only once the keyring holds the
-// value. The value is never echoed or included in errors.
-func authAPI(ctx context.Context, p config.Paths, name, header string, d authDeps) error {
+// its config names. An API with no credential gets one set up first (as f
+// says, bearer by default), saved to plugit.yaml only once the keyring holds
+// the value. The value is never echoed or included in errors.
+func authAPI(ctx context.Context, p config.Paths, name string, f authFlags, d authDeps) error {
 	cfg, err := config.LoadAPI(p, name)
 	if err != nil {
 		return err
 	}
 	setup := cfg.Auth.Type == config.AuthNone
 	switch {
-	case header != "" && !setup:
-		return fmt.Errorf("API %s already has auth.type %s; --header only sets up an API with none (edit its plugit.yaml to change it)", name, cfg.Auth.Type)
+	case f.set() && !setup:
+		return fmt.Errorf("API %s already has auth.type %s; --type, --header and --param only set up an API with none (edit its plugit.yaml to change it)", name, cfg.Auth.Type)
 	case setup:
-		if cfg.Auth, err = newKeyringAuth(name, header); err != nil {
+		if cfg.Auth, err = newKeyringAuth(name, f); err != nil {
 			return err
 		}
 		if _, err := config.MarshalAPI(cfg); err != nil { // refuse a header or endpoint that can't carry a credential before prompting
@@ -122,20 +134,101 @@ func authAPI(ctx context.Context, p config.Paths, name, header string, d authDep
 func apiSecretRef(name string) string { return "keyring:plugit/api-" + name }
 
 // newKeyringAuth is the auth block plugit auth sets up for an API with none.
-func newKeyringAuth(name, header string) (config.Auth, error) {
+func newKeyringAuth(name string, f authFlags) (config.Auth, error) {
 	ref := apiSecretRef(name)
 	if _, err := secrets.ParseSecretRef(ref); err != nil {
 		return config.Auth{}, fmt.Errorf("auth.secret: %w", err)
 	}
-	if header == "" {
-		return config.Auth{Type: config.AuthBearer, Secret: ref}, nil
+	typ := cmp.Or(f.typ, "bearer")
+	if f.typ == "" && f.header != "" {
+		typ = "header"
 	}
-	return config.Auth{Type: config.AuthHeader, Header: header, Secret: ref}, nil
+	switch {
+	case typ == "header" && f.header == "":
+		return config.Auth{}, errors.New("--type header needs --header NAME")
+	case typ == "query" && f.param == "":
+		return config.Auth{}, errors.New("--type query needs --param NAME")
+	case f.header != "" && typ != "header":
+		return config.Auth{}, fmt.Errorf("--header goes with --type header, not %s", safeName(typ))
+	case f.param != "" && typ != "query":
+		return config.Auth{}, fmt.Errorf("--param goes with --type query, not %s", safeName(typ))
+	}
+	return authBlock(typ, f.header+f.param, ref)
+}
+
+// authBlock is an auth block of type typ (bearer, basic, header or query)
+// whose credential, at secret, goes in the header or query parameter name.
+// Header names are checked here too, so add refuses a bad one before the
+// picker rather than at save.
+func authBlock(typ, name, secret string) (config.Auth, error) {
+	a := config.Auth{Type: config.AuthType(typ), Secret: secret}
+	switch a.Type {
+	case config.AuthBearer, config.AuthBasic:
+		if name != "" {
+			return config.Auth{}, fmt.Errorf("auth type %s takes no header or parameter name", typ)
+		}
+	case config.AuthHeader:
+		if name == "" {
+			return config.Auth{}, errors.New("auth type header needs the header name")
+		}
+		if !headerNameRe.MatchString(name) || (core.IsForbiddenHeader(name) && !strings.EqualFold(name, "Authorization")) {
+			return config.Auth{}, fmt.Errorf("auth.header %q: must be a valid header name other than an auth or hop-by-hop header like Host or Cookie", safeName(name))
+		}
+		a.Header = name
+	case config.AuthQuery:
+		if name == "" {
+			return config.Auth{}, errors.New("auth type query needs the query parameter name")
+		}
+		a.Param = name
+	default:
+		return config.Auth{}, fmt.Errorf("auth type %q: use bearer, basic, header or query", safeName(typ))
+	}
+	return a, nil
+}
+
+// addCredential is add's auth block and fixed parameters. Without --auth it
+// is credentialConfig (a --header is the credential); with --auth TYPE[:NAME]
+// the credential is that, kept at --secret (default keyring:plugit/api-<name>),
+// and every --header is a fixed header.
+func addCredential(s addSettings) (config.Auth, []config.Fixed, error) {
+	if s.auth == "" {
+		if s.secret != "" {
+			return config.Auth{}, nil, errors.New("--secret goes with --auth TYPE")
+		}
+		return credentialConfig(s.headers, s.fixed)
+	}
+	secret := cmp.Or(s.secret, apiSecretRef(s.name))
+	if _, err := secrets.ParseSecretRef(secret); err != nil {
+		return config.Auth{}, nil, fmt.Errorf("--secret: %w", err)
+	}
+	typ, name, _ := strings.Cut(s.auth, ":")
+	auth, err := authBlock(typ, name, secret)
+	if err != nil {
+		return config.Auth{}, nil, fmt.Errorf("--auth: %w", err)
+	}
+	headers, err := parseHeaderFlags(s.headers)
+	if err != nil {
+		return config.Auth{}, nil, err
+	}
+	_, rest, err := credentialConfig(nil, s.fixed)
+	if err != nil {
+		return config.Auth{}, nil, err
+	}
+	fixed := make([]config.Fixed, 0, len(headers)+len(rest))
+	for _, h := range headers {
+		fixed = append(fixed, config.Fixed{Name: h.name, In: "header", Value: h.ref.String()})
+	}
+	return auth, append(fixed, rest...), nil
 }
 
 func sentAs(a config.Auth) string {
-	if a.Type == config.AuthHeader {
+	switch a.Type {
+	case config.AuthHeader:
 		return a.Header + ": <token>"
+	case config.AuthQuery:
+		return "the query parameter " + a.Param + "=<token>"
+	case config.AuthBasic:
+		return "Authorization: Basic <user:password>"
 	}
 	return "Authorization: Bearer <token>"
 }
