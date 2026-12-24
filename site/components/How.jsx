@@ -56,7 +56,7 @@ const STEPS = [
         <div className="tui-dim">… choose Claude Desktop …</div>
         <div className="tui-add">+   &quot;github&quot;: {'{'}</div>
         <div className="tui-add">+     &quot;command&quot;: &quot;/home/you/go/bin/plugit&quot;,</div>
-        <div className="tui-add">+     &quot;args&quot;: [&quot;serve&quot;, &quot;github&quot;]</div>
+        <div className="tui-add">+     &quot;args&quot;: <span>[</span>&quot;serve&quot;, &quot;github&quot;]</div>
         <div className="tui-add">+   {'}'}</div>
         <div>Write this change? <span className="tui-accent">y</span></div>
         <div>Backed up the previous config to</div>

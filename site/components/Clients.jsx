@@ -40,7 +40,7 @@ export default function Clients() {
             <p className="facts-link"><a className="link" href="https://github.com/swayam5342/plugit#readme">Read the README</a></p>
           </div>
           <div className="frame frame--split span-6 start-7">
-            <div className="dg" data-diagram="" data-dg-still="">
+            <div className="dg" data-diagram="">
               <script type="application/json" dangerouslySetInnerHTML={{ __html: JSON.stringify(DIAGRAM) }} />
             </div>
           </div>

@@ -132,7 +132,7 @@ export default function Safety() {
           title="PlugIt’s five safety guards, on before the first call"
           lead="PlugIt starts read-only. Pick a guard and watch what the model can call and read change on the right."
         />
-        <div className="grid grid--top">
+        <div className="grid grid--top fill">
           <div className="span-5">
             <p className="guards-intro">Every guard is on by default. Try each one against the same GitHub call.</p>
             <div className="tabs" role="tablist" aria-label="Guards">
@@ -148,7 +148,7 @@ export default function Safety() {
               </div>
             ))}
           </div>
-          <div className="frame frame--split safety-frame span-6 start-7">
+          <div className="frame frame--fill safety-frame span-6 start-7">
             <div className="tui tui-out" data-mode={mode} role="img" aria-label={`What the model sees: ${offeredText}; ${finding ? 'lint flags the description' : 'lint finds nothing'}`}>
               <div data-for="mode" className="tui-box">
                 <div className="tui-head">
@@ -185,7 +185,7 @@ export default function Safety() {
                 <span className="tui-dim">←</span>{' '}
                 <span className="tui-dim">{all ? 'every field' : FIELDS.filter((f) => fields.has(f)).join(', ')}</span>
               </div>
-              <div data-for="fields" className="tui-json">{json}</div>
+              <div data-for="fields" className="tui-json"><span>{json.slice(0, 1)}</span>{json.slice(1)}</div>
             </div>
           </div>
         </div>

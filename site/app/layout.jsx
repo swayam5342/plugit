@@ -1,17 +1,22 @@
 import Script from 'next/script';
+import { Geist, Geist_Mono } from 'next/font/google';
 import { asset, SITE_URL } from '../lib';
 
 // tasteskill deal (plan line 2): palette blue-black-cornflower, Geist + Geist Mono, radius sharp,
 // buttons solid, one dark ground (data-ground sky, recoloured in site.css), hero collage on a still gradient, card grounds silk-folds,
 // moments liquid-type (#local) and counter-rolls (#tokens). The :root block is as start.mjs printed it, --p-muted lifted for contrast.
+// next/font serves both faces from the site itself: subset woff2, preloaded, and no request to Google.
+const geist = Geist({ subsets: ['latin'], variable: '--font-geist', display: 'swap' });
+const geistMono = Geist_Mono({ subsets: ['latin'], weight: ['400', '500'], variable: '--font-geist-mono', display: 'swap' });
+
 const ROOT = `:root {
   --p-bg: #0a0d14; --p-surface: #131824; --p-ink: #e9edf3; --p-muted: #a6aebb;
   --p-accent: #5ab9fc; --p-accent-ink: #0a0d14; --p-action: #5ab9fc; --p-action-ink: #0a0d14;
   --p-inv-bg: #e9edf3; --p-inv-surface: #d7dbe1; --p-inv-ink: #0a0d14; --p-inv-muted: #54575f;
   --p-inv-accent: #0a0d14; --p-inv-accent-ink: #e9edf3; --p-inv-action: #0a0d14; --p-inv-action-ink: #e9edf3;
-  --font-display: "Geist", system-ui, sans-serif;
-  --font-text: "Geist", system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: var(--font-geist), system-ui, sans-serif;
+  --font-text: var(--font-geist), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --display-weight: 500;
   --display-tracking: -0.035em;
   --display-tracking-xl: -0.045em;
@@ -27,12 +32,13 @@ const MODULES = ['system.js', 'motion/motion.js', 'layout/layout.js', 'diagrams/
 
 const TITLE = 'PlugIt: MCP servers for any REST or GraphQL API';
 const DESCRIPTION =
-  'PlugIt is one local Go binary that turns an OpenAPI or Swagger spec, a Postman collection, a GraphQL schema or a HAR capture into MCP tools you pick yourself, for Claude, Codex, Cursor and VS Code.';
+  'One local Go binary that turns an OpenAPI spec, Postman collection, GraphQL schema or HAR capture into MCP tools for Claude, Cursor and VS Code.';
 
 export const metadata = {
   metadataBase: new URL(SITE_URL),
   title: TITLE,
   description: DESCRIPTION,
+  alternates: { canonical: asset('/') },
   openGraph: {
     type: 'website',
     title: TITLE,
@@ -49,11 +55,8 @@ export const viewport = { width: 'device-width', initialScale: 1, viewportFit: '
 export default function RootLayout({ children }) {
   return (
     // The guard scripts below add classes to <html> before hydration, so React is told to expect them.
-    <html lang="en" data-type="software" data-radius="sharp" data-ground="sky" data-buttons="solid" data-motion="" suppressHydrationWarning>
+    <html lang="en" className={`${geist.variable} ${geistMono.variable}`} data-type="software" data-radius="sharp" data-ground="sky" data-buttons="solid" data-motion="" suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" />
         {KIT_CSS.map((f) => <link key={f} rel="stylesheet" href={asset(`/assets/${f}`)} />)}
         <style dangerouslySetInnerHTML={{ __html: ROOT }} />
         {LATE_CSS.map((f) => <link key={f} rel="stylesheet" href={asset(f)} />)}

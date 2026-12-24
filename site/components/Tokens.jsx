@@ -2,7 +2,7 @@ import { GITHUB } from '@/data/github';
 import SectionHead from '@/components/SectionHead';
 
 // plugit-core's own token estimate for all 1,307 GitHub tools (data/github.js), by area: each bar is the
-// area's whole tool list, its lit part the reads that read-only mode offers. The figures under it roll once.
+// area's whole tool list, its lit part the reads that read-only mode offers. The four figures beside it roll once.
 const AREAS = GITHUB.areas.slice(0, 10);
 const MAX = AREAS[0].tokens;
 const { total } = GITHUB;
@@ -20,13 +20,13 @@ export default function Tokens() {
           lead="Every tool you offer is text the model reads before it starts. PlugIt counts each one, read-only mode drops the writes, and you keep only what the job needs."
         />
         <div className="grid grid--top">
-        <dl className="stats span-5" data-moment="counter-rolls">
+        <dl className="stats span-6 start-7" data-moment="counter-rolls">
           <div><dt>tools in GitHub’s REST API</dt><dd className="t-stat">{n(total.tools)}</dd></div>
           <div><dt>tokens to offer every one of them</dt><dd className="t-stat">{n(total.tokens)}</dd></div>
           <div><dt>read tools left in read-only mode</dt><dd className="t-stat">{n(total.reads)}</dd></div>
           <div><dt>tokens for the five tools you pick</dt><dd className="t-stat">{n(PICKED_TOKENS)}</dd></div>
         </dl>
-        <div className="panel tok-frame span-6 start-7" data-fx="silk-folds" data-fx-params='{"speed":0,"drift":0}' data-fx-seed="47">
+        <div className="panel tok-frame span-6" data-fx="silk-folds" data-fx-params='{"speed":0,"drift":0}' data-fx-seed="47">
           <div className="tui tok-chart" role="img" aria-label={`Estimated tokens for GitHub's ten largest API areas, from repos at ${n(AREAS[0].tokens)}; the read tools are the lit part of each bar`}>
             <div className="tok-head" aria-hidden="true">
               <b>api.github.com · tokens by area</b>

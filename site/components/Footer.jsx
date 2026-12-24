@@ -15,7 +15,8 @@ export default function Footer() {
   return (
     <footer className="footer closing" id="contact" aria-labelledby="close-h">
       <div className="wrap">
-        <div className="closing__cta close--type">
+        <div className="closing__cta close--type grid">
+          <div className="span-6 close__main">
           <div className="section-head">
             <h2 id="close-h">Serve your first API to Claude today</h2>
             <p className="t-lead">Free and open source under the Apache-2.0 licence.</p>
@@ -24,6 +25,15 @@ export default function Footer() {
             Get PlugIt
             <svg className="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path className="m-arrow__stem" d="M1 6h8" /><path className="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5" /></svg>
           </a>
+          </div>
+          {/* the same three commands the install section writes, for GitHub's spec */}
+          <div className="frame close-frame span-6 start-7">
+            <div className="tui" role="img" aria-label="Three commands: go install PlugIt, plugit add github with GitHub's spec, plugit install github">
+              <div aria-hidden="true"><span className="tui-accent">&gt;</span> go install github.com/swayam5342/plugit/cmd/plugit@latest</div>
+              <div aria-hidden="true"><span className="tui-accent">&gt;</span> plugit add github api.github.com.json</div>
+              <div aria-hidden="true"><span className="tui-accent">&gt;</span> plugit install github</div>
+            </div>
+          </div>
         </div>
         <div className="closing__links">
           <div className="grid">

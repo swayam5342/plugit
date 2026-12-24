@@ -94,7 +94,7 @@ export default function Picker() {
           <button
             className="tui-pill"
             type="button"
-            aria-label={`Policy mode: ${mode}. Press to change.`}
+            aria-label={`${mode}: the policy mode. Press to change it.`}
             onClick={() => setMode((m) => MODES[(MODES.indexOf(m) + 1) % MODES.length])}
           >
             {mode}
@@ -118,8 +118,8 @@ export default function Picker() {
       <div className="tui-list" role="group" aria-label="GitHub issues and pulls operations">
         {grouped.map(([name, list]) => (
           <div key={name} role="presentation">
-            <button type="button" className="g-row" onClick={() => toggleGroup(list)} aria-label={`Toggle every tool in ${name}`}>
-              <span className="tui-dim">▾</span> <b className="tui-accent">{name}</b>{' '}
+            <button type="button" className="g-row" onClick={() => toggleGroup(list)} aria-label={`${name} ${list.filter((t) => selected.has(t.key)).length}/${list.length}: toggle every tool in ${name}`}>
+              <span className="tui-dim" aria-hidden="true">▾</span> <b className="tui-accent">{name}</b>{' '}
               <span className="tui-ok">{list.filter((t) => selected.has(t.key)).length}/{list.length}</span>
             </button>
             {list.map((t) => {

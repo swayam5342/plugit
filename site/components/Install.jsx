@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import SectionHead from '@/components/SectionHead';
 
 const DEFAULT_SPEC = 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json';
@@ -165,7 +165,8 @@ export default function Install() {
                 <span className="tui-dim">terminal</span>
                 <button className="commands__copy" type="button" onClick={copy}>{copied ? 'Copied' : 'Copy the commands'}</button>
               </div>
-              <pre><code aria-live="polite">{cmd}</code></pre>
+              {/* a long URL breaks only after a slash, never inside a word */}
+              <pre><code aria-live="polite">{cmd.split('/').map((part, i) => <Fragment key={i}>{i > 0 && <>/<wbr /></>}{part}</Fragment>)}</code></pre>
             </div>
           </div>
         </div>

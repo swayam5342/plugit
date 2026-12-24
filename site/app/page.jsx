@@ -52,7 +52,7 @@ function Nav() {
               <div className="wrap grid">
                 {MENU.map(([href, still, title, line, alt]) => (
                   <a key={title} className="menu-card span-4" href={href}>
-                    <div className="panel"><img className="frame__img" src={asset(`/media/${still}`)} alt={alt} loading="lazy" /></div>
+                    <div className="panel"><img className="frame__img" src={asset(`/media/${still}`)} width={1280} height={760} alt={alt} loading="lazy" /></div>
                     <span className="t-card">{title}</span>
                     <span className="t-small muted">{line}</span>
                   </a>
@@ -120,8 +120,8 @@ function Statement() {
             gets the command that starts PlugIt, never the secret.
           </p>
         </div>
-        <div className="grid">
-          <div className="frame key-frame span-6">
+        <div className="grid fill">
+          <div className="frame frame--fill key-frame span-6">
             <div className="tui" role="img" aria-label="plugit auth github storing the token in the OS keyring item plugit/api-github, the input hidden">
               <div aria-hidden="true"><span className="tui-accent">&gt;</span> plugit auth github</div>
               <div aria-hidden="true">Credential for github (input hidden): <span className="tui-dim">········</span></div>
@@ -129,12 +129,12 @@ function Statement() {
               <div aria-hidden="true">Saved auth to github&rsquo;s plugit.yaml. Reconnect your MCP client to use it.</div>
             </div>
           </div>
-          <div className="frame key-frame span-6">
+          <div className="frame frame--fill key-frame span-6">
             <div className="tui" role="img" aria-label="Claude Desktop's config entry for github: the command plugit serve github, with no token in it">
               <div className="tui-dim" aria-hidden="true">claude_desktop_config.json</div>
               <div aria-hidden="true">&quot;github&quot;: {'{'}</div>
               <div aria-hidden="true">  &quot;command&quot;: &quot;/home/you/go/bin/plugit&quot;,</div>
-              <div aria-hidden="true">  &quot;args&quot;: [&quot;serve&quot;, &quot;github&quot;]</div>
+              <div aria-hidden="true">  &quot;args&quot;: <span>[</span>&quot;serve&quot;, &quot;github&quot;]</div>
               <div aria-hidden="true">{'}'}</div>
               <div className="tui-ok" aria-hidden="true">✓ no token, no env value: only the command</div>
             </div>

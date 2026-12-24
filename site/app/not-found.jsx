@@ -1,5 +1,6 @@
 import Plug from '@/components/Plug';
 import { asset } from '@/lib';
+import MissingPath from '@/components/MissingPath';
 
 export const metadata = { title: 'Page not found: PlugIt' };
 
@@ -28,6 +29,9 @@ export default function NotFound() {
                 <div className="btn-row">
                   <a className="btn btn--primary" href={home}>Go to the home page</a>
                 </div>
+              </div>
+              <div className="frame nf-frame span-6 start-7">
+                <MissingPath />
               </div>
             </div>
           </div>
