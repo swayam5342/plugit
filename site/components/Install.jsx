@@ -1,8 +1,10 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import SectionHead from '@/components/SectionHead';
 
-const DEFAULT_SPEC = 'https://petstore3.swagger.io/api/v3/openapi.json';
+const DEFAULT_SPEC = 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json';
+const DEFAULT_NAME = 'github';
 const MAX_LEN = 2048;
 const SKIP = new Set(['www', 'api', 'docs', 'developer', 'developers', 'raw', 'com', 'io', 'org', 'net', 'dev', 'app', 'co']);
 // A local spec path: plain characters only, ending in a spec extension.
@@ -77,11 +79,11 @@ function commands(spec, name) {
   return `go install github.com/swayam5342/plugit/cmd/plugit@latest\nplugit add ${name} ${quote(spec)}${extra}\nplugit install ${name}`;
 }
 
-// A sentence with a blank: type the spec, read the commands. Nothing leaves the page.
+// Type the spec, read the commands. Nothing leaves the page.
 export default function Install() {
   const [spec, setSpec] = useState('');
   const [error, setError] = useState('');
-  const [cmd, setCmd] = useState(() => commands(DEFAULT_SPEC, 'my-api'));
+  const [cmd, setCmd] = useState(() => commands(DEFAULT_SPEC, DEFAULT_NAME));
   const [copied, setCopied] = useState(false);
   const field = useRef(null);
 
@@ -108,7 +110,7 @@ export default function Install() {
       return;
     }
     setError('');
-    setCmd(r.spec ? commands(r.spec, nameFor(r.spec)) : commands(DEFAULT_SPEC, 'my-api'));
+    setCmd(r.spec ? commands(r.spec, nameFor(r.spec)) : commands(DEFAULT_SPEC, DEFAULT_NAME));
     setCopied(false);
   };
 
@@ -123,44 +125,51 @@ export default function Install() {
   };
 
   return (
-    <section className="install wrap" id="install" aria-labelledby="install-title">
-      <h2 id="install-title" className="sr-only">Install PlugIt</h2>
-      <form className={`blank${spec ? ' has-value' : ''}`} autoComplete="off" noValidate onSubmit={submit}>
-        <div className="blank-sentence">
-          <span aria-hidden="true">Plug</span>
-          <textarea
-            ref={field}
-            className="blank-input"
-            id="spec"
-            name="spec"
-            rows={1}
-            maxLength={MAX_LEN}
-            placeholder="your spec URL"
-            aria-label="Your API's spec: an https URL, a GraphQL endpoint, or a path to a .json, .yaml, .graphql or .har file"
-            aria-invalid={error ? 'true' : undefined}
-            aria-describedby="spec-help"
-            spellCheck={false}
-            value={spec}
-            onChange={(e) => change(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') submit(e); }}
-          />
-          <span aria-hidden="true">in</span>
+    <section className="section" id="install" aria-labelledby="install-h">
+      <div className="wrap">
+        <SectionHead
+          id="install-h"
+          title="Install PlugIt for your API"
+          lead="Paste its spec URL or file path and copy three commands. Nothing leaves this page: it only fills in the commands."
+        />
+        <div className="grid grid--top">
+          <form className="span-5 install-form" autoComplete="off" noValidate onSubmit={submit}>
+            <label className="control" htmlFor="spec">
+              Your API&rsquo;s spec
+              <textarea
+                ref={field}
+                id="spec"
+                name="spec"
+                rows={1}
+                maxLength={MAX_LEN}
+                placeholder="https://… or ./openapi.yaml"
+                aria-invalid={error ? 'true' : undefined}
+                aria-describedby="spec-help"
+                spellCheck={false}
+                value={spec}
+                onChange={(e) => change(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') submit(e); }}
+              />
+            </label>
+            <p id="spec-help" className={`install-help${error ? ' is-error' : ''}`} aria-live="polite">
+              {error || 'An https URL or GraphQL endpoint, or a path to a .json, .yaml, .graphql or .har file. Empty, it uses GitHub’s.'}
+            </p>
+            <button className="btn btn--primary" type="submit">Get my commands</button>
+            <p className="install__note">
+              Any recent Go works, on Windows, macOS or Linux. No Go? <a className="link" href="https://github.com/swayam5342/plugit/releases">Download a release binary</a>.
+            </p>
+          </form>
+          <div className="panel install-panel span-6 start-7">
+            <div className="tui commands">
+              <div className="tui-head">
+                <span className="tui-dim">terminal</span>
+                <button className="commands__copy" type="button" onClick={copy}>{copied ? 'Copied' : 'Copy the commands'}</button>
+              </div>
+              {/* a long URL breaks only after a slash, never inside a word */}
+              <pre><code aria-live="polite">{cmd.split('/').map((part, i) => <Fragment key={i}>{i > 0 && <>/<wbr /></>}{part}</Fragment>)}</code></pre>
+            </div>
+          </div>
         </div>
-        <p id="spec-help" className={error ? 'blank-error' : 'blank-hint'} aria-live="polite">
-          {error || 'An https URL or GraphQL endpoint, or a path to a .json, .yaml, .graphql or .har file.'}
-        </p>
-        <div className="blank-row">
-          <button className="button" type="submit">Write my commands</button>
-          <p className="blank-note">Nothing is sent anywhere: this only fills in the commands.</p>
-        </div>
-      </form>
-      <div className="commands">
-        <pre><code aria-live="polite">{cmd}</code></pre>
-        <div className="commands-row">
-          <button className="button" type="button" onClick={copy}>{copied ? 'Copied' : 'Copy the commands'}</button>
-          <a className="link link-plain" href="https://github.com/swayam5342/plugit/releases">No Go? Download a release</a>
-        </div>
-        <p className="small muted">Go 1.26.7 or newer (older versions fetch it for you). Windows, macOS and Linux; one binary, no CGO.</p>
       </div>
     </section>
   );

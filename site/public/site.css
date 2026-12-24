@@ -1,0 +1,287 @@
+/* PlugIt site: page CSS on top of the tasteskill kit (assets/). One dark ground for the whole page,
+   one accent (cornflower), one section head: every panel, frame and terminal below takes the same
+   tokens, so nothing changes look from one section to the next. Only what sits inside a visual lives
+   here: PlugIt's terminal screens (.tui), the hero frame, the film player, the safety controls, the
+   token chart, the install form. Every section, grid, card, button and type size comes from system.css. */
+
+/* the lit ground every panel, frame and effect takes (system.js reads these): the page's own navy,
+   a step lighter than the page, so a frame reads as a surface and never as a second colour scheme */
+html[data-ground] {
+  --ground-bg: #101726; --ground-surface: #172036; --ground-ink: #e9edf3; --ground-muted: #a6aebb; --ground-accent: #5ab9fc;
+}
+:root {
+  --tui-bg: #0c111c;
+  --tui-box: #26314a;
+  --tui-ink: #e3e8f0;
+  --tui-dim: #b0b8c6;
+  --tui-accent: #5ab9fc;
+  --tui-ok: #8cc98f;
+  --tui-warn: #e5c07b;
+  --tui-err: #ef7a7a;
+  --tui-blue: #7ab4f5;
+  --tui-cyan: #6fcbd6;
+  --tui-hover: #1a2336;
+}
+
+/* ---------------------------------------------------------------- one section head, everywhere */
+.sec-head { align-items: start; margin-bottom: var(--s-7); }
+.sec-head > p { color: var(--muted); }
+
+/* every frame on the page: the same navy surface and hairline (at no extra weight, so the lit stages below win) */
+:where(main) .frame { background: var(--ground-bg); border-color: var(--line); }
+
+/* ---------------------------------------------------------------- the terminal */
+.tui {
+  font: 400 13px/1.6 var(--font-mono); letter-spacing: 0; color: var(--tui-ink); background: var(--tui-bg);
+  padding: 14px 16px; border-radius: 10px; white-space: pre-wrap; text-align: left;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .07), 0 24px 48px -24px rgb(0 0 0 / .6);
+}
+.tui b { font-weight: 500; color: #fff; }
+.tui-box { border: 1px solid var(--tui-box); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
+.tui-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.tui-dim { color: var(--tui-dim); }
+.tui-accent { color: var(--tui-accent); }
+.tui-ok { color: var(--tui-ok); }
+.tui-warn { color: var(--tui-warn); }
+.tui-err { color: var(--tui-err); }
+.tui-pill { display: inline-block; background: var(--tui-ok); color: #0a0d14; font: 500 12px/24px var(--font-mono); padding: 0 8px; border-radius: 2px; border: 0; white-space: nowrap; }
+.tui-add { color: var(--tui-ok); }
+.m { font-weight: 500; }
+.m.get { color: var(--tui-ok); }
+.m.head, .m.options { color: var(--tui-cyan); }
+.m.post { color: var(--tui-blue); }
+.m.put, .m.patch { color: var(--tui-warn); }
+.m.delete { color: var(--tui-err); }
+
+/* ---------------------------------------------------------------- the picker (the hero's window) */
+.picker { display: flex; flex-direction: column; white-space: normal; padding-bottom: var(--ly-cut, 28px); }
+.picker .tui-box:first-child { flex: none; }
+.picker button.tui-pill { cursor: pointer; transition: transform 120ms var(--ease), box-shadow 120ms var(--ease); }
+.picker button.tui-pill:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px rgb(255 255 255 / .35); }
+.picker button.tui-pill:active { transform: scale(.94); }
+.picker[data-mode="confirm-writes"] .tui-pill, .tui-out[data-mode="confirm-writes"] .tui-pill { background: var(--tui-warn); }
+.picker[data-mode="full"] .tui-pill, .tui-out[data-mode="full"] .tui-pill { background: var(--tui-err); }
+.tui-status { display: flex; align-items: center; gap: 12px; margin: 2px 0 6px; padding: 0 4px; }
+.tui-stats { color: var(--tui-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tui-gauge { flex: none; width: 96px; height: 3px; background: var(--tui-box); }
+.tui-gauge i { display: block; height: 100%; transition: width 320ms var(--ease), background-color 200ms; }
+.tui-detail { margin: 0 0 6px; padding: 0 4px; overflow-wrap: anywhere; min-height: calc(2 * 1.6em); }
+.tui-desc { display: block; padding-left: 3ch; }
+.tui-list { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+            scrollbar-color: var(--tui-box) transparent; display: flex; flex-direction: column; padding: 0 0 8px; }
+.g-row, .t-row { font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: pointer; border-radius: 3px; }
+.g-row { padding: 3px 4px; margin-top: 4px; }
+.t-row { display: grid; grid-template-columns: 18px 64px minmax(0, 1fr) 84px; align-items: baseline; min-height: 24px; padding: 1px 4px 1px 18px; white-space: nowrap; }
+.t-row .n { overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+.t-row .x { color: var(--tui-dim); text-align: right; }
+/* the picker's cursor: a bar at the row's left edge, and the name steps in under the pointer */
+.g-row, .t-row { transition: background-color 120ms var(--ease), box-shadow 120ms var(--ease); }
+.t-row.is-cursor, .g-row:hover { background: var(--tui-hover); box-shadow: inset 2px 0 0 var(--tui-accent); }
+.t-row .n, .g-row b { display: inline-block; transition: transform 150ms var(--ease); }
+.t-row:hover .n, .g-row:hover b { transform: translateX(4px); }
+.t-row[aria-checked="true"] .dot { color: var(--tui-accent); }
+.t-row[aria-checked="true"] .n { color: #fff; font-weight: 500; }
+.t-row[aria-checked="false"] .dot { color: var(--tui-dim); }
+.t-row.off .m, .t-row.off .n { color: var(--tui-dim); }
+.t-row.off .x { color: var(--tui-warn); }
+.t-row:focus-visible, .g-row:focus-visible { outline: 1px solid var(--tui-accent); outline-offset: 0; }
+.tui-prompt { flex: none; margin: 0; }
+
+/* the hero frame: a still navy ground (nothing loops, so no pause button) and the picker centred in
+   it, the same margin on every side, nothing cut */
+.hero--collage h1 { font-size: calc(var(--ly-scale, 1) * clamp(36px, 1.9vw + 27px, 54px)); }
+.hero__art, .key-frame, .safety-frame, .install-panel, .close-frame, .nf-frame {
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(90% 70% at 100% 0%, color-mix(in oklab, var(--ground-accent) 20%, transparent), transparent 70%),
+    radial-gradient(70% 60% at 0% 100%, color-mix(in oklab, var(--ground-accent) 10%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--ground-surface), var(--ground-bg));
+}
+.hero__art > .ly-piece { z-index: 1; }
+.hero__art > .ly-piece--main { left: var(--s-6); top: var(--s-6); width: calc(100% - 2 * var(--s-6)); height: calc(100% - 2 * var(--s-6)); }
+.hero__art > .ly-piece--main > .picker { height: 100%; padding-bottom: 14px; border-radius: 10px; }
+.hero__proof { font-size: var(--t-small); color: var(--muted); }
+.tui-prompt { display: flex; align-items: center; gap: 8px; cursor: text; }
+.tui-filter { flex: 1 1 8ch; min-width: 0; min-height: 28px; border: 0; padding: 0; background: transparent; color: var(--tui-ink); font: inherit; }
+.tui-filter:focus-visible { outline: 2px solid var(--action); outline-offset: 4px; border-radius: 2px; }
+.tui-prompt:focus-within { border-color: var(--tui-accent); }
+.tui-keys { white-space: nowrap; }
+.tui-empty { padding: 8px 4px; }
+@media (max-width: 1023px) {
+  .hero__art > .ly-piece--main { left: var(--s-4); top: var(--s-4); width: calc(100% - 2 * var(--s-4)); height: calc(100% - 2 * var(--s-4)); }
+}
+/* a phone: thumb-sized rows, the first group's first three tools, one of them not offered (the window is a glimpse; the filter finds the rest) */
+@media (max-width: 639px) {
+  .picker .t-row { grid-template-columns: 18px 64px minmax(0, 1fr); min-height: 44px; align-items: center; }
+  .picker .g-row { min-height: 44px; }
+  .picker .t-row:nth-of-type(n + 5), .picker .tui-list > div:nth-child(n + 2), .picker .g-row, .picker .tui-status { display: none; }
+  .hero__art > .ly-piece--main > .picker { padding: 10px 12px; }
+  .picker .t-row { grid-template-columns: 14px 52px minmax(0, 1fr); padding-left: 4px; font-size: 12px; }
+  .picker .t-row.is-cursor { background: none; box-shadow: none; }
+  .tui-filter { min-height: 44px; }
+  .picker .tui-list { margin-bottom: 4px; padding-bottom: 0; }
+  .picker .t-row .x, .picker .tui-gauge, .tui-keys, .tui-detail .tui-dim:last-child { display: none; }
+  .picker .tui-list { overflow-y: hidden; }
+}
+
+/* ---------------------------------------------------------------- the film: a player across the wrap */
+.player { display: grid; grid-template-columns: minmax(0, 1fr) calc((100% - 11 * var(--gutter)) / 12 * 3 + 2 * var(--gutter)); background: var(--tui-bg);
+          border-radius: var(--r-lg); overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.player__screen { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; background: var(--tui-bg); }
+.player__screen video { width: 100%; height: 100%; object-fit: contain; }
+.player__list { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); padding: var(--s-3); gap: 2px; background: var(--ground-bg); }
+.chapter { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--s-3); align-items: center; padding: var(--s-2); min-height: 44px;
+           border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); text-align: left; cursor: pointer;
+           transition: background-color 150ms var(--ease); }
+.chapter:hover { background: rgb(255 255 255 / .05); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 60%, transparent); }
+.chapter:hover img { transform: scale(1.04); }
+.chapter[aria-current="true"] { background: rgb(255 255 255 / .09); }
+.chapter img { width: 88px; aspect-ratio: 1280 / 760; height: auto; object-fit: cover; border-radius: 4px; transition: transform 200ms var(--ease); }
+.chapter span { display: grid; gap: 2px; font: 500 14px/1.35 var(--font-text); }
+.chapter small { font: 400 13px/1.3 var(--font-mono); color: var(--muted); }
+@media (max-width: 1023px) {
+  .player { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .player__list { flex-direction: row; overflow-x: auto; overflow-y: hidden; border-left: 0; border-top: 1px solid var(--line); }
+  .chapter { grid-template-columns: 1fr; flex: 0 0 132px; }
+  .chapter img { width: 100%; }
+}
+@media (max-width: 639px) { .player__list { display: none; } }
+
+/* ---------------------------------------------------------------- how: three steps, one terminal each;
+   the panel grows to hold its terminal, so no line is cut and nothing fades out at the foot */
+#how .how-panel { --p-h: 0px; display: flex; align-items: flex-end; padding: var(--s-5) var(--s-5) 0; }
+#how .how-tui { position: relative; z-index: 1; width: 100%; font-size: 12px; border-radius: 10px 10px 0 0; box-shadow: 0 0 0 1px rgb(255 255 255 / .07); }
+@media (max-width: 639px) { #how .how-panel { padding: var(--s-3) var(--s-3) 0; } #how .how-tui { font-size: 11px; padding: 10px 12px; } #how .card > p { font-size: 15px; } }
+
+/* ---------------------------------------------------------------- the statement */
+.statement .wrap { justify-content: flex-start; }
+.statement .mo-lt__type { max-width: 14ch; }
+.statement .statement__line { margin-top: var(--s-7); font-size: var(--t-lead); line-height: 1.5; max-width: 52ch; }
+
+/* ---------------------------------------------------------------- safety: tabs beside what the model sees */
+#safety [role="tabpanel"] { margin-top: var(--s-6); display: grid; gap: var(--s-4); max-width: 46ch; }
+#safety [role="tabpanel"] > p { font-size: 16px; line-height: 1.55; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: var(--s-2); }
+.seg button, .chips button {
+  min-height: 44px; padding: 0 var(--s-4); border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: transparent;
+  font: 500 13px/1 var(--font-mono); color: var(--ink); cursor: pointer; transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.seg button:not([aria-checked="true"]):hover, .chips button:not([aria-pressed="true"]):hover { background: rgb(255 255 255 / .08); border-color: var(--ink); }
+.seg button[aria-checked="true"], .chips button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.control { display: grid; gap: var(--s-2); font-size: var(--t-small); font-weight: 500; }
+.control :is(input[type="text"], textarea) {
+  width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--ground-bg); color: var(--ink); font: 400 15px/1.5 var(--font-mono); resize: vertical;
+}
+.control :is(input, textarea):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.toggle { display: inline-flex; align-items: center; gap: var(--s-3); min-height: 44px; font-size: 16px; cursor: pointer; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+.safety-frame { padding: var(--s-5); }
+.tui-out { width: 100%; }
+.tui-out > div { padding: 0 6px; margin: 0 -6px; border-radius: 3px; transition: background-color 200ms var(--ease); overflow-wrap: anywhere; }
+.tui-json { word-break: break-word; }
+/* the lines of the chosen tab light up: the kit's tabs set aria-selected, so this needs no script */
+#safety:has(#tab-mode[aria-selected="true"]) .tui-out [data-for~="mode"],
+#safety:has(#tab-key[aria-selected="true"]) .tui-out [data-for~="key"],
+#safety:has(#tab-fields[aria-selected="true"]) .tui-out [data-for~="fields"],
+#safety:has(#tab-host[aria-selected="true"]) .tui-out [data-for~="host"],
+#safety:has(#tab-lint[aria-selected="true"]) .tui-out [data-for~="lint"] { background: var(--tui-hover); }
+@media (max-width: 1023px) { .safety-frame { margin-top: var(--s-6); } }
+
+/* ---------------------------------------------------------------- tokens: GitHub's areas, one bar each */
+.tok-frame { --p-h: 0px; padding: var(--s-5); display: block; border: 1px solid var(--line); }
+.tok-frame > .tui { position: relative; z-index: 1; }
+.tok-chart { white-space: normal; padding: 18px 20px; }
+.tok-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--tui-box); color: var(--tui-dim); }
+.tok-head b { font-weight: 500; }
+.tok-key { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 12px; vertical-align: -1px; background: var(--tui-box); }
+.tok-key--on { background: var(--tui-accent); }
+.tok-rows { display: grid; gap: 4px; }
+.tok-row { display: grid; grid-template-columns: 10em 3em minmax(0, 1fr) 5.5em; align-items: center; gap: 12px; min-height: 22px; }
+.tok-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tok-count, .tok-val { text-align: right; color: var(--tui-dim); font-variant-numeric: tabular-nums; }
+.tok-track { height: 8px; background: rgb(255 255 255 / .04); border-radius: 1px; }
+.tok-track i { display: block; height: 100%; width: var(--w); border-radius: 1px;
+               background: linear-gradient(90deg, var(--tui-accent) 0 var(--r), var(--tui-box) var(--r) 100%); }
+/* the one section laid out the other way round: the chart on the left, its four figures stacked on the right */
+#tokens .stats { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-5); align-content: start; }
+@media (min-width: 1024px) { #tokens .stats, #tokens .tok-frame { grid-row: 1; } }
+@media (max-width: 1023px) { #tokens .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--s-7); } #tokens .tok-frame { margin-top: var(--s-6); } }
+#tokens .stats dt { font-size: 16px; color: var(--ink); }
+@media (max-width: 639px) { .tok-row { grid-template-columns: 8em minmax(0, 1fr) 5em; } .tok-count { display: none; } .tok-frame { padding: var(--s-3); } }
+
+/* ---------------------------------------------------------------- clients: facts beside the diagram */
+.facts { display: grid; gap: var(--s-3); }
+.facts li { padding-top: var(--s-3); border-top: 1px solid var(--line); font-size: 16px; line-height: 1.5; }
+.facts-link { margin-top: var(--s-5); }
+#clients .frame .dg { position: absolute; inset: 0; }
+@media (max-width: 1023px) { #clients .frame { margin-top: var(--s-6); } }
+
+/* ---------------------------------------------------------------- install: a labelled field beside the commands */
+.install-form { display: grid; gap: var(--s-4); justify-items: start; }
+.install-form .control { width: 100%; font-size: 16px; }
+.install-form textarea { resize: none; overflow: hidden; field-sizing: content; word-break: break-all; }
+.install-help { font-size: var(--t-small); color: var(--muted); }
+.install-help.is-error { color: #ff8a80; }
+.install__note { font-size: var(--t-small); color: var(--muted); }
+.install-panel { --p-h: 520px; display: flex; align-items: center; padding: var(--s-6); }
+@media (max-width: 639px) { .install-panel { --p-h: 0px; padding: var(--s-4); } }
+.install-panel > .tui { position: relative; z-index: 1; }
+.commands { width: 100%; display: grid; gap: var(--s-4); align-content: start; }
+.commands pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.commands__copy { min-height: 44px; padding: 0 var(--s-4); border-radius: var(--r-sm); border: 1px solid var(--tui-box); background: transparent;
+                  color: var(--tui-ink); font: 500 14px/1 var(--font-text); cursor: pointer; transition: background-color 150ms var(--ease); }
+.commands__copy:hover { background: rgb(255 255 255 / .06); }
+@media (max-width: 1023px) { .install-panel { margin-top: var(--s-6); } }
+
+/* ---------------------------------------------------------------- questions: plugit --help beside the answers */
+.faq-side { display: grid; gap: var(--s-5); }
+.faq-frame { padding: var(--s-5); display: block; }
+.faq-frame .tui { white-space: normal; }
+.help-row { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 8px; padding-top: 6px; }
+@media (max-width: 1023px) { .faq-side { margin-bottom: var(--s-6); } }
+
+/* ---------------------------------------------------------------- the nav's logo */
+.plug { width: 22px; height: 22px; flex: none; color: var(--accent); }
+.nav__logo { display: inline-flex; align-items: center; gap: 10px; }
+.plug { transition: transform 150ms var(--ease); }
+.nav__logo:hover .plug { transform: translateY(2px); }
+
+/* fit fixes: a picker row runs the window's full width (a grid button otherwise shrinks to its text);
+   the safety and install frames are as tall as what they hold */
+.t-row, .g-row { width: 100%; }
+.safety-frame { --ratio: 0px; }
+.guards-intro { font-size: 16px; line-height: 1.55; margin-bottom: var(--s-5); }
+/* the statement: the moment's line at the page's heading scale, two terminals under it */
+.statement .mo-lt__type { font-size: var(--t-h2, clamp(36px, 3.2vw, 52px)); max-width: none; }
+.key-frame { padding: var(--s-5); }
+.key-frame .tui { width: 100%; font-size: 15px; padding: 20px 24px; }
+@media (max-width: 639px) { .key-frame .tui { font-size: 13px; padding: 14px 16px; } }
+@media (max-width: 1023px) { .key-frame + .key-frame { margin-top: var(--s-5); } }
+/* a phone's hero frame is short: the picker keeps its title, stats, rows and filter, drops the subtitle and detail line */
+@media (max-width: 639px) { .picker > .tui-box:first-child > .tui-dim, .picker .tui-detail { display: none; } .picker .tui-box { margin-bottom: 4px; } }
+
+/* a phone: these two hold more than one screen, so each takes exactly two (system.css --hm) */
+@media (max-width: 639px) { #safety, #faq { --hm: 2; } }
+
+/* The owner chose a diagram that loops with no pause control (WCAG 2.2.2 asks for one on motion past 5 s). */
+#clients .dg-pause { display: none; }
+
+/* the close and the 404: the words on the left, a terminal on the right */
+.close-frame, .nf-frame { padding: var(--s-5); }
+.close-frame .tui, .nf-frame .tui { width: 100%; }
+.closing__cta.grid { display: grid; align-items: start; column-gap: var(--gutter); }
+.close__main { display: flex; flex-direction: column; gap: var(--s-6); }
+.close__main > .btn--xl { align-self: stretch; }
+@media (max-width: 1023px) { .close-frame, .nf-frame { margin-top: var(--s-6); } }
+/* a phone keeps the close to one screen: the install section just above already shows these commands */
+@media (max-width: 639px) { .close-frame { display: none; } }
+.close-frame .tui, .nf-frame .tui { overflow-wrap: anywhere; }
+
+/* a cross-fade between the home page and the 404 (the header holds still) */
+@view-transition { navigation: auto; }
+.nav { view-transition-name: nav; }
+
+/* a phone: the statement's and safety's frames take what they hold, so the section grows instead of the frames running out of it */
+@media (max-width: 639px) { #local .grid.fill, #safety .grid.fill { flex: 1 0 auto; } }
