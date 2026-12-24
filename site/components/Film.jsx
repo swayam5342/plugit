@@ -2,33 +2,36 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { asset } from '@/lib';
+import SectionHead from '@/components/SectionHead';
 
-// The real vhs recording, with its moments as chapters that seek the video.
+// The real vhs recording (48 s), with its moments as chapters that seek the video.
 const CHAPTERS = [
-  { at: 3.9, still: 'still-picker.jpg', label: 'Pick the tools', alt: "The picker with Petstore's tools grouped by tag" },
-  { at: 9.0, still: 'still-detail.jpg', label: 'Inspect one', alt: 'The tool detail for findPetsByStatus' },
-  { at: 22.2, still: 'still-try.jpg', label: 'Call it', alt: 'A real call with the response filtered to three fields' },
-  { at: 26.9, still: 'still-chooser.jpg', label: 'Choose a client', alt: 'The client chooser listing eight MCP clients' },
-  { at: 30.6, still: 'still-install.jpg', label: 'Installed', alt: 'The install diff, with a backup made first' },
-  { at: 37.2, still: 'still-graphql.jpg', label: 'A GraphQL schema', alt: "The picker with a GraphQL schema's queries selected and its mutations held back in read-only" },
-  { at: 41.8, still: 'still-har.jpg', label: 'A HAR capture', alt: 'The picker with REST tools templated from a browser capture, such as GET /users/{users_id}' },
+  { at: 3.9, still: 'still-picker.jpg', label: 'Pick the tools' },
+  { at: 9.0, still: 'still-detail.jpg', label: 'Inspect a tool' },
+  { at: 22.2, still: 'still-try.jpg', label: 'Make a real call' },
+  // a plain terminal tile for these two: their frames show the recording machine's local paths
+  { at: 26.9, still: 'chapter-terminal.svg', label: 'Choose a client' },
+  { at: 30.6, still: 'chapter-terminal.svg', label: 'Install it' },
+  { at: 37.2, still: 'still-graphql.jpg', label: 'A GraphQL schema' },
+  { at: 41.8, still: 'still-har.jpg', label: 'A HAR capture' },
 ];
 
+const clock = (s) => `0:${String(Math.floor(s)).padStart(2, '0')}`;
+
+// It plays only when asked: a click on the video or on a chapter.
 export default function Film() {
   const video = useRef(null);
   const [current, setCurrent] = useState(-1);
 
   useEffect(() => {
     const v = video.current;
-    if (!v) return;
+    if (!v) return undefined;
     const onTime = () => {
       let idx = -1;
       CHAPTERS.forEach((c, i) => { if (v.currentTime >= c.at - 0.3) idx = i; });
       setCurrent(idx);
     };
     v.addEventListener('timeupdate', onTime);
-    // Respect reduced motion: no autoplay, the poster stays until asked.
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) v.pause();
     return () => v.removeEventListener('timeupdate', onTime);
   }, []);
 
@@ -40,41 +43,40 @@ export default function Film() {
   };
 
   return (
-    <section className="film wrap" id="film" aria-labelledby="film-title">
-      <div className="film-head">
-        <h2 id="film-title" className="head" data-reveal>Under a minute, start to finish</h2>
-        <p data-reveal>
-          Adding the Petstore API, inspecting a tool, keeping three response fields, linting, one real call, then
-          installing into Claude Desktop. Then a GraphQL schema and a browser capture in the same picker. Recorded in
-          a terminal, not mocked up.
-        </p>
-      </div>
-      <figure className="film-frame">
-        <video
-          ref={video}
-          className="film-video"
-          src={asset('/media/demo.mp4')}
-          poster={asset('/media/demo-poster.jpg')}
-          width={1280}
-          height={760}
-          muted
-          loop
-          playsInline
-          autoPlay
-          preload="metadata"
-          aria-label="Screen recording of PlugIt in a terminal"
+    <section className="section" id="demo" aria-labelledby="demo-h">
+      <div className="wrap">
+        <SectionHead
+          id="demo-h"
+          title="PlugIt in a real terminal, 48 seconds"
+          lead="This recording uses the Petstore sample API: add it, inspect a tool, keep three response fields, make one call and install it into Claude Desktop. Then a GraphQL schema and a browser capture."
         />
-      </figure>
-      <ol className="chapters" aria-label="Jump to a moment">
-        {CHAPTERS.map((c, i) => (
-          <li key={c.at}>
-            <button type="button" onClick={() => seek(c.at)} aria-current={current === i ? 'true' : undefined}>
-              <img src={asset(`/media/${c.still}`)} width={1280} height={760} alt={c.alt} loading="lazy" />
-              <span>{c.label}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
+        <div className="player fill">
+          <div className="player__screen">
+            <video
+              ref={video}
+              src={asset('/media/demo.mp4')}
+              poster={asset('/media/demo-poster.jpg')}
+              width={1280}
+              height={760}
+              controls
+              muted
+              playsInline
+              preload="metadata"
+              aria-label="Screen recording of PlugIt in a terminal"
+            />
+          </div>
+          <ol className="player__list" aria-label="Chapters">
+            {CHAPTERS.map((c, i) => (
+              <li key={c.at}>
+                <button type="button" className="chapter" onClick={() => seek(c.at)} aria-current={current === i ? 'true' : undefined}>
+                  <img src={asset(`/media/${c.still}`)} width={1280} height={760} alt="" loading="lazy" />
+                  <span>{c.label}<small>{clock(c.at)}</small></span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
     </section>
   );
 }

@@ -1,69 +1,51 @@
-// Two-ended rows in one column: what PlugIt plugs into, reads and signs in with.
-const GROUPS = [
-  {
-    word: 'Clients',
-    rows: [
-      ['#d97757', 'Claude Desktop', 'its config file'], // taste-skill-ignore: Claude's own mark colour, as this row's identity dot
-      ['#e8875b', 'Claude Code', 'claude mcp add'],
-      ['#ffffff', 'OpenAI Codex', 'codex mcp add'],
-      ['#9aa39a', 'Cursor', '~/.cursor/mcp.json'],
-      ['#4aa3f0', 'VS Code with GitHub Copilot', 'user mcp.json'],
-      ['#3ecfb2', 'Windsurf', 'mcp_config.json'],
-      ['#7aa7ff', 'Gemini CLI', '~/.gemini/settings.json'],
-      ['#c6f19d', 'LM Studio', '~/.lmstudio/mcp.json'],
-      ['ring', 'Any other MCP client', 'stdio or HTTP'],
-    ],
-  },
-  {
-    word: 'Specs',
-    rows: [
-      ['#8cc98f', 'OpenAPI 3.0 and 3.1', 'JSON or YAML'],
-      ['#8cc98f', 'Swagger 2.0', 'JSON or YAML'],
-      ['#8cc98f', 'Postman collections', 'v2.0, v2.1'],
-      ['#8cc98f', 'GraphQL schemas', 'SDL or introspection'],
-      ['#8cc98f', 'Live GraphQL endpoints', '--introspect'],
-      ['#8cc98f', 'HAR browser captures', 'shapes only, no values'],
-      ['#8cc98f', 'Form and multipart bodies', '611 of 612 Stripe ops'],
-    ],
-  },
-  {
-    word: 'Credentials',
-    rows: [
-      ['#e5c07b', 'Bearer, header or query keys', 'keyring or env'],
-      ['#e5c07b', 'Basic auth', 'user:password'],
-      ['#e5c07b', 'OAuth2 client credentials', 'your token_url'],
-      ['#e5c07b', 'OAuth2 device sign-in', 'refresh in keyring'],
-    ],
-  },
-];
+import SectionHead from '@/components/SectionHead';
 
-function Group({ g }) {
-  return (
-    <div>
-      <p className="group-word" data-reveal>{g.word}</p>
-      <ul className="rows">
-        {g.rows.map(([c, name, val]) => (
-          <li key={name}>
-            <span
-              className="dot"
-              style={c === 'ring' ? { '--c': 'var(--surface)', boxShadow: 'inset 0 0 0 2px #9aa39a' } : { '--c': c }}
-            />
-            <span>{name}</span>
-            <span className="val">{val}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+// What goes in and what comes out: the spec formats PlugIt reads, and the MCP clients it installs into.
+// diagram.js draws it with the real marks (icons.mjs fetched them into public/assets/icons).
+const DIAGRAM = {
+  layout: 'bowtie',
+  alt: 'OpenAPI, Postman and GraphQL specs go into PlugIt, which serves their tools to Claude, Codex, Cursor and VS Code.',
+  sources: [
+    { label: 'OpenAPI', icon: 'openapi', sub: '3.0, 3.1, Swagger 2.0' },
+    { label: 'Postman', icon: 'postman', sub: 'v2.0, v2.1' },
+    { label: 'GraphQL', icon: 'graphql', sub: 'SDL, introspection' },
+  ],
+  core: { label: 'PlugIt', icon: 'ui:plug' },
+  targets: [
+    { label: 'Claude', icon: 'claude', sub: 'Desktop and Code' },
+    { label: 'Codex', icon: 'openai', sub: 'OpenAI' },
+    { label: 'Cursor', icon: 'cursor', sub: 'mcp.json' },
+    { label: 'VS Code', icon: 'visual-studio-code', sub: 'GitHub Copilot' },
+  ],
+};
 
-// The heading, then two columns: the clients, and the specs and credentials.
+// The diagram holds still and plays one pulse while the pointer is on it: nothing moves on its own,
+// so it needs no pause button and never starts because the page scrolled.
 export default function Clients() {
   return (
-    <section className="clients wrap" id="clients" aria-labelledby="clients-title">
-      <h2 id="clients-title" className="clients-title" data-reveal>Works where you work</h2>
-      <div className="clients-colgroup"><Group g={GROUPS[0]} /></div>
-      <div className="clients-colgroup"><Group g={GROUPS[1]} /><Group g={GROUPS[2]} /></div>
+    <section className="section" id="clients" aria-labelledby="clients-h">
+      <div className="wrap">
+        <SectionHead
+          id="clients-h"
+          title="Installs into 8 MCP clients"
+          lead="Claude Desktop, Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI and LM Studio each get their entry from plugit install. Any other client connects over stdio."
+        />
+        <div className="grid grid--top">
+          <div className="span-5">
+            <ul className="facts">
+              <li>Reads OpenAPI 3.0 and 3.1, Swagger 2.0, Postman, GraphQL and HAR captures</li>
+              <li>Signs in with API keys, basic auth or OAuth2</li>
+              <li>Parses all 1,307 of GitHub&rsquo;s operations and 611 of Stripe&rsquo;s 612</li>
+            </ul>
+            <p className="facts-link"><a className="link" href="https://github.com/swayam5342/plugit#readme">Read the README</a></p>
+          </div>
+          <div className="frame frame--split span-6 start-7">
+            <div className="dg" data-diagram="" data-dg-still="">
+              <script type="application/json" dangerouslySetInnerHTML={{ __html: JSON.stringify(DIAGRAM) }} />
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   );
 }
