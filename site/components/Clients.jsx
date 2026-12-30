@@ -4,6 +4,7 @@ import SectionHead from '@/components/SectionHead';
 // diagram.js draws it with the real marks (icons.mjs fetched them into public/assets/icons).
 const DIAGRAM = {
   layout: 'bowtie',
+  phoneLoop: true, // the kit holds diagrams still under 640px; this one loops on phones too
   alt: 'OpenAPI, Postman and GraphQL specs go into PlugIt, which serves their tools to Claude, Codex, Cursor and VS Code.',
   sources: [
     { label: 'OpenAPI', icon: 'openapi', sub: '3.0, 3.1, Swagger 2.0' },
@@ -19,8 +20,7 @@ const DIAGRAM = {
   ],
 };
 
-// The diagram holds still and plays one pulse while the pointer is on it: nothing moves on its own,
-// so it needs no pause button and never starts because the page scrolled.
+// The diagram loops while it is on screen, phones included (the owner's choice), with no pause button.
 export default function Clients() {
   return (
     <section className="section" id="clients" aria-labelledby="clients-h">

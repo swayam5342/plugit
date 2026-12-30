@@ -109,11 +109,6 @@ export default function Picker() {
           <i style={{ width: `${Math.max(Math.min((budget / BUDGET) * 100, 100), budget ? 1 : 0)}%`, background: gaugeColor }} />
         </span>
       </div>
-      <div className="tui-detail">
-        <span className="tui-dim">⎿</span>{'  '}
-        <span className={`m ${current.method.toLowerCase()}`}>{current.method}</span> {current.path}
-        <span className="tui-dim tui-desc">{current.desc}</span>
-      </div>
 
       <div className="tui-list" role="group" aria-label="GitHub issues and pulls operations">
         {grouped.map(([name, list]) => (
@@ -148,6 +143,13 @@ export default function Picker() {
           </div>
         ))}
         {grouped.length === 0 && <div className="tui-dim tui-empty">no tool matches /{filter}</div>}
+      </div>
+      {/* under the list, not over it: a description that wraps to more lines must never move the rows
+          under the pointer, or hovering flips between two rows */}
+      <div className="tui-detail">
+        <span className="tui-dim">⎿</span>{'  '}
+        <span className={`m ${current.method.toLowerCase()}`}>{current.method}</span> {current.path}
+        <span className="tui-dim tui-desc">{current.desc}</span>
       </div>
 
       <label className="tui-box tui-prompt">

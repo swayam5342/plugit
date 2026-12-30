@@ -1,4 +1,8 @@
+import { Fragment } from 'react';
 import Plug from '@/components/Plug';
+
+// GitHub's published spec, the install section's default: the commands below run as pasted
+const SPEC = 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json';
 
 const REPO = 'https://github.com/swayam5342/plugit';
 
@@ -30,7 +34,7 @@ export default function Footer() {
           <div className="frame close-frame span-6 start-7">
             <div className="tui" role="img" aria-label="Three commands: go install PlugIt, plugit add github with GitHub's spec, plugit install github">
               <div aria-hidden="true"><span className="tui-accent">&gt;</span> go install github.com/swayam5342/plugit/cmd/plugit@latest</div>
-              <div aria-hidden="true"><span className="tui-accent">&gt;</span> plugit add github api.github.com.json</div>
+              <div aria-hidden="true"><span className="tui-accent">&gt;</span> plugit add github {SPEC.split('/').map((part, i) => <Fragment key={i}>{i > 0 && <>/<wbr /></>}{part}</Fragment>)}</div>
               <div aria-hidden="true"><span className="tui-accent">&gt;</span> plugit install github</div>
             </div>
           </div>
