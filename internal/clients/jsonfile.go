@@ -136,6 +136,7 @@ func find(ms []member, key string) int {
 // servers returns the top-level members and the servers members (nil if
 // there's no servers key yet).
 func servers(data []byte, f Format) (top, srv []member, err error) {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")) // a byte order mark, as Windows editors write
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil, nil
 	}

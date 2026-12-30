@@ -83,8 +83,9 @@ first --header is. Any other --header is a fixed header.
 
 --auth names the credential instead: bearer, basic, header:NAME or
 query:NAME. It is kept in keyring:plugit/api-<name> (store it with plugit
-auth), or where --secret env:VAR|keyring:svc/key says. With --auth, every
---header is a fixed header.
+auth), or where --secret env:VAR|keyring:svc/key says. If a removed API of
+that name left a credential there, add refuses unless --secret names it. With
+--auth, every --header is a fixed header.
 
 A HAR capture (a browser or proxy recording) keeps shapes only, never a
 captured value. Without --endpoint, plugit lists the origins it reached and
@@ -167,6 +168,12 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	auth, fixed, err := addCredential(s)
 	if err != nil {
 		return err
+	}
+
+	leftover := leftoverCredential(d.resolver, s.name)
+	if s.auth != "" && s.secret == "" && leftover {
+		ref := apiSecretRef(s.name)
+		return fmt.Errorf("%s already holds a credential, from an earlier API named %s: pass --secret %s to send it to this API, or pick another name", ref, s.name, ref)
 	}
 
 	src, err := loadAddSource(ctx, s, d, auth, fixed)
@@ -252,10 +259,18 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	}
 	cfg.Network.MaxResponseBytes = config.DefaultMaxResponseBytes
 	cfg.Log.Args = config.LogArgsRedacted
-	fromSpec := false
+	fromSpec, stored := false, false
 	if cfg.Auth.Type == config.AuthNone && len(m.Auth) > 0 {
 		if cfg.Auth, fromSpec, err = addSpecAuth(d, cfg, m.Auth); err != nil {
 			return err
+		}
+		if fromSpec && leftover {
+			// Replace the old credential before anything can send it here;
+			// without a new one, save no auth.
+			if stored = storeAddCredential(d, cfg); !stored {
+				cfg.Auth, fromSpec = config.Auth{Type: config.AuthNone}, false
+				_, _ = fmt.Fprintf(d.stderr, "note: no auth saved, since %s holds an earlier API's credential; set it up with plugit auth %s\n", apiSecretRef(s.name), s.name)
+			}
 		}
 		hidden = hiddenParams(cfg.Auth, fixed)
 		prepared = prepareAll(m.Tools, hidden)
@@ -277,7 +292,9 @@ func addAPI(ctx context.Context, s addSettings, d addDeps) error {
 	if err := saveAPIFiles(d.paths, cfg, src.snapshot, m, parserID(d.info)); err != nil {
 		return err
 	}
-	stored := fromSpec && storeAddCredential(d, cfg)
+	if fromSpec && !stored {
+		stored = storeAddCredential(d, cfg)
+	}
 	return printAddSummary(d.out, cfg, active, hidden, stored)
 }
 
@@ -474,23 +491,4 @@ func saveAPIFiles(p config.Paths, cfg *config.API, snapshot []byte, m *model.Man
 		return err
 	}
 	return config.SaveAPI(p, cfg)
-}
-
-// initialSelection preselects everything the mode lists when that fits the
-// default budget, and nothing otherwise (a 1,000-op spec starts empty).
-func initialSelection(tools []model.Tool, mode string) config.Toolset {
-	ts := config.Toolset{Tools: map[string]config.ToolOverride{}}
-	var listable []model.Tool
-	for _, t := range tools {
-		if core.ModeLists(t.Safety, core.Mode(mode)) {
-			listable = append(listable, t)
-		}
-	}
-	if len(listable) > defaultMaxTools {
-		return ts
-	}
-	for _, t := range listable {
-		ts.Tools[string(t.Key)] = config.ToolOverride{}
-	}
-	return ts
 }

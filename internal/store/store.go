@@ -22,8 +22,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	// Registers the pure-Go "sqlite" database/sql driver.
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite" // also registers the pure-Go "sqlite" database/sql driver
+	sqlite3 "modernc.org/sqlite/lib"
 
 	core "github.com/swayam5342/plugit-core"
 	"github.com/swayam5342/plugit/internal/config"
@@ -115,7 +115,13 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, fmt.Errorf("opening call log: %w", err)
 	}
 	db := &DB{sql: sqlDB}
-	if err := db.migrate(ctx); err != nil {
+	// SQLite reports some locks at once, whatever busy_timeout says (another
+	// process creating the log or switching it to WAL), so retry those.
+	err = db.migrate(ctx)
+	for deadline := time.Now().Add(busyWait); isBusy(err) && time.Now().Before(deadline) && ctx.Err() == nil; err = db.migrate(ctx) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
 		_ = sqlDB.Close()
 		if errors.Is(err, errOldSchema) {
 			// A pre-rebuild log is incompatible (no additive migration before
@@ -128,6 +134,14 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// busyWait is how long Open waits for a locked log.
+const busyWait = 5 * time.Second
+
+func isBusy(err error) bool {
+	e, ok := errors.AsType[*sqlite.Error](err)
+	return ok && e.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 var errOldSchema = errors.New("call log predates the protocol-core rebuild")

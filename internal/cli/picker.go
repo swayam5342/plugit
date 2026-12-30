@@ -83,3 +83,22 @@ func chooseClients(cmd *cobra.Command) func([]clientOption) ([]clients.Client, e
 		return out, nil
 	}
 }
+
+// initialSelection preselects everything the mode lists when that fits the
+// default budget, and nothing otherwise (a 1,000-op spec starts empty).
+func initialSelection(tools []model.Tool, mode string) config.Toolset {
+	ts := config.Toolset{Tools: map[string]config.ToolOverride{}}
+	var listable []model.Tool
+	for _, t := range tools {
+		if core.ModeLists(t.Safety, core.Mode(mode)) {
+			listable = append(listable, t)
+		}
+	}
+	if len(listable) > defaultMaxTools {
+		return ts
+	}
+	for _, t := range listable {
+		ts.Tools[string(t.Key)] = config.ToolOverride{}
+	}
+	return ts
+}

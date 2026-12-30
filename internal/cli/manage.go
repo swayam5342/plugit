@@ -102,14 +102,14 @@ func newRemoveCmd(g *globalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return removeAPI(p, args[0], yesFlag, terminalConfirm(cmd), clients.DefaultEnv(), cmd.OutOrStdout())
+			return removeAPI(p, args[0], yesFlag, terminalConfirm(cmd), clients.DefaultEnv(), exec.LookPath, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().BoolVar(&yesFlag, "yes", false, "don't ask for confirmation")
 	return cmd
 }
 
-func removeAPI(p config.Paths, name string, yesFlag bool, confirm func(string) (bool, error), env clients.Env, w io.Writer) error {
+func removeAPI(p config.Paths, name string, yesFlag bool, confirm func(string) (bool, error), env clients.Env, lookPath func(string) (string, error), w io.Writer) error {
 	dir, err := p.APIDir(name)
 	if err != nil {
 		return err
@@ -128,7 +128,17 @@ func removeAPI(p config.Paths, name string, yesFlag bool, confirm func(string) (
 		return err
 	}
 	for _, info := range clients.All() {
-		for key, e := range clientEntries(info, env) {
+		if info.CLI != "" {
+			if _, err := lookPath(info.CLI); err == nil {
+				_, _ = fmt.Fprintf(w, "If you installed it in %s, run `plugit uninstall %s --client %s`\n", info.Name, name, info.ID)
+			}
+			continue
+		}
+		entries, err := clientEntries(info, env)
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "%s's config can't be read, so check it for an entry yourself: %v\n", info.Name, err)
+		}
+		for key, e := range entries {
 			if e.API == name {
 				if _, err := fmt.Fprintf(w, "%s still has an entry %q for it: run `plugit uninstall %s --client %s", info.Name, key, name, info.ID); err != nil {
 					return err
@@ -143,22 +153,22 @@ func removeAPI(p config.Paths, name string, yesFlag bool, confirm func(string) (
 	return nil
 }
 
-// clientEntries returns the plugit entries in a file client's config; CLI
-// clients and unreadable configs have none.
-func clientEntries(info clients.Info, env clients.Env) map[string]clients.PlugitEntry {
-	if info.CLI != "" {
-		return nil
-	}
+// clientEntries returns the plugit entries in a file client's config: none
+// when it doesn't exist, an error when it can't be read.
+func clientEntries(info clients.Info, env clients.Env) (map[string]clients.PlugitEntry, error) {
 	path, err := clients.ConfigPath(info.ID, env)
 	if err != nil {
-		return nil
+		return nil, nil // no config location on this system: nothing installed
 	}
 	data, existed, err := clients.ReadConfig(path)
 	if err != nil || !existed {
-		return nil
+		return nil, err
 	}
-	entries, _ := clients.PlugitEntries(data, info.Format)
-	return entries
+	entries, err := clients.PlugitEntries(data, info.Format)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return entries, nil
 }
 
 type doctorDeps struct {
@@ -247,7 +257,11 @@ func runDoctor(d doctorDeps) int {
 			continue
 		}
 		c := info.Name
-		entries := clientEntries(info, d.env)
+		entries, err := clientEntries(info, d.env)
+		if err != nil {
+			r.warn("%s: config can't be read, so its entries aren't checked: %v", c, err)
+			continue
+		}
 		if len(entries) == 0 {
 			r.info("%s: no plugit entries", c)
 			continue

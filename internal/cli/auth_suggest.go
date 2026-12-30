@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -95,15 +96,25 @@ func chooseAuth(ask func(string) (string, error), w io.Writer, opts []authOption
 	return opts[n-1], true, nil
 }
 
-// authCommand is the plugit auth command line that sets up o.
+// pasteSafeRe matches names that mean the same in every shell.
+var pasteSafeRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
+// authCommand is the plugit auth command line that sets up o. The name is
+// the spec's, and header names may hold shell metacharacters (` & | $). No
+// quoting works in every shell, so such a name is left as NAME to fill in.
 func authCommand(api string, o authOption) string {
 	cmd := "plugit auth " + api + " --type " + o.flags.typ
-	if o.flags.header != "" {
-		cmd += " --header " + o.flags.header
+	arg := func(flag, name string) {
+		if name == "" {
+			return
+		}
+		if !pasteSafeRe.MatchString(name) {
+			name = "NAME"
+		}
+		cmd += " " + flag + " " + name
 	}
-	if o.flags.param != "" {
-		cmd += " --param " + o.flags.param
-	}
+	arg("--header", o.flags.header)
+	arg("--param", o.flags.param)
 	return cmd
 }
 

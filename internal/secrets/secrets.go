@@ -16,6 +16,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	core "github.com/swayam5342/plugit-core"
 )
 
 // Sentinel errors callers can match with errors.Is.
@@ -60,8 +62,12 @@ func ParseRef(s string) (Ref, error) {
 	case "literal":
 		return Ref{Scheme: Literal, Literal: rest}, nil
 	case "env":
+		// Never echo rest: a token may have been put here by mistake.
 		if !envVarRe.MatchString(rest) {
-			return Ref{}, fmt.Errorf("%w: env:%s is not a valid variable name", ErrInvalidRef, rest)
+			return Ref{}, fmt.Errorf("%w: env: takes the name of a variable (letters, digits and '_'), not its value", ErrInvalidRef)
+		}
+		if core.Redact(rest, nil) != rest {
+			return Ref{}, fmt.Errorf("%w: env: takes the name of a variable, and this looks like a token", ErrInvalidRef)
 		}
 		return Ref{Scheme: Env, Var: rest}, nil
 	case "keyring":
