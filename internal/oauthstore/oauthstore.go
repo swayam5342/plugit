@@ -7,14 +7,21 @@
 // out. KeyringStore.Refresh therefore loads, refreshes and saves while
 // holding an exclusive OS file lock on <root>/data/oauth/<api>.lock. The OS
 // releases the lock if the process dies.
+//
+// plugit remove leaves the item in place, so the stored value is
+// "<label>:<token>", where the label is a hash of what the token was issued
+// for (KeyringStore.Binding). A token with any other label is never used.
 package oauthstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -50,9 +57,12 @@ type KeyringSetter interface {
 // shares state only through the keyring and the lock file, as separate
 // processes do.
 type KeyringStore struct {
-	Get         secrets.KeyringGetter
-	Set         KeyringSetter
-	API         string
+	Get secrets.KeyringGetter
+	Set KeyringSetter
+	API string
+	// Binding names what the token was issued for. A token saved under one
+	// binding can't be loaded under another.
+	Binding     string
 	LockPath    string
 	LockTimeout time.Duration
 }
@@ -60,7 +70,8 @@ type KeyringStore struct {
 var _ core.RefreshStore = KeyringStore{}
 
 // Load reads the stored refresh token without taking the lock (a read-only
-// check, as plugit doctor does).
+// check, as plugit doctor does). A token saved under another Binding, or
+// unlabelled by plugit v0.3.2 and earlier, is ErrNoRefreshToken.
 func (k KeyringStore) Load() (string, error) {
 	if k.Get == nil {
 		return "", core.ErrNoRefreshToken
@@ -72,7 +83,18 @@ func (k KeyringStore) Load() (string, error) {
 	case err != nil:
 		return "", fmt.Errorf("%w: reading %s", secrets.ErrKeyring, RefreshTokenRef(k.API))
 	}
-	return v, nil
+	token, ok := strings.CutPrefix(v, k.label())
+	if !ok || token == "" {
+		return "", fmt.Errorf("%w (%s was not issued for the current settings, so it is not used; plugit auth %s)", core.ErrNoRefreshToken, RefreshTokenRef(k.API), k.API)
+	}
+	return token, nil
+}
+
+// label is a hash because Windows caps a keyring value at 2560 bytes, which
+// the token needs.
+func (k KeyringStore) label() string {
+	sum := sha256.Sum256([]byte(k.Binding))
+	return hex.EncodeToString(sum[:]) + ":"
 }
 
 // Refresh loads the stored token, calls fn with it and stores what fn
@@ -116,7 +138,7 @@ func (k KeyringStore) save(v string) error {
 	if k.Set == nil {
 		return errors.New("no keyring to store the refresh token in")
 	}
-	if err := k.Set.Set(KeyringService, RefreshTokenKey(k.API), v); err != nil {
+	if err := k.Set.Set(KeyringService, RefreshTokenKey(k.API), k.label()+v); err != nil {
 		return fmt.Errorf("%w: could not store %s", secrets.ErrKeyring, RefreshTokenRef(k.API))
 	}
 	return nil

@@ -35,10 +35,11 @@ type fakeKeyring struct {
 	sets   int
 }
 
+// newKeyring holds rt as a store with no Binding saves it.
 func newKeyring(rt string) *fakeKeyring {
 	k := &fakeKeyring{items: map[string]string{}}
 	if rt != "" {
-		k.items[itemKey] = rt
+		k.items[itemKey] = KeyringStore{}.label() + rt
 	}
 	return k
 }
@@ -183,7 +184,7 @@ func TestRefreshConcurrentProcessesNoReuse(t *testing.T) {
 	if n != 2*calls {
 		t.Errorf("%d refreshes, want %d (expiry forced on every call)", n, 2*calls)
 	}
-	if got, want := kr.get(), fmt.Sprintf("test-refresh-token-%d", n); got != want {
+	if got, want := kr.get(), (KeyringStore{}).label()+fmt.Sprintf("test-refresh-token-%d", n); got != want {
 		t.Errorf("stored token = %q, want the last issued %q", got, want)
 	}
 }
@@ -334,7 +335,7 @@ func TestSave(t *testing.T) {
 	if herr := release(); herr != nil {
 		t.Errorf("holder: %v", herr)
 	}
-	if err == nil || kr.get() == "test-refresh-token-z" {
+	if err == nil || strings.Contains(kr.get(), "test-refresh-token-z") {
 		t.Errorf("Save ran while the lock was held: err = %v", err)
 	}
 }
@@ -395,5 +396,49 @@ func TestLockErrorHidesPath(t *testing.T) {
 				t.Errorf("err leaks the lock path: %v", err)
 			}
 		})
+	}
+}
+
+// A token is used only for what it was issued for. One left by a removed
+// API of the same name, one whose settings were edited since, or an unlabelled
+// one from an older plugit is refused before fn (the token request) runs, and
+// signing in again replaces it.
+func TestRefreshRefusesTokenFromAnotherSignIn(t *testing.T) {
+	kr := newKeyring("")
+	lock := lockPath(t)
+	old := KeyringStore{Get: kr, Set: kr, API: api, Binding: "https://old.example.test/token", LockPath: lock}
+	if err := old.Save(t.Context(), firstRT); err != nil {
+		t.Fatal(err)
+	}
+	labelled := kr.get()
+	store := old
+	store.Binding = "https://new.example.test/token"
+	for name, stored := range map[string]string{
+		"another binding": labelled,
+		"unlabelled":      firstRT,
+		"label only":      labelled[:len(labelled)-len(firstRT)],
+	} {
+		t.Run(name, func(t *testing.T) {
+			kr.items[itemKey] = stored
+			err := store.Refresh(t.Context(), func(string) (string, error) {
+				t.Error("the token was handed over for a refresh")
+				return "", nil
+			})
+			if !errors.Is(err, core.ErrNoRefreshToken) || !strings.Contains(err.Error(), "plugit auth pets") {
+				t.Errorf("err = %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), firstRT) {
+				t.Errorf("err shows the token: %v", err)
+			}
+		})
+	}
+	if err := store.Save(t.Context(), "test-refresh-token-new"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := store.Load(); err != nil || v != "test-refresh-token-new" {
+		t.Errorf("after signing in again: Load = %q, %v", v, err)
+	}
+	if _, err := old.Load(); !errors.Is(err, core.ErrNoRefreshToken) {
+		t.Errorf("the old settings can read the new token: %v", err)
 	}
 }

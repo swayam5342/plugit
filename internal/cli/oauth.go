@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	core "github.com/swayam5342/plugit-core"
@@ -22,8 +23,14 @@ func refreshStore(p config.Paths, cfg *config.API, get secrets.KeyringGetter, se
 	if err != nil {
 		return oauthstore.KeyringStore{}, err
 	}
+	endpoint, err := url.Parse(cfg.Endpoint)
+	if err != nil {
+		return oauthstore.KeyringStore{}, errors.New("the endpoint is not a valid URL")
+	}
+	// The access tokens it buys go to the endpoint, so its origin counts too.
+	binding := strings.Join([]string{cfg.Auth.TokenURL, cfg.Auth.ClientID, strings.ToLower(endpoint.Scheme + "://" + endpoint.Host)}, "\n")
 	wait := max(oauthstore.DefaultLockTimeout, cfg.Network.Timeout+10*time.Second)
-	return oauthstore.KeyringStore{Get: get, Set: set, API: cfg.Name, LockPath: lock, LockTimeout: wait}, nil
+	return oauthstore.KeyringStore{Get: get, Set: set, API: cfg.Name, Binding: binding, LockPath: lock, LockTimeout: wait}, nil
 }
 
 // oauthConfig resolves an API's OAuth settings, including the client
