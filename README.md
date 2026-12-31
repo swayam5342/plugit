@@ -50,7 +50,7 @@
 | 4 | **Observable** | A live call inspector, per-tool stats and a one-shot `try` command, all with secrets masked. |
 
 > [!NOTE]
-> **Status:** v0.3.2. The CLI and the `plugit.yaml` format may still change
+> **Status:** v0.3.3. The CLI and the `plugit.yaml` format may still change
 > before 1.0; config changes come with a version bump and an automatic migration.
 
 <br>

@@ -92,7 +92,7 @@ function Hero() {
               <a className="btn btn--primary" href="#install">Get PlugIt{ARROW}</a>
               <a className="btn btn--secondary" href="#demo">Watch the demo</a>
             </div>
-            <p className="hero__proof">v0.3.2 · one Go binary for Windows, macOS and Linux · Apache-2.0</p>
+            <p className="hero__proof">v0.3.3 · one Go binary for Windows, macOS and Linux · Apache-2.0</p>
           </div>
           <div className="hero__art span-6 start-7">
             <div className="ly-piece ly-piece--main">
