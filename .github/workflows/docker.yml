@@ -1,0 +1,79 @@
+name: Docker
+
+# Pushes ghcr.io/swayam5342/plugit when a release is published by hand, so an
+# image never exists for a draft nobody has checked. It packages the release's
+# own Linux binaries after verifying their provenance. Run it by hand to build
+# the image for a release that is already out.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to package, e.g. v0.3.2
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker
+
+env:
+  IMAGE: ghcr.io/swayam5342/plugit
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+      id-token: write # keyless provenance signing
+      attestations: write # SLSA build provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify the release binaries
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "bad tag: $TAG"; exit 1; }
+          [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = false ] || { echo "$TAG is a draft"; exit 1; }
+          for arch in amd64 arm64; do
+            f="plugit_${TAG#v}_linux_$arch.tar.gz"
+            gh release download "$TAG" -p "$f" -D "$RUNNER_TEMP"
+            gh attestation verify "$RUNNER_TEMP/$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG"
+            mkdir -p "ctx/$arch"
+            tar -xzf "$RUNNER_TEMP/$f" -C "ctx/$arch" plugit
+          done
+          cp LICENSE ctx/
+      - name: Smoke test
+        run: |
+          docker build -f Dockerfile -t plugit:smoke --build-arg TARGETARCH=amd64 ctx
+          docker run --rm plugit:smoke version | tee /dev/stderr | grep -F "${TAG#v}"
+      - name: Build and push
+        id: push
+        run: |
+          tags=(-t "$IMAGE:${TAG#v}")
+          # latest follows GitHub's latest release: never a prerelease or an older tag.
+          if [ "$(gh release view --json tagName -q .tagName)" = "$TAG" ]; then
+            tags+=(-t "$IMAGE:latest")
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          labels=()
+          for kv in "source=https://github.com/$GITHUB_REPOSITORY" "version=${TAG#v}" "licenses=Apache-2.0" \
+            "description=Turn any API description into a curated, safe MCP server"; do
+            labels+=(--label "org.opencontainers.image.$kv" --annotation "index:org.opencontainers.image.$kv")
+          done
+          docker buildx build -f Dockerfile --platform linux/amd64,linux/arm64 \
+            "${tags[@]}" "${labels[@]}" --metadata-file meta.json --push ctx
+          echo "digest=$(jq -er '."containerimage.digest"' meta.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
