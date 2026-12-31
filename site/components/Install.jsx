@@ -158,6 +158,9 @@ export default function Install() {
             <p className="install__note">
               Any recent Go works, on Windows, macOS or Linux. No Go? <a className="link" href="https://github.com/swayam5342/plugit/releases">Download a release binary</a>.
             </p>
+            <p className="install__note">
+              Have Docker? Try a spec without installing: <code>docker run -i <span className="nowrap">--rm</span> ghcr.io/swayam5342/plugit run <span className="nowrap">&lt;spec-url&gt;</span></code>. <a className="link" href="https://github.com/swayam5342/plugit#run-it-with-docker">Set it up in your client</a>.
+            </p>
           </form>
           <div className="panel install-panel span-6 start-7">
             <div className="tui commands">

@@ -223,6 +223,7 @@ html[data-ground] {
 .install-help { font-size: var(--t-small); color: var(--muted); }
 .install-help.is-error { color: #ff8a80; }
 .install__note { font-size: var(--t-small); color: var(--muted); }
+.nowrap { white-space: nowrap; }
 .install-panel { --p-h: 520px; display: flex; align-items: center; padding: var(--s-6); }
 @media (max-width: 639px) { .install-panel { --p-h: 0px; padding: var(--s-4); } }
 .install-panel > .tui { position: relative; z-index: 1; }
