@@ -63,6 +63,7 @@
 | **Scoop** (Windows) | `scoop bucket add swayam5342 https://github.com/swayam5342/scoop-bucket` then `scoop install swayam5342/plugit` |
 | **Go** | `go install github.com/swayam5342/plugit/cmd/plugit@latest` |
 | **Prebuilt binary** | Download the archive for your platform from the [latest release](https://github.com/swayam5342/plugit/releases/latest) and put `plugit` on your `PATH`. Builds exist for Windows, macOS and Linux on amd64 and arm64. |
+| **Docker** (`plugit run` only) | `docker pull ghcr.io/swayam5342/plugit`. See [Run it with Docker](#run-it-with-docker). |
 
 ```sh
 go install github.com/swayam5342/plugit/cmd/plugit@latest
@@ -102,6 +103,31 @@ Restart the client, and ask Claude to "find available pets using petstore".
 | `--tags`, `--methods`, `--paths` | Narrow big APIs (`--paths` takes a prefix or glob). |
 | `--header "X-Api-Key=env:PETS_KEY"` | Pass a credential as a reference, never a value: set `"env": {"PETS_KEY": "…"}` in the client config, or use `keyring:service/key`. |
 | `--endpoint` | Required whenever a credential is set, so a spec can't point your key at another host. |
+
+### Run it with Docker
+
+The image (amd64 and arm64) holds the released Linux binary and runs as a non-root user. Use it
+for `plugit run`; `-i` is required, because MCP talks over stdin:
+
+```json
+{
+  "mcpServers": {
+    "petstore": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "ghcr.io/swayam5342/plugit",
+               "run", "https://petstore.swagger.io/v2/swagger.json"]
+    }
+  }
+}
+```
+
+| Need | How |
+| :--- | :--- |
+| A local spec file | Mount it: `-v /full/path/spec.json:/spec.json:ro`, then `run /spec.json`. |
+| A credential | Add `-e PETS_KEY` to the Docker arguments, set `PETS_KEY` in the client's `env` block, and pass `--header "X-Api-Key=env:PETS_KEY"` with `--endpoint`. Containers have no OS keyring, so `keyring:` doesn't work. |
+| An API on your own machine | Use `host.docker.internal` instead of `localhost`, with `--allow-private`. If it is plain HTTP and you pass a credential, add `--allow-insecure` too. |
+
+To save, curate or install APIs (`add`, `install`, `auth`), use one of the other install methods.
 
 <br>
 
@@ -264,6 +290,7 @@ cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --ignore-missing -c checksums.txt
 gh attestation verify plugit_<version>_<os>_<arch>.tar.gz --repo swayam5342/plugit
+gh attestation verify oci://ghcr.io/swayam5342/plugit:<version> --repo swayam5342/plugit   # Docker image
 ```
 
 <br>
