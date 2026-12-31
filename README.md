@@ -50,7 +50,7 @@
 | 4 | **Observable** | A live call inspector, per-tool stats and a one-shot `try` command, all with secrets masked. |
 
 > [!NOTE]
-> **Status:** v0.3.1. The CLI and the `plugit.yaml` format may still change
+> **Status:** v0.3.2. The CLI and the `plugit.yaml` format may still change
 > before 1.0; config changes come with a version bump and an automatic migration.
 
 <br>
@@ -68,7 +68,7 @@
 go install github.com/swayam5342/plugit/cmd/plugit@latest
 ```
 
-`go install` needs Go (any recent version fetches the 1.26.7 toolchain plugit asks for) and puts
+`go install` needs Go (any recent version fetches the 1.26.12 toolchain plugit asks for) and puts
 `plugit` in `~/go/bin` (`%USERPROFILE%\go\bin` on Windows), which should be on your `PATH`.
 
 > [!TIP]

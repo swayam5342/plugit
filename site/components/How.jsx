@@ -37,7 +37,7 @@ const STEPS = [
         <div>    octocat/Hello-World/issues</div>
         <div>  Accept: application/json, */*;q=0.8</div>
         <div>  Authorization: <span className="tui-accent">***</span></div>
-        <div>  User-Agent: plugit/0.3.0</div>
+        <div>  User-Agent: plugit/0.3.2</div>
         <div><span className="tui-dim">←</span></div>
         <div><span className="tui-ok">HTTP 200 OK</span> application/json</div>
         <div className="tui-dim">Filtered to fields: number, title, state</div>
