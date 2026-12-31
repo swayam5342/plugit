@@ -151,6 +151,21 @@ func credentialPrompt(cfg *config.API) string {
 // an API named oauth-refresh-pets must not overwrite the token of API pets.
 func apiSecretRef(name string) string { return "keyring:plugit/api-" + name }
 
+// leftoverCredential reports whether an API's default keyring item is
+// already set: plugit remove leaves it, and a new API of that name would send
+// it to another endpoint. A nil res or a keyring that can't be read is no.
+func leftoverCredential(res *secrets.Resolver, name string) bool {
+	if res == nil || res.Keyring == nil {
+		return false
+	}
+	ref, err := secrets.ParseSecretRef(apiSecretRef(name))
+	if err != nil {
+		return false
+	}
+	_, err = res.Resolve(ref)
+	return err == nil
+}
+
 // newKeyringAuth is the auth block plugit auth sets up for an API with none.
 func newKeyringAuth(name string, f authFlags) (config.Auth, error) {
 	ref := apiSecretRef(name)

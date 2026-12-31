@@ -276,3 +276,27 @@ func TestStoreImplementsRecorder(t *testing.T) {
 		t.Errorf("stored %s\nwant   %s", a, b)
 	}
 }
+
+// MCP clients start several serves at once. SQLite can report a new log as
+// locked without waiting (the switch to WAL); Open must retry, or that serve
+// records nothing for its whole session.
+func TestConcurrentFirstOpen(t *testing.T) {
+	for round := range 25 {
+		path := filepath.Join(t.TempDir(), "plugit.db")
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 16 {
+			wg.Go(func() {
+				<-start
+				db, err := Open(t.Context(), path)
+				if err != nil {
+					t.Errorf("round %d: %v", round, err)
+					return
+				}
+				_ = db.Close()
+			})
+		}
+		close(start)
+		wg.Wait()
+	}
+}

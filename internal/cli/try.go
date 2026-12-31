@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -238,7 +239,10 @@ func parseTryArgs(t model.Tool, in []string) (map[string]any, error) {
 		dec := json.NewDecoder(strings.NewReader(v))
 		dec.UseNumber()
 		var j any
-		if err := dec.Decode(&j); err == nil && !dec.More() {
+		if dec.Decode(&j) != nil || (stringOrNull(t, k) && j != nil) {
+			continue
+		}
+		if _, err := dec.Token(); errors.Is(err, io.EOF) { // nothing after the value
 			out[k] = j
 		}
 	}
@@ -246,19 +250,53 @@ func parseTryArgs(t model.Tool, in []string) (map[string]any, error) {
 }
 
 func isStringParam(t model.Tool, name string) bool {
+	types := paramTypes(t, name)
+	return len(types) == 1 && types["string"]
+}
+
+// stringOrNull reports a nullable string: null is JSON, anything else text.
+func stringOrNull(t model.Tool, name string) bool {
+	types := paramTypes(t, name)
+	return len(types) == 2 && types["string"] && types["null"]
+}
+
+func paramTypes(t model.Tool, name string) map[string]bool {
+	types := map[string]bool{}
 	for _, p := range t.Params {
-		if p.Name != name || p.Hidden {
-			continue
+		if p.Name == name && !p.Hidden {
+			addSchemaTypes(p.Schema, types)
+			break
 		}
-		var s struct {
-			Type any `json:"type"`
-		}
-		if json.Unmarshal(p.Schema, &s) != nil {
-			return false
-		}
-		return s.Type == "string"
 	}
-	return false
+	return types
+}
+
+// addSchemaTypes adds the JSON types schema names, through anyOf and oneOf,
+// or "" for a schema that names none.
+func addSchemaTypes(schema json.RawMessage, types map[string]bool) {
+	var s struct {
+		Type  any               `json:"type"`
+		AnyOf []json.RawMessage `json:"anyOf"`
+		OneOf []json.RawMessage `json:"oneOf"`
+	}
+	_ = json.Unmarshal(schema, &s) // not an object: names no type
+	switch typ := s.Type.(type) {
+	case string:
+		types[typ] = true
+	case []any:
+		for _, v := range typ {
+			name, _ := v.(string)
+			types[name] = true
+		}
+	default:
+		subs := slices.Concat(s.AnyOf, s.OneOf)
+		if len(subs) == 0 {
+			types[""] = true
+		}
+		for _, sub := range subs {
+			addSchemaTypes(sub, types)
+		}
+	}
 }
 
 // printRequest writes req (already redacted) as try shows it: the method

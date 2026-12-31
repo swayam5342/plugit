@@ -176,3 +176,16 @@ func TestResolveKeyringBackendErrorIsNotEchoed(t *testing.T) {
 		t.Errorf("keyring backend error leaked: %v", err)
 	}
 }
+
+// A token put where a variable name belongs is refused without being shown,
+// also when it would pass as a name.
+func TestParseRefTokenAsVariableNeverEchoes(t *testing.T) {
+	for _, v := range []string{"fake-token-value-123", "ghp_" + strings.Repeat("a", 36), "sk_test_" + strings.Repeat("a", 24)} {
+		_, err := ParseRef("env:" + v)
+		if !errors.Is(err, ErrInvalidRef) {
+			t.Errorf("%s: err = %v, want ErrInvalidRef", v, err)
+		} else if strings.Contains(err.Error(), v) {
+			t.Errorf("value echoed: %v", err)
+		}
+	}
+}

@@ -77,10 +77,10 @@ func TestRemove(t *testing.T) {
 	}
 	out.Reset()
 
-	if err := removeAPI(p, "pets", false, nil, d.env, out); err == nil || !strings.Contains(err.Error(), "--yes") {
+	if err := removeAPI(p, "pets", false, nil, d.env, d.lookPath, out); err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Errorf("remove without confirmation: %v", err)
 	}
-	if err := removeAPI(p, "pets", false, no, d.env, out); err == nil {
+	if err := removeAPI(p, "pets", false, no, d.env, d.lookPath, out); err == nil {
 		t.Error("declined remove succeeded")
 	}
 	dir, _ := p.APIDir("pets")
@@ -88,7 +88,7 @@ func TestRemove(t *testing.T) {
 		t.Fatal("declined remove deleted the API")
 	}
 
-	if err := removeAPI(p, "pets", false, yes, d.env, out); err != nil {
+	if err := removeAPI(p, "pets", false, yes, d.env, d.lookPath, out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -100,10 +100,10 @@ func TestRemove(t *testing.T) {
 	if _, err := os.Stat(cfgPath); err != nil {
 		t.Error("remove touched the client config")
 	}
-	if err := removeAPI(p, "pets", true, nil, d.env, out); err == nil {
+	if err := removeAPI(p, "pets", true, nil, d.env, d.lookPath, out); err == nil {
 		t.Error("removing a missing API succeeded")
 	}
-	if err := removeAPI(p, "../x", true, nil, d.env, out); err == nil {
+	if err := removeAPI(p, "../x", true, nil, d.env, d.lookPath, out); err == nil {
 		t.Error("invalid name accepted")
 	}
 }

@@ -87,6 +87,12 @@ func loadActive(ctx context.Context, s serveSettings, d runDeps, logger *slog.Lo
 	}, nil
 }
 
+// snapshotError is a spec snapshot that is missing or doesn't parse. sync
+// rebuilds it.
+type snapshotError struct{ error }
+
+func (e snapshotError) Unwrap() error { return e.error }
+
 // loadManifest returns the parsed spec snapshot, from manifest.json when it
 // was built from this snapshot, config and plugit build. Otherwise it parses
 // the snapshot once in the isolate child (with cfg.ParseRequest(), the
@@ -98,7 +104,7 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 	}
 	data, sum, err := config.ReadSnapshot(snapPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("API %s has no spec snapshot (%s); run `plugit sync %s`", cfg.Name, snapPath, cfg.Name)
+		return nil, snapshotError{fmt.Errorf("API %s has no spec snapshot (%s); run `plugit sync %s`", cfg.Name, snapPath, cfg.Name)}
 	}
 	if err != nil {
 		return nil, err
@@ -123,7 +129,7 @@ func loadManifest(ctx context.Context, p config.Paths, cfg *config.API, d runDep
 		return nil, harStaleError{name: cfg.Name, err: err}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", snapPath, err)
+		return nil, snapshotError{fmt.Errorf("parsing %s: %w; `plugit sync %s` rebuilds it", snapPath, err, cfg.Name)}
 	}
 	m = res.Manifest
 	if err := config.WriteManifest(cachePath, key, m); err != nil {

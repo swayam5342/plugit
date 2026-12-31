@@ -123,6 +123,13 @@ func syncAPI(ctx context.Context, p config.Paths, name string, s syncSettings) e
 			_, _ = fmt.Fprintln(s.stderr, "note: plugit.yaml's har: settings changed since the last sync; re-reading the capture")
 		}
 	}
+	if _, bad := errors.AsType[snapshotError](err); bad && ctx.Err() == nil {
+		if s.addNew {
+			return fmt.Errorf("--add-new can't tell which operations are new without %s's snapshot: run plugit sync %s --yes first (%w)", name, name, err)
+		}
+		_, _ = fmt.Fprintf(s.stderr, "note: %s's spec snapshot is missing or damaged; rebuilding it (every operation shows as new)\n", name)
+		old, err, stale = &model.Manifest{Protocol: model.Protocol(cfg.Protocol), Format: cfg.Source.Format}, nil, true
+	}
 	if err != nil {
 		return err
 	}
