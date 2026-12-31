@@ -35,7 +35,7 @@ const FAQ = [
   ['Does PlugIt send my data anywhere?', 'No. No account, no telemetry; calls go only to the host you pinned.'],
   ['Can the model change data through PlugIt?', 'Not in read-only mode. Confirm-writes asks you before each write; full does not ask.'],
   ['Where does PlugIt keep my API keys?', 'In your OS keyring or an environment variable, never in its config or on the command line.'],
-  ['Does PlugIt need Go installed?', 'No. Release binaries cover Windows, macOS and Linux; any recent Go can go install it.'],
+  ['Does PlugIt need Go installed?', 'No. Release binaries cover Windows, macOS and Linux; any recent Go can go install it. There is a Docker image for plugit run too.'],
   ['Does PlugIt read gRPC?', 'Not yet: it is designed but not built. Today PlugIt reads REST and GraphQL.'],
 ];
 

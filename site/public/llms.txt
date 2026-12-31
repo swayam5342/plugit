@@ -4,7 +4,7 @@
 
 PlugIt is local-only: no accounts, no hosted backend, no LLM calls and no telemetry. It is safe by default: read-only policy mode, private-network (SSRF) blocking, credentials bound to the pinned endpoint origin, secrets only from the OS keyring or environment variables, and redaction of secrets in logs and errors.
 
-Install: `go install github.com/swayam5342/plugit/cmd/plugit@latest`, or download a prebuilt binary from GitHub Releases.
+Install: `go install github.com/swayam5342/plugit/cmd/plugit@latest`, or download a prebuilt binary from GitHub Releases. To serve a spec with nothing installed, use the Docker image (`plugit run` only): `docker run -i --rm ghcr.io/swayam5342/plugit run <spec-url>`.
 
 ## Docs
 
