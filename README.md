@@ -189,7 +189,7 @@ Then run `plugit auth <name>`:
 | `device_code` | Shows a URL and a code to approve in the browser, and keeps the refresh token in the OS keyring. |
 | `client_credentials` | Stores the client secret and checks it. |
 
-Access tokens stay in memory, go only to the pinned base URL, and are redacted everywhere.
+Access tokens stay in memory, go only to the pinned base URL, and are redacted everywhere. A sign-in is used only with the `token_url`, `client_id` and endpoint it was made for. After changing one, run `plugit auth <name>` again.
 
 ### Over HTTP instead of stdio
 

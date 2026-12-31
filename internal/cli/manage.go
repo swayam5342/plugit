@@ -349,8 +349,10 @@ func doctorAPI(d doctorDeps, r *report, name string) {
 		if cfg.Auth.Flow == config.FlowDeviceCode {
 			if d.keyring == nil {
 				r.info("%s: keyring not checked", oauthstore.RefreshTokenRef(name))
-			} else if _, err := (oauthstore.KeyringStore{Get: d.keyring, API: name}).Load(); err != nil {
-				r.fail("no OAuth refresh token stored: sign in with `plugit auth %s`", name)
+			} else if store, err := refreshStore(d.paths, cfg, d.keyring, nil); err != nil {
+				r.fail("OAuth refresh token: %v", err)
+			} else if _, err := store.Load(); err != nil {
+				r.fail("no OAuth refresh token stored for these settings: sign in with `plugit auth %s`", name)
 			} else {
 				r.ok("OAuth refresh token stored in %s", oauthstore.RefreshTokenRef(name))
 			}
